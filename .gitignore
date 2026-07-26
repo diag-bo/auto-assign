@@ -15,3 +15,11 @@ _run_dashboard.py
 # Claude Code machine-local files (never deploy these)
 .claude/settings.local.json
 .claude/worktrees/
+
+# misa-fetcher local state (secrets live in .env, covered above)
+node_modules/
+misa-fetcher/.state/
+misa-fetcher/out/
+
+# training/ is its own independent git repo + Vercel/GitHub project (nested .git)
+/training/
