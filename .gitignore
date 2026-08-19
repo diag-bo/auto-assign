@@ -20,3 +20,5 @@ _run_dashboard.py
 node_modules/
 misa-fetcher/.state/
 misa-fetcher/out/
+# Added by code-review-graph
+.code-review-graph/
