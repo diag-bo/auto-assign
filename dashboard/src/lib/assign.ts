@@ -20,7 +20,7 @@ import {
 } from "./time";
 import { haversineKm } from "./distance";
 import { roadDistancesToPoint } from "./distance-cache";
-import { isChamCong, isCompletedOrRejectedStop, isNoteApproved } from "./job-filters";
+import { blockingNotes, isChamCong, isCompletedOrRejectedStop, isNoteApproved } from "./job-filters";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
 import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, type RefStop, type RefLabel } from "./smart-rank";
@@ -718,26 +718,22 @@ function previewFixedDriver(
   return resolveFixedDriver(config, customerId, jobTime, leaveEntries, dropoffId, { previewOnly: true });
 }
 
-export function jobHasNotes(job: Job): boolean {
-  for (const stop of job.stops ?? []) {
-    const note = stop.note;
-    if (note && note.trim() && note.trim() !== "Call before delivery") {
-      return true;
-    }
-  }
-  return false;
+/**
+ * Does a note still hold this job back?
+ *
+ * `now` is passed through so the measured whitelist applies only inside the
+ * working day — see isBlockingNote. Omitting it would let an 8pm booking out to
+ * a driver whose shift ended hours ago.
+ */
+export function jobHasNotes(job: Job, now: Date = new Date()): boolean {
+  return blockingNotes(job, { now }).length > 0;
 }
 
-/** All meaningful stop notes on a job, joined — for showing why it was skipped. */
+/** All meaningful stop notes on a job, joined — for showing why it was skipped.
+ *  No `now`: this is display text, and a note is worth showing whether or not
+ *  the list would have released it. */
 export function getJobNoteText(job: Job): string {
-  const notes: string[] = [];
-  for (const stop of job.stops ?? []) {
-    const note = stop.note;
-    if (note && note.trim() && note.trim() !== "Call before delivery") {
-      notes.push(note.trim());
-    }
-  }
-  return notes.join(" | ");
+  return blockingNotes(job).join(" | ");
 }
 
 export function getCustomerIdFromJob(job: Job): string | null {

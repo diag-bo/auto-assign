@@ -1,3 +1,7 @@
+// time.ts is pure date arithmetic (no Redis, no fetch), so importing it keeps
+// this module edge-safe — the property the note gate and the PSC guards rely on.
+import { vnMinutesSinceMidnight } from "./time";
+
 /** Vietnamese labels for Cartrack stop statuses (stop_status_id). */
 export const STOP_STATUS: Record<number, { label: string; color: string }> = {
   1: { label: "Chờ lấy",    color: "slate"  },
@@ -24,6 +28,98 @@ export const NOTE_APPROVED_MARK = "✅";
 /** True if any stop note carries the supervisor-approved mark. */
 export function isNoteApproved(job: { stops?: { note?: string | null }[] | null }): boolean {
   return (job.stops ?? []).some((s) => s.note?.includes(NOTE_APPROVED_MARK));
+}
+
+/**
+ * A stop note reduced to its comparable form: approved mark removed, trimmed,
+ * runs of whitespace collapsed, lowercased, trailing sentence punctuation
+ * dropped. So "GIAO GIỜ HÀNH CHÍNH." and "giao  giờ hành chính" are one note.
+ *
+ * Diacritics are deliberately KEPT. Folding them merges Vietnamese words that
+ * genuinely differ, and this list decides whether a human gets to read a note
+ * before a driver is sent — too blunt a comparison is the one mistake that
+ * cannot be walked back. A branch that types a sentence both with and without
+ * accents gets both spellings on the list.
+ */
+export function normalizeNote(note?: string | null): string {
+  return (note ?? "")
+    .split(NOTE_APPROVED_MARK).join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase()
+    .replace(/[.,;:!…]+$/u, "")
+    .trim();
+}
+
+/**
+ * Notes that never hold a job, at ANY hour. Exactly the one exemption the gate
+ * has always had — Cartrack's own boilerplate, which carries no instruction.
+ * Evening jobs relied on this too, so it must stay outside the clock guard.
+ */
+const ALWAYS_NON_BLOCKING: ReadonlySet<string> = new Set([
+  "call before delivery",
+]);
+
+/**
+ * Notes proven harmless by history — sentences a supervisor has repeatedly
+ * approved as-is and never once turned into a scheduled job. Normalized form,
+ * matched WHOLE: a listed sentence buried inside a longer note does not count.
+ *
+ * Empty until `scripts/note-scan.mts` has been run against real history and its
+ * candidates reviewed. Each entry carries the counts it was admitted on, so a
+ * later reader can tell a measured sentence from a hand-added one.
+ */
+const DAYTIME_NON_BLOCKING: ReadonlySet<string> = new Set([
+  // (seed from scripts/note-scan.mts — "<sentence>",  // approved N×, rescheduled 0×)
+]);
+
+/**
+ * Past this hour a harmless note stops being harmless: the working day is over,
+ * shifts have ended, and a job released now would be offered to a driver who has
+ * gone home. Jobs booked after it wait for a human exactly as they always have.
+ *
+ * 19:30 is the hour the supervisor already works to by hand — no rule in the
+ * system enforced it before this one; the engine itself runs until 22:00.
+ */
+export const NOTE_RELEASE_CUTOFF_MIN = 19 * 60 + 30;
+
+/** True while the daytime list is allowed to release jobs. */
+export function isNoteReleaseHour(now: Date = new Date()): boolean {
+  return vnMinutesSinceMidnight(now) < NOTE_RELEASE_CUTOFF_MIN;
+}
+
+/**
+ * Does this note hold the job back?
+ *
+ * Blank never blocks. The always-list never blocks. The measured daytime list
+ * blocks unless `now` is supplied AND falls inside the working day — callers
+ * that only want to DISPLAY or stamp a note (the "Cần xử lý" panel) omit `now`
+ * and so see the gate exactly as it was before the list existed.
+ */
+export function isBlockingNote(note?: string | null, opts?: { now?: Date }): boolean {
+  const n = normalizeNote(note);
+  if (!n) return false;
+  if (ALWAYS_NON_BLOCKING.has(n)) return false;
+  if (opts?.now && isNoteReleaseHour(opts.now) && DAYTIME_NON_BLOCKING.has(n)) return false;
+  return true;
+}
+
+/**
+ * Every note on the job that still holds it — as the branch typed it (trimmed),
+ * not normalized, so all existing log and panel text is unchanged.
+ *
+ * One unlisted sentence anywhere on the job holds the WHOLE job: the caller sees
+ * a non-empty list and stops, exactly as it did when any note at all stopped it.
+ */
+export function blockingNotes(
+  job: { stops?: { note?: string | null }[] | null },
+  opts?: { now?: Date },
+): string[] {
+  const out: string[] = [];
+  for (const stop of job.stops ?? []) {
+    if (isBlockingNote(stop.note, opts)) out.push((stop.note ?? "").trim());
+  }
+  return out;
 }
 
 /** Reference-number prefix and labels of a chấm công (attendance) task — the
