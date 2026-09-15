@@ -12,7 +12,7 @@
  *
  *   npx tsx scripts/alarm-retraction.test.mts
  */
-const { noteSheetWarning, drainSheetAlarms } = await import("../src/lib/sheets");
+const { noteSheetWarning, drainSheetAlarms, reportSheetAlarmsAgain } = await import("../src/lib/sheets");
 
 let failed = 0;
 function ok(label: string, cond: boolean, detail?: string) {
@@ -48,6 +48,15 @@ ok("the same problem again says nothing", drainSheetAlarms() === null);
 // And clearing it reports the retraction.
 noteSheetWarning("config — trùng giờ", null);
 ok("fixing it reports the retraction", (drainSheetAlarms() ?? null)?.length === 0);
+
+// A WARM instance that never held another instance's alarm: after a Refresh
+// re-read it must still state the (clean) truth, or that alarm never clears.
+noteSheetWarning("config — tên không ra mã", null);
+ok("a warm clean check alone says nothing", drainSheetAlarms() === null);
+reportSheetAlarmsAgain();
+noteSheetWarning("config — tên không ra mã", null);
+ok("...but after a real re-read it reports emptiness", (drainSheetAlarms() ?? null)?.length === 0);
+ok("...once, then change-only resumes", drainSheetAlarms() === null);
 
 console.log(failed === 0 ? "\nAll checks passed." : `\n${failed} check(s) FAILED.`);
 process.exit(failed === 0 ? 0 : 1);

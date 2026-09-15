@@ -1,6 +1,6 @@
 import { Redis } from "@upstash/redis";
 import type { Config, ConfigDriver, Mapping, UnfinishedConfigRow, CoverageGap, BranchRule } from "./types";
-import { fetchSheetRows, isSheetShapeError, noteSheetLoad, noteSheetWarning, SHEET_CONTRACT, SHEET_GID } from "./sheets";
+import { fetchSheetRows, isSheetShapeError, noteSheetLoad, noteSheetWarning, reportSheetAlarmsAgain, SHEET_CONTRACT, SHEET_GID } from "./sheets";
 import {
   findDuplicateBranches, findShiftOverlaps, resolveGaps, coversWindow,
   duplicateBranchWarning, unresolvedWarning,
@@ -273,6 +273,9 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
   if (cachedConfig && cachedDay === today && (gen === null || gen === cachedGen)) {
     return cachedConfig;
   }
+  // Past the in-process copy, so this is a real re-read: say what it finds even if
+  // this instance never held the alarm it would retract.
+  reportSheetAlarmsAgain();
 
   // L2 before the sheet: a cold instance pays one small Redis GET instead of the CSV
   // download plus parse. Skipped when gen is null (Redis absent, or a blip) — with no

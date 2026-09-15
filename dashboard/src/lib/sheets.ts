@@ -299,6 +299,16 @@ let sheetAlarmsChanged = false;
 let sheetsChecked = false;
 let publishedOnce = false;
 
+/** Make the next drain report unconditionally, as a fresh process would. Called
+ *  when the config is genuinely re-read (Refresh, a config write, a new day): a
+ *  WARM instance that never held the alarm otherwise finds "nothing changed" and
+ *  leaves the one another instance published standing — on 2026-09-15 a fixed
+ *  "tên không ra mã" survived Refresh exactly that way. Still one write per
+ *  re-read, not per cycle, and it rides the snapshot HSET the cycle sends anyway. */
+export function reportSheetAlarmsAgain(): void {
+  publishedOnce = false;
+}
+
 /** Record the outcome of a load. Pass the error when a tab was refused, or null
  *  when it read cleanly, which clears any standing alarm for it. Callers that
  *  served a cached copy without re-reading must call NEITHER — nothing was
