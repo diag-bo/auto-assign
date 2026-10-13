@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { DriverCombobox } from "./driver-combobox";
 import { addDays, vnDate } from "@/lib/time";
-import { areaKey, rosterGaps, rosterSunday, validShift, type RosterLine, type RosterWeek } from "@/lib/sunday-roster";
+import { TEMPLATE, areaKey, rosterGaps, rosterSunday, validShift, type RosterLine, type RosterWeek } from "@/lib/sunday-roster";
 import type { ConfigDriver } from "@/lib/types";
 
 const box = "w-full rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-60";
@@ -66,7 +66,7 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
       const res = await fetch(`/api/sunday-roster?date=${addDays(date, -7)}`, { cache: "no-store" });
       const data: RosterWeek & { error?: string } = await res.json();
       if (!res.ok) throw new Error(data.error || "Không tải được lịch tuần trước");
-      if (!data.lines.length) throw new Error(`Chủ nhật ${dmy(addDays(date, -7))} chưa có lịch`);
+      if (!data.lines.length || data.fromTemplate) throw new Error(`Chủ nhật ${dmy(addDays(date, -7))} chưa lưu lịch`);
       // Copied as unsaved lines: the version check still points at THIS week,
       // so saving replaces what is here.
       setLines(keyed(data.lines));
@@ -90,7 +90,7 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Không lưu được lịch Chủ nhật");
-      toast.success(`Đã lưu ${data.saved} dòng cho Chủ nhật ${dmy(date)}`);
+      toast.success(`Đã lưu ${data.saved} dòng cho ${isTemplate ? "lịch cố định" : `Chủ nhật ${dmy(date)}`}`);
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -109,24 +109,38 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
     return opts;
   }, [week, lines]);
   const busy = loading || saving;
+  // A Sunday pre-filled from the template is savable as it stands, but leaving it
+  // loses nothing, so only a real edit asks before navigating away.
+  const unsaved = dirty || !!week?.fromTemplate;
   const incomplete = lines.some((l) => !l.area || !validShift(l.shift));
   const today = rosterSunday(vnDate());
+  const isTemplate = date === TEMPLATE;
+  const leaveOf = (id: string | null) => (id ? week?.leave[id] : undefined);
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-xl border border-slate-200 bg-white text-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-3">
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" aria-label="Chủ nhật trước" disabled={busy} onClick={() => leave(addDays(date, -7))}><ChevronLeft /></Button>
-          <h2 className="min-w-[10rem] text-center font-semibold tabular-nums">Chủ nhật {dmy(date)}</h2>
-          <Button variant="outline" size="icon" aria-label="Chủ nhật sau" disabled={busy} onClick={() => leave(addDays(date, 7))}><ChevronRight /></Button>
+          {isTemplate ? <h2 className="font-semibold">Lịch cố định (mẫu cho mọi Chủ nhật)</h2> : <>
+            <Button variant="outline" size="icon" aria-label="Chủ nhật trước" disabled={busy} onClick={() => leave(addDays(date, -7))}><ChevronLeft /></Button>
+            <h2 className="min-w-[10rem] text-center font-semibold tabular-nums">Chủ nhật {dmy(date)}</h2>
+            <Button variant="outline" size="icon" aria-label="Chủ nhật sau" disabled={busy} onClick={() => leave(addDays(date, 7))}><ChevronRight /></Button>
+          </>}
           {date !== today && <Button variant="ghost" size="sm" disabled={busy} onClick={() => leave(today)}>CN tới</Button>}
+          <Button variant={isTemplate ? "default" : "outline"} size="sm" aria-pressed={isTemplate} disabled={busy || isTemplate} onClick={() => leave(TEMPLATE)}>Lịch cố định</Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={busy} onClick={() => void copyPrevious()}><Copy className="size-4" />Sao chép CN trước</Button>
+          {!isTemplate && <Button variant="outline" disabled={busy} onClick={() => void copyPrevious()}><Copy className="size-4" />Sao chép CN trước</Button>}
           <Button variant="outline" disabled={busy} onClick={() => { if (discard()) void load(); }}><RefreshCw className="size-4" />Tải lại</Button>
-          <Button disabled={busy || !dirty || !week || incomplete} title={incomplete ? "Mỗi dòng cần khu vực, ca dạng 06:00 - 15:00" : undefined} onClick={() => void save()}>{saving ? "Đang lưu…" : "Lưu lịch"}</Button>
+          <Button disabled={busy || !unsaved || !week || incomplete} title={incomplete ? "Mỗi dòng cần khu vực, ca dạng 06:00 - 15:00" : undefined} onClick={() => void save()}>{saving ? "Đang lưu…" : "Lưu lịch"}</Button>
         </div>
       </div>
+
+      {!loading && !error && week?.fromTemplate && (
+        <p role="status" className="border-b border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+          Chủ nhật này chưa lưu — đang hiện <span className="font-medium">lịch cố định</span>. Sửa những dòng khác tuần này rồi bấm Lưu lịch.
+        </p>
+      )}
 
       {!loading && !error && gaps.uncovered.length > 0 && (
         <div role="status" className="flex gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -148,8 +162,8 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
           </div>
         ) : lines.length === 0 ? (
           <div className="p-6 text-sm text-slate-600">
-            <p className="mb-3">Chủ nhật {dmy(date)} chưa có lịch.</p>
-            <Button variant="outline" disabled={busy} onClick={() => void copyPrevious()}><Copy className="size-4" />Sao chép CN {dmy(addDays(date, -7))}</Button>
+            <p className="mb-3">{isTemplate ? "Lịch cố định chưa có dòng nào." : `Chủ nhật ${dmy(date)} chưa có lịch và chưa có lịch cố định.`}</p>
+            {!isTemplate && <Button variant="outline" disabled={busy} onClick={() => void copyPrevious()}><Copy className="size-4" />Sao chép CN {dmy(addDays(date, -7))}</Button>}
           </div>
         ) : (
           <table className="w-full min-w-[56rem] text-sm">
@@ -166,8 +180,11 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
             <tbody>
               {lines.map((l, i) => {
                 const inactive = l.driver_id && !active.has(l.driver_id);
+                const off = leaveOf(l.driver_id);
+                // Red = nobody on the line, grey = on leave that day, black = resigned.
+                const tone = !l.driver_id ? "bg-red-50" : off?.kind === "resigned" ? "bg-slate-200" : off ? "bg-slate-50 text-slate-500" : "";
                 return (
-                  <tr key={l.k} className="border-t border-slate-200 align-top">
+                  <tr key={l.k} className={`border-t border-slate-200 align-top ${tone}`}>
                     <td className="p-2 pt-4 text-xs tabular-nums text-slate-500">{i + 1}</td>
                     <td className="p-2">
                       <select aria-label={`Khu vực dòng ${i + 1}`} className={field} value={l.area} disabled={saving}
@@ -181,7 +198,9 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
                       <DriverCombobox max={1} drivers={drivers} ariaLabel={`Tài xế dòng ${i + 1}`} placeholder="Chưa có người"
                         names={l.driver_id ? [label(l.driver_id)] : []}
                         onChange={(_, picked) => edit(i, { driver_id: picked?.driver_id ?? null, raw_name: null })} />
-                      {inactive && <p className="mt-1 text-xs text-amber-800">Tài khoản đã ngừng hoạt động — chọn người khác</p>}
+                      {!l.driver_id && <p className="mt-1 text-xs font-medium text-red-700">Chưa có người</p>}
+                      {off && <p className={`mt-1 inline-block rounded px-1.5 py-0.5 text-xs font-medium ${off.kind === "resigned" ? "bg-slate-900 text-white" : "bg-slate-300 text-slate-800"}`}>{off.label}</p>}
+                      {inactive && !off && <p className="mt-1 text-xs text-amber-800">Tài khoản đã ngừng hoạt động — chọn người khác</p>}
                       {!l.driver_id && l.raw_name && <p className="mt-1 text-xs text-amber-800">Tên “{l.raw_name}” chưa khớp tài xế nào</p>}
                     </td>
                     <td className="p-2">
@@ -207,8 +226,15 @@ export function SundayRosterPanel({ drivers }: { drivers: ConfigDriver[] }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
         <p className="text-xs text-slate-600">
-          {loading ? "Đang đọc Supabase" : `${lines.length} dòng${dirty ? " · chưa lưu" : ""} · Supabase · Chưa dùng để phân công — động cơ vẫn đọc Google Sheet`}
+          {loading ? "Đang đọc Supabase" : `${lines.length} dòng${unsaved ? " · chưa lưu" : ""} · Chưa dùng để phân công — động cơ vẫn đọc Google Sheet`}
         </p>
+        {!loading && !error && !isTemplate && (
+          <p className="flex flex-wrap items-center gap-3 text-xs text-slate-600" aria-label="Chú thích màu">
+            <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-3 rounded-sm border border-red-300 bg-red-50" />Chưa có người</span>
+            <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-3 rounded-sm bg-slate-300" />Nghỉ phép</span>
+            <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-3 rounded-sm bg-slate-900" />Nghỉ việc</span>
+          </p>
+        )}
         {!loading && !error && (
           <Button variant="outline" size="sm" disabled={saving}
             onClick={() => { setLines((prev) => [...prev, ...keyed([{ area: "", driver_id: null, raw_name: null, shift: "", note: "" }])]); setDirty(true); }}>

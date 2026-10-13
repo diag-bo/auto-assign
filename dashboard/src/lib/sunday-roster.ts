@@ -11,8 +11,18 @@ import { addDays } from "./time";
 export type RosterLine = { area: string; driver_id: string | null; raw_name: string | null; shift: string; note: string };
 /** An area someone can be rostered on, and how many Sunday rules point at it. */
 export type RosterArea = { area: string; rules: number };
+/** The standing template (the sheet's FIXED SUNDAY SCHEDULE): roster lines with
+ *  no date. Addressed by this word wherever a Sunday date would go. */
+export const TEMPLATE = "template";
+/** Why a rostered driver will not drive that Sunday. */
+export type RosterLeave = { kind: "leave" | "resigned"; label: string };
 export type RosterWeek = {
+  /** A Sunday, or TEMPLATE. */
   date: string;
+  /** Nothing saved for this Sunday yet: `lines` are the template's, unsaved. */
+  fromTemplate?: boolean;
+  /** Leave filed for that Sunday, by driver id. Empty for the template. */
+  leave: Record<string, RosterLeave>;
   /** The version check a save sends back: every save mints new ids. */
   ids: number[];
   lines: RosterLine[];
