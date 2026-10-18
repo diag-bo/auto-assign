@@ -171,7 +171,7 @@ export async function POST(req: NextRequest) {
         if (!full) { await failed(d.customer_id, "không có khách hàng này trên Cartrack"); continue; }
         const client = placeLabel(full);
         const item: KqvtItem = { text: KINDS[d.kind].items.join(" + "), note: d.note, links: mine };
-        const noteLine = [collectTodo(item, client), ...mine.map((u, i) => `Ảnh ${i + 1}: ${u}`)].join("\n");
+        const noteLine = [collectTodo(item, client), ...mine.map((u) => `Hình ảnh: ${u}`)].join("\n");
 
         // Same client, collect job not yet set off → add to it rather than make another.
         // The NEWEST one: an older one that set off stays on the list until collected.
