@@ -325,23 +325,46 @@ export const MAX_OPEN_TASKS = 3;
  * every plan driver full from the morning on. Finished and rejected jobs never count.
  */
 export function openTasks(stops: TimelineStop[], nowMinutes: number): number {
+  return openJobStops(stops, nowMinutes).length;
+}
+
+/** Each open job's stops, as openTasks counts them. */
+function openJobStops(stops: TimelineStop[], nowMinutes: number): TimelineStop[][] {
   const byJob = new Map<number, TimelineStop[]>();
   for (const s of stops) if (s.jobId) byJob.set(s.jobId, [...(byJob.get(s.jobId) ?? []), s]);
-  let n = 0;
-  for (const js of byJob.values()) {
+  return [...byJob.values()].filter((js) => {
     const first = js.find((s) => s.stopTypeId === 1) ?? js[0];
-    if (first.stopStatusId === 5) continue;
-    if (first.stopStatusId === 4) {
-      if (js.some((s) => s !== first && s.stopStatusId !== 4 && s.stopStatusId !== 5)) n++;
-      continue;
-    }
+    if (first.stopStatusId === 5) return false;
+    if (first.stopStatusId === 4) return js.some((s) => s !== first && s.stopStatusId !== 4 && s.stopStatusId !== 5);
     if (first.stopStatusId === 1) {
-      if (js.some(isPlanStop)) continue;
-      if (isFarWindowPickup({ delivery_windows: [{ time_from: first.deliveryWindows?.[0]?.timeFrom }] }, nowMinutes)) continue;
+      if (js.some(isPlanStop)) return false;
+      if (isFarWindowPickup({ delivery_windows: [{ time_from: first.deliveryWindows?.[0]?.timeFrom }] }, nowMinutes)) return false;
     }
-    n++;
+    return true;
+  });
+}
+
+/**
+ * Places the driver has still to collect at — an open job's pickup not yet done
+ * (status 1–3), counted the way openTasks counts it.
+ */
+export function pickupPlacesAhead(stops: TimelineStop[], nowMinutes: number): Set<string> {
+  const out = new Set<string>();
+  for (const js of openJobStops(stops, nowMinutes)) {
+    for (const s of js) if (s.stopTypeId === 1 && s.stopStatusId <= 3 && s.customerId) out.add(s.customerId);
   }
-  return n;
+  return out;
+}
+
+/**
+ * The load the cap sees for ONE pickup. A driver already on the way to collect at
+ * that same place is never full for it: the extra box rides the same stop and the
+ * same trip (supervisor, 2026-11-18). On 17/11 Hà held three 3PL boxes (TLT, HOM2,
+ * THB) and sat out the D021 box at that same TLT counter; Tân took it, collected
+ * DYM after it, and DYM waited 108 minutes.
+ */
+export function loadForPickup(count: number, placesAhead: Set<string> | undefined, pickupCustomerId: string | null | undefined): number {
+  return pickupCustomerId && placesAhead?.has(pickupCustomerId) ? 0 : count;
 }
 
 /**

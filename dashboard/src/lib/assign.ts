@@ -35,7 +35,7 @@ import { blockingNotes, isChamCong, isCompletedOrRejectedStop, isNoteApproved, D
 import { kqvtCycle, rankWithHolderFirst, type KqvtCycle } from "./kqvt";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
-import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, type RefStop, type RefLabel } from "./smart-rank";
+import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, pickupPlacesAhead, loadForPickup, withoutFullDrivers, MAX_OPEN_TASKS, type RefStop, type RefLabel } from "./smart-rank";
 import { loadLeaveEntries, isDriverOnLeave, resolveSubstitute, type LeaveEntry } from "./leave-config";
 import { publishNoDriverRoutes } from "./psc-no-driver";
 import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-driver";
@@ -1728,9 +1728,11 @@ interface SmartPrep {
   infoWithout: (driverId: string, jobId: number) => DriverRouteInfo | null;
   /** Open jobs per driver now, for the smart load cap (see openTasks, MAX_OPEN_TASKS). */
   openTaskCount: Map<string, number>;
+  /** Places each driver has still to collect at (pickupPlacesAhead): not full for another pickup there. */
+  placesAhead: Map<string, Set<string>>;
 }
 
-const EMPTY_SMART_PREP: SmartPrep = { allGpsDrivers: [], smartRouteData: {}, phase1Coords: new Map(), infoWithout: () => null, openTaskCount: new Map() };
+const EMPTY_SMART_PREP: SmartPrep = { allGpsDrivers: [], smartRouteData: {}, phase1Coords: new Map(), infoWithout: () => null, openTaskCount: new Map(), placesAhead: new Map() };
 
 async function prepareSmart(
   config: Config,
@@ -1909,8 +1911,9 @@ async function prepareSmart(
 
   const nowMin = vnMinutesSinceMidnight();
   const openTaskCount = new Map([...stopsByDriver].map(([id, stops]): [string, number] => [id, openTasks(stops, nowMin)]));
+  const placesAhead = new Map([...stopsByDriver].map(([id, stops]): [string, Set<string>] => [id, pickupPlacesAhead(stops, nowMin)]));
 
-  return { allGpsDrivers, smartRouteData, phase1Coords, infoWithout, openTaskCount };
+  return { allGpsDrivers, smartRouteData, phase1Coords, infoWithout, openTaskCount, placesAhead };
 }
 
 // The configured smart drivers who can be ranked for one job, with on-leave
@@ -1921,7 +1924,7 @@ export function buildSmartPool(
   allGpsDrivers: Driver[],
   phase1Coords: Map<string, { lat: number; lon: number }>,
   leaveEntries: LeaveEntry[],
-  openTaskCount: Map<string, number>,
+  loadOf: (driverId: string) => number,
   keepId?: string,
 ) {
   const driverById = new Map<string, Driver>(
@@ -1978,7 +1981,7 @@ export function buildSmartPool(
   // Drivers with MAX_OPEN_TASKS open jobs already sit this one out.
   const { pool, full, allFull } = withoutFullDrivers(
     candidates,
-    (d) => openTaskCount.get(d.delivery_driver_id) ?? 0,
+    (d) => loadOf(d.delivery_driver_id),
     keepId ? (d) => d.delivery_driver_id === keepId : undefined,
   );
   const fullNames = full.map((d) => driverDisplayName(`${d.first_name} ${d.last_name}`.trim()));
@@ -2129,13 +2132,14 @@ async function recheckSmartJobs(
     const mapping = findSmartMapping(config, customerId, now, dropoffId);
     if (!mapping || mapping.smart_driver_id.length < 2) continue;
     const holderId = job.delivery_driver_id!;
-    const pool = buildSmartPool(mapping.smart_driver_id, prep.allGpsDrivers, prep.phase1Coords, leaveEntries, prep.openTaskCount, holderId);
+    const loadOf = (id: string) => loadForPickup(prep.openTaskCount.get(id) ?? 0, prep.placesAhead.get(id), customerId);
+    const pool = buildSmartPool(mapping.smart_driver_id, prep.allGpsDrivers, prep.phase1Coords, leaveEntries, loadOf, holderId);
     // A holder outside today's pool (config changed, no position) has nothing fair to be compared with.
     if (!pool.candidates.some((d) => d.delivery_driver_id === holderId)) continue;
     const holderInfo = prep.infoWithout(holderId, job.job_id);
     const routeData = holderInfo ? { ...prep.smartRouteData, [holderId]: holderInfo } : prep.smartRouteData;
     const pickupPt = { lat: pickup.latitude, lon: pickup.longitude };
-    plans.push({ job, customerId, holderId, pool, pickupPt, prepped: smartRankInputs(pool.candidates, prep.phase1Coords, routeData, pickupPt) });
+    plans.push({ job, customerId, holderId, pool, loadOf, pickupPt, prepped: smartRankInputs(pool.candidates, prep.phase1Coords, routeData, pickupPt) });
   }
   if (plans.length === 0) return;
 
@@ -2178,7 +2182,7 @@ async function recheckSmartJobs(
     const winnerId = winner.d.delivery_driver_id;
     // The pool was built before this cycle's moves: a driver who has just been
     // handed other jobs here may be at the limit by now.
-    if ((prep.openTaskCount.get(winnerId) ?? 0) >= MAX_OPEN_TASKS) continue;
+    if (p.loadOf(winnerId) >= MAX_OPEN_TASKS) continue;
     const r = await assignJob(winnerId, jobId, env, p.pool.driverById.get(winnerId));
     if (r.status === 200) {
       log(`Job ${jobId} - RECHECK chuyển: ${detail} | ${route}`, "OK");
@@ -2186,6 +2190,7 @@ async function recheckSmartJobs(
       await recordSmartAssign(env, today, jobId, winnerId);
       prep.openTaskCount.set(winnerId, (prep.openTaskCount.get(winnerId) ?? 0) + 1);
       prep.openTaskCount.set(p.holderId, Math.max(0, (prep.openTaskCount.get(p.holderId) ?? 0) - 1));
+      prep.placesAhead.set(winnerId, new Set(prep.placesAhead.get(winnerId)).add(p.customerId));
       await kqvt.afterAssign(p.job, winnerId);
     } else if (isDriverUnavailable(r.body) || isDriverDeactivated(r.body)) {
       // On a break or switched off: the job simply stays where it is. Nothing to
@@ -2652,7 +2657,7 @@ export async function autoAssignCycle(
     return cid !== null && smartCustomerIds.has(cid);
   });
 
-  const { allGpsDrivers, smartRouteData, phase1Coords, openTaskCount: smartOpenTasks } = hasSmartJobs ? await getSmartPrep() : EMPTY_SMART_PREP;
+  const { allGpsDrivers, smartRouteData, phase1Coords, openTaskCount: smartOpenTasks, placesAhead: smartPlacesAhead } = hasSmartJobs ? await getSmartPrep() : EMPTY_SMART_PREP;
   phase("smart-prep");
 
   // Duplicate-check map from the status-4 partition obtained above. Reused for
@@ -2979,7 +2984,8 @@ export async function autoAssignCycle(
         // their sub can't be ranked (clash / no cover / sub has no coords); the
         // assign loop below resolves those the legacy way (swap at assign time).
         const { driverById, subForByDriverId, candidates, tplCovered, onLeaveNoSub, fullTag } =
-          buildSmartPool(smartMapping.smart_driver_id, allGpsDrivers, phase1Coords, leaveEntries, smartOpenTasks);
+          buildSmartPool(smartMapping.smart_driver_id, allGpsDrivers, phase1Coords, leaveEntries,
+            (id) => loadForPickup(smartOpenTasks.get(id) ?? 0, smartPlacesAhead.get(id), customerId));
         if (candidates.length === 0) {
           if (tplCovered.length > 0) {
             // Not a staffing gap: the lane is on 3PL express today and the branch

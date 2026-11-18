@@ -20,7 +20,8 @@ const ok = (label: string, cond: boolean) => {
 const drv = (id: string) => ({ delivery_driver_id: id, first_name: "F", last_name: id, latitude: 10.77, longitude: 106.67 }) as unknown as Driver;
 const drivers = ["busy1", "busy2", "off"].map(drv);
 const coords = new Map(drivers.map((d) => [d.delivery_driver_id, { lat: 10.77, lon: 106.67 }]));
-const load = new Map([["busy1", MAX_OPEN_TASKS], ["busy2", MAX_OPEN_TASKS], ["off", 0]]);
+const loads = new Map([["busy1", MAX_OPEN_TASKS], ["busy2", MAX_OPEN_TASKS], ["off", 0]]);
+const load = (id: string) => loads.get(id) ?? 0;
 const leave: LeaveEntry[] = [{
   driver_id: "off", driver_name: "F - C - X Off", loai_nghi: "Nghỉ nguyên buổi",
   leave_from: vnDate(), leave_to: vnDate(), gio_bat_dau: null, gio_ket_thuc: null, subs: [],

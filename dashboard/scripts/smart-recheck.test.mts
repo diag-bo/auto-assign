@@ -12,7 +12,7 @@
  *   npx tsx scripts/smart-recheck.test.mts
  */
 import { isRecheckable, moveGain, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN } from "../src/lib/smart-recheck";
-import { selectReferenceStop, openTasks, withoutFullDrivers, MAX_OPEN_TASKS } from "../src/lib/smart-rank";
+import { selectReferenceStop, openTasks, pickupPlacesAhead, loadForPickup, withoutFullDrivers, MAX_OPEN_TASKS } from "../src/lib/smart-rank";
 import type { Job, TimelineStop } from "../src/lib/types";
 
 let failures = 0;
@@ -91,6 +91,30 @@ const r2 = withoutFullDrivers(["A", "C"], (x) => load[x]);
 ok("everyone full → everyone stays, best of them still wins", r2.pool.join() === "A,C" && r2.allFull);
 const r3 = withoutFullDrivers(["A", "C"], (x) => load[x], (x) => x === "A");
 ok("re-check: the holder stays even at 3, nobody full can take it", r3.pool.join() === "A" && !r3.allFull);
+
+console.log("Already going there (17/11, job 34535641)");
+// Hà at 17:00: three 3PL boxes still to collect at TLT, HOM2 and THB (17:00–17:30), all to D001.
+const TLT = "tlt", HOM2 = "hom2", THB = "thb", D001 = "d001";
+const S5PM = 17 * 60;
+const ha = [
+  s2(1, 1, 1, { customerId: TLT, ...at("17:00") }), s2(1, 2, 1, { customerId: D001 }),
+  s2(2, 1, 1, { customerId: HOM2, ...at("17:00") }), s2(2, 2, 1, { customerId: D001 }),
+  s2(3, 1, 1, { customerId: THB, ...at("17:00") }), s2(3, 2, 1, { customerId: D001 }),
+];
+const haPlaces = pickupPlacesAhead(ha, S5PM);
+ok("Hà is at the limit", openTasks(ha, S5PM) === MAX_OPEN_TASKS);
+ok("his places ahead are the three counters, not the drop-off", [...haPlaces].sort().join() === "hom2,thb,tlt");
+ok("not full for a second box at TLT", loadForPickup(3, haPlaces, TLT) === 0);
+ok("still full for anywhere else (DYM)", loadForPickup(3, haPlaces, "dym") === 3);
+ok("no pickup place → the count as it is", loadForPickup(3, haPlaces, null) === 3);
+const pool17 = withoutFullDrivers(["Ha", "Tan"], (x) => loadForPickup(x === "Ha" ? 3 : 1, x === "Ha" ? haPlaces : new Set(), TLT));
+ok("the TLT box is ranked between Hà and Tân", pool17.pool.join() === "Ha,Tan" && pool17.full.length === 0);
+const collected = [s2(4, 1, 4, { customerId: TLT }), s2(4, 2, 1, { customerId: D001 })];
+ok("a place already collected at is not ahead", !pickupPlacesAhead(collected, S5PM).has(TLT));
+const later = [s2(5, 1, 1, { customerId: TLT, ...at("19:00") }), s2(5, 2, 1, { customerId: D001 })];
+ok("a booking for later there (window >60 min away) does not count", !pickupPlacesAhead(later, S5PM).has(TLT));
+const plan = [s2(6, 1, 1, { customerId: TLT, lastAssignedPlanId: 77 } as Partial<TimelineStop>), s2(6, 2, 1)];
+ok("an untouched plan slot there does not count", !pickupPlacesAhead(plan, S5PM).has(TLT));
 
 console.log("Mode");
 const modeFor = (v?: string) => {

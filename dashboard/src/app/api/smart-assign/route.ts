@@ -3,7 +3,7 @@ import { getDrivers, getJobsByStatusAndDate, getCustomerById, getTimelineRoutes,
 import { vnDate, vnMinutesSinceMidnight } from "@/lib/time";
 import { haversineKm } from "@/lib/distance";
 import { roadDistancesFromPoint, roadDistancesToPoint } from "@/lib/distance-cache";
-import { selectReferenceStop, computeStopStats, ROUTE_STATE_PRIORITY, enRouteGpsBand, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, type RefLabel, type RefStop } from "@/lib/smart-rank";
+import { selectReferenceStop, computeStopStats, ROUTE_STATE_PRIORITY, enRouteGpsBand, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, pickupPlacesAhead, loadForPickup, withoutFullDrivers, type RefLabel, type RefStop } from "@/lib/smart-rank";
 import { isChamCong } from "@/lib/job-filters";
 
 const TOP_N        = 3;
@@ -26,6 +26,8 @@ interface DriverRouteData {
   lastCompletedTs: string | null;
   /** Open jobs — see openTasks, MAX_OPEN_TASKS. */
   openTasks: number;
+  /** Places still to collect at — see pickupPlacesAhead. */
+  placesAhead: Set<string>;
 }
 
 const ACTIVE_STOP_STATUSES = new Set([1, 2, 3]);
@@ -64,7 +66,7 @@ async function fetchAllDriverRouteData(
       const referenceStop = selectReferenceStop(stops, shiftStartByDriverId[driverId] ?? null);
       const { lastCompletedTs } = computeStopStats(stops);
 
-      result[driverId] = { stats: { total, active, done: total - active }, referenceStop, lastCompletedTs, openTasks: openTasks(stops, vnMinutesSinceMidnight()) };
+      result[driverId] = { stats: { total, active, done: total - active }, referenceStop, lastCompletedTs, openTasks: openTasks(stops, vnMinutesSinceMidnight()), placesAhead: pickupPlacesAhead(stops, vnMinutesSinceMidnight()) };
     }
     return result;
   } catch {
@@ -195,6 +197,7 @@ export async function POST(req: NextRequest) {
   const intermediate: {
     job_id: number;
     pickup: string;
+    pickup_customer_id: string | null;
     unscheduled: boolean;
     pickup_lat: number;
     pickup_lon: number;
@@ -243,6 +246,7 @@ export async function POST(req: NextRequest) {
     intermediate.push({
       job_id: job.job_id,
       pickup: pickupStop.customer_name ?? pickupStop.customer_id ?? "—",
+      pickup_customer_id: pickupStop.customer_id ?? null,
       unscheduled: !job.scheduled_delivery_ts,
       pickup_lat: pickupStop.latitude,
       pickup_lon: pickupStop.longitude,
@@ -325,7 +329,8 @@ export async function POST(req: NextRequest) {
   const suggestions = intermediate.map((s) => {
     // Same rule as the engine: drivers with MAX_OPEN_TASKS open jobs are
     // left out unless that leaves nobody.
-    const pool = withoutFullDrivers(s.drivers, (d) => routeData[d.driver_id]?.openTasks ?? 0).pool;
+    const pool = withoutFullDrivers(s.drivers, (d) =>
+      loadForPickup(routeData[d.driver_id]?.openTasks ?? 0, routeData[d.driver_id]?.placesAhead, s.pickup_customer_id)).pool;
     const rankedDrivers = pool
       .map((d) => {
         const ref           = routeData[d.driver_id]?.referenceStop ?? null;
