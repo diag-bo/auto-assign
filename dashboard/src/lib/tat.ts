@@ -397,7 +397,27 @@ function isUnmeasuredOutbound(fromName: string | null, toName: string | null): b
   return fromName === CENTRAL_LAB_NAME && toName !== CENTRAL_LAB_NAME && BRANCH_NAME.test(toName ?? "");
 }
 
-export function legsForRoute(route: TimelineRoute, tripDate: string): TatLeg[] {
+/**
+ * When the job reached THIS driver, epoch ms: the job list's assigned_ts, which is
+ * the LAST assignment (checked against Cartrack's job activity, 2026-11-29). A job
+ * that sat with another driver first was not this driver's to ride until then —
+ * about 7% of a day's jobs move between drivers. Never later than the driver
+ * starting or reaching the stop: a re-assignment to the same driver mid-job
+ * stamps a fresh assigned_ts after they had set off.
+ */
+function handedOf(s: TimelineStop, assignedAt: Map<number, string>): number {
+  const ms = Date.parse(toIso(assignedAt.get(s.jobId)) ?? "");
+  const acted = [s.activityStartedTs, s.activityArrivedTs, s.activityCompletedTs]
+    .map((t) => Date.parse(toIso(t) ?? "")).filter(Number.isFinite);
+  return acted.length ? Math.min(ms, ...acted) : ms;
+}
+const later = (a: number | null, b: number) => (Number.isFinite(b) ? Math.max(a ?? b, b) : a);
+
+export function legsForRoute(
+  route: TimelineRoute, tripDate: string,
+  /** job_id → assigned_ts from the job list; jobs absent keep the old reading. */
+  assignedAt: Map<number, string> = new Map(),
+): TatLeg[] {
   const driverId = driverIdOf(route);
   if (!driverId) return [];
 
@@ -410,8 +430,8 @@ export function legsForRoute(route: TimelineRoute, tripDate: string): TatLeg[] {
       stop: s,
       completed: toIso(s.activityCompletedTs),
       arrived: toIso(s.activityArrivedTs),
-      available: availabilityOf(s, tripDate),
-      ready: readyOf(s),
+      available: later(availabilityOf(s, tripDate), handedOf(s, assignedAt)),
+      ready: later(readyOf(s), handedOf(s, assignedAt)),
       due: dueOf(s, tripDate),
     }))
     .filter((e): e is StopEntry => e.completed !== null)
@@ -634,11 +654,13 @@ export async function buildDayLegs(
   routes: TimelineRoute[], tripDate: string,
   /** v_driver_start_psc by driver — the start for drivers who did not tap in. */
   configStarts: Map<string, ConfigStartRow[]> = new Map(),
+  /** job_id → assigned_ts (the last assignment) from the job list. */
+  assignedAt: Map<number, string> = new Map(),
 ): Promise<{ legs: TatLeg[]; stats: DistanceStats }> {
   const legs: TatLeg[] = [];
   const starts: { leg: TatLeg; ts: string | null; lat: number; lng: number }[] = [];
   for (const r of routes) {
-    const own = legsForRoute(r, tripDate);
+    const own = legsForRoute(r, tripDate, assignedAt);
     legs.push(...own);
     const first = own[0];
     if (!first || first.from_lat == null || first.from_lng == null) continue;

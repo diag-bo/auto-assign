@@ -335,5 +335,22 @@ check("the 1.8 km case loosens from 8 to 14", benchmarkMinsFor(targetMinsFor(1.8
   check("lab → client → branch keeps both legs", legs.length === 2, `got ${legs.length}`);
 }
 
+// ── Re-assigned job: ready for THIS driver only from its last assignment ─────
+// Ready at 08:00 for someone else, handed to this driver at 08:40 while they sat
+// at Clinic A. The wait before 08:40 is not theirs; a re-assignment to the same
+// driver after they reached the stop never pushes "ready" past their arrival.
+{
+  const stops = [
+    stop({ id: 1, cust: "CLINIC", name: "Clinic A", lat: 10.78, lng: 106.68, arrived: "08:00:00", completed: "08:05:00" }),
+    stop({ id: 2, cust: "LAB", name: "D001", lat: 10.77, lng: 106.66, arrived: "09:10:00", completed: "09:20:00", sched: "08:00:00" }),
+  ];
+  const plain = legsForRoute(route(stops), DATE)[0];
+  const handed = legsForRoute(route(stops), DATE, new Map([[20, `${DATE} 08:40:00`]]))[0];
+  check("without an assignment time, ready = the scheduled stamp", plain?.to_ready_at?.startsWith(`${DATE}T01:00:00`) === true, String(plain?.to_ready_at));
+  check("re-assigned job is ready from its last assignment (08:40)", handed?.to_ready_at?.startsWith(`${DATE}T01:40:00`) === true, String(handed?.to_ready_at));
+  const after = legsForRoute(route(stops), DATE, new Map([[20, `${DATE} 09:15:00`]]))[0];
+  check("assignment after reaching the stop is capped at the arrival", after?.to_ready_at?.startsWith(`${DATE}T02:10:00`) === true, String(after?.to_ready_at));
+}
+
 console.log(failures === 0 ? "\nAll TAT leg checks passed." : `\n${failures} check(s) FAILED.`);
 process.exitCode = failures === 0 ? 0 : 1;

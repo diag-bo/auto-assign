@@ -9,7 +9,7 @@
  */
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
-import { getTimelineRoutes, type Env } from "./cartrack";
+import { getTimelineRoutes, getJobsByDate, type Env } from "./cartrack";
 import { archivePickupEvents } from "./pickup-setup";
 import { buildDayLegs, type ConfigStartRow } from "./tat";
 import { buildDayPay } from "./pay";
@@ -193,7 +193,15 @@ export async function archiveDay(date: string, env: Env = "prod", reads?: Mornin
         .catch((e) => { console.error("[tat-archive] start PSCs:", e instanceof Error ? e.message : e); return []; })) {
         (configStarts.get(row.driver_id) ?? configStarts.set(row.driver_id, []).get(row.driver_id)!).push(row);
       }
-      const { legs, stats } = await buildDayLegs(routes, date, configStarts);
+      // When each job reached the driver who did it — the timeline carries no
+      // assignment time. One list call; without it a re-assigned job is charged
+      // from when it was ready for whoever held it first.
+      const assignedAt = new Map<number, string>();
+      for (const j of await getJobsByDate(date, env)
+        .catch((e) => { console.error("[tat-archive] assigned times:", e instanceof Error ? e.message : e); return []; })) {
+        if (j.assigned_ts) assignedAt.set(j.job_id, j.assigned_ts);
+      }
+      const { legs, stats } = await buildDayLegs(routes, date, configStarts, assignedAt);
 
       const stamp = new Date().toISOString();
       if (legs.length > 0) {
