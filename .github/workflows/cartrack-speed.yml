@@ -1,0 +1,42 @@
+# Cartrack REST vs JSON-RPC timing (dashboard/scripts/cartrack-speed.mjs).
+#
+# Read-mostly: the job lists and a job detail. `create` also makes throwaway jobs
+# (no driver, D001, dated 30 days ahead, reference SPEEDTEST-…) and deletes each at once.
+# Manual only; no schedule. The push trigger is for this branch alone, so a run happens
+# when the script itself is changed there.
+name: Cartrack speed check
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds per call
+        default: "5"
+      create:
+        description: Also time job create + delete (throwaway jobs, deleted at once)
+        type: boolean
+        default: false
+  push:
+    branches: [claude/cartrack-rest-jsonrpc-speed-3achdm]
+    paths: [dashboard/scripts/cartrack-speed.mjs, .github/workflows/cartrack-speed.yml]
+
+concurrency: cartrack-speed
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Measure
+        run: >
+          node dashboard/scripts/cartrack-speed.mjs
+          --rounds ${{ inputs.rounds || '5' }}
+          ${{ (github.event_name == 'push' || inputs.create) && '--create' || '' }}
+        env:
+          CARTRACK_AUTH: ${{ secrets.CARTRACK_AUTH }}
+          CARTRACK_COOKIE: ${{ secrets.CARTRACK_COOKIE }}
+          CARTRACK_WEB_PASS: ${{ secrets.CARTRACK_WEB_PASS }}
