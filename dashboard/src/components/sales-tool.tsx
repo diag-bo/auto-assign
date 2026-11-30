@@ -1021,7 +1021,8 @@ export function SalesTool({ user, onLogout }: { user?: SalesUser; onLogout?: () 
   };
 
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  // `pending`: created but held for Logistics (too far from every PSC) — amber, not green.
+  const [result, setResult] = useState<{ ok: boolean; msg: string; pending?: boolean } | null>(null);
   const [duplicates, setDuplicates] = useState<{ customer_id: string; customer_name: string; address_line_1?: string; distance_m?: number }[] | null>(null);
 
   const maKhValid = /^\d{5,8}$/.test(maKh);
@@ -1093,7 +1094,9 @@ export function SalesTool({ user, onLogout }: { user?: SalesUser; onLogout?: () 
         if (data.blocked) {
           // Same client already has a location within 100m — unforceable, so no list.
           setDuplicates(null);
-          setResult({ ok: false, msg: "Địa điểm này đã có sẵn cho khách hàng. Cần tạo cho nhiều khoa? Liên hệ điều phối Logistics." });
+          setResult(data.pending
+            ? { ok: true, pending: true, msg: data.pending }
+            : { ok: false, msg: "Địa điểm này đã có sẵn cho khách hàng. Cần tạo cho nhiều khoa? Liên hệ điều phối Logistics." });
         } else if (res.status === 409 && data.matches?.length > 0) {
           setDuplicates(data.matches);
         } else {
@@ -1102,7 +1105,10 @@ export function SalesTool({ user, onLogout }: { user?: SalesUser; onLogout?: () 
       } else {
         // Cartrack is done either way (re-submitting would hit the 100m block), so
         // the form still clears — but a Labcenter miss must not read as success.
-        setResult(data.labcenter && !data.labcenter.ok
+        setResult(data.far
+          // Held for Logistics, who hear of any Labcenter miss in the same alert.
+          ? { ok: true, pending: true, msg: data.far.notice + (data.hours_saved === false ? " Giờ làm việc CHƯA lưu được, gửi giúp cho điều phối." : "") }
+          : data.labcenter && !data.labcenter.ok
           ? { ok: false, msg: `Đã tạo trên Cartrack nhưng CHƯA tạo được trên Labcenter (${data.labcenter.error}). Đã báo điều phối Logistics.` }
           : data.hours_saved === false
           ? { ok: false, msg: "Đã tạo địa điểm, nhưng CHƯA lưu được giờ làm việc — nhập lại ở tab SĐT, Địa Chỉ & Giờ." }
@@ -1756,10 +1762,12 @@ export function SalesTool({ user, onLogout }: { user?: SalesUser; onLogout?: () 
 
             {result && (
               <div className={`rounded-xl p-3.5 text-sm font-medium text-center ${
-                result.ok
+                result.pending
+                  ? "bg-amber-50 border border-amber-300 text-amber-900"
+                  : result.ok
                   ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
                   : "bg-red-50 border border-red-200 text-red-800"
-              }`}>
+              }`} role="status">
                 {result.msg}
               </div>
             )}
