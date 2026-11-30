@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Env } from "@/lib/cartrack";
-import { sbPatch, sbUpsert } from "@/lib/supabase-rest";
+import { sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
 import { check3plHandoff, complete3plHandoff } from "@/lib/three-pl-handoff";
-import { RIDE_HAIL_ADMINS, RIDE_HAIL_PROVIDERS, type RideHailTrip } from "@/lib/ride-hail";
+import { RIDE_HAIL_ADMINS, RIDE_HAIL_PROVIDERS, rideHailReport, type RideHailRow, type RideHailTrip } from "@/lib/ride-hail";
 
 // ── /api/admin/ride-hail — "Gửi xe công nghệ" in Điều chỉnh job ──────────────
 // POST {job_id, provider, amount_vnd, waybill, admin_name}: the same handoff as the
@@ -11,9 +11,28 @@ import { RIDE_HAIL_ADMINS, RIDE_HAIL_PROVIDERS, type RideHailTrip } from "@/lib/
 //   upserted on job_id, so a failed handoff is retried by sending again, never
 //   recorded twice.
 // PATCH {job_id, amount_vnd}: correct the amount afterwards.
+// GET ?month=YYYY-MM: Lương → "Xe công nghệ", what was paid by admin and provider.
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => list.includes(v as T);
+
+// ponytail: reads the whole table (~250 rows a year) so a waybill reused from an
+// earlier month shows up; move the totals into SQL if it ever reaches thousands.
+export async function GET(req: NextRequest) {
+  if (!supabaseConfigured()) return err("Supabase chưa cấu hình", 503);
+  const month = req.nextUrl.searchParams.get("month") ?? "";
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return err("month phải có dạng YYYY-MM", 400);
+  try {
+    const rows = await sbSelectAll<RideHailRow>(
+      "ride_hail_trips",
+      "select=job_id,provider,amount_vnd,waybill,admin_name,pickup_name,dropoff_name,trip_date,completed_at",
+      "job_id",
+    );
+    return NextResponse.json(rideHailReport(rows, month));
+  } catch (e) {
+    return err(String(e), 500);
+  }
+}
 
 export async function POST(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
