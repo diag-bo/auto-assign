@@ -31,6 +31,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Names only, never values: says whether the run can see the Cartrack secrets at all.
+      - name: Secrets visible to this run
+        run: echo "$SECRETS_JSON" | jq -r 'keys | join(" ")'
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
       - name: Measure
         run: >
           node dashboard/scripts/cartrack-speed.mjs
