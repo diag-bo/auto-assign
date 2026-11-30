@@ -2,12 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Plus, Trash2, AlertCircle } from "lucide-react";
-import { lineProblem, type ParkingPlace, type ParkingLine } from "@/lib/parking-fee";
+import { lineProblem, type ParkingPlace, type ParkingDeclaration } from "@/lib/parking-fee";
 
-interface Declaration { lines: ParkingLine[]; claimed_vnd: number; status: string; created_at: string }
 interface Data {
   month: string; months: string[]; period: { from: string; to: string };
-  places: ParkingPlace[]; visits: Record<string, number>; current: Declaration | null;
+  places: ParkingPlace[]; left: Record<string, number>; today_missing: boolean; history: ParkingDeclaration[];
 }
 interface Row { key: number; place_id: string; amount: string; times: string }
 
@@ -15,7 +14,11 @@ const vnd = (n: number) => n.toLocaleString("vi-VN") + "đ";
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
 const dmy = (d: string) => d.split("-").reverse().join("/");
 const STATUS: Record<string, string> = { pending: "Chờ duyệt", approved: "Đã duyệt", rejected: "Từ chối" };
+const STATUS_COLOR: Record<string, string> = { pending: "text-amber-700", approved: "text-green-700", rejected: "text-red-700" };
 const digits = (s: string) => s.replace(/\D/g, "");
+/** crypto.randomUUID is missing on older drivers' phones (iOS before 15.4). */
+const newId = () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+  (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (Number(c) / 4)))).toString(16));
 let nextKey = 1;
 const emptyRow = (): Row => ({ key: nextKey++, place_id: "", amount: "", times: "" });
 
@@ -43,6 +46,7 @@ function PlacePicker({ places, value, taken, onPick }: {
         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
       />
       {!open && picked && <p className="mt-0.5 text-[11px] text-gray-400 truncate">{picked.address}</p>}
+      {!open && picked?.fee_vnd === null && <p className="text-[11px] text-amber-700">Điểm mới — cần quản lý duyệt</p>}
       {open && (
         <ul className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto bg-white border border-gray-200 rounded-lg shadow-lg">
           {list.length === 0 && <li className="px-3 py-2 text-xs text-gray-400">Không tìm thấy</li>}
@@ -50,7 +54,7 @@ function PlacePicker({ places, value, taken, onPick }: {
             <li key={p.id}>
               <button type="button" onMouseDown={(e) => { e.preventDefault(); onPick(p); setOpen(false); setQ(""); }}
                 className="w-full text-left px-3 py-2 hover:bg-blue-50 focus:bg-blue-50 focus:outline-none">
-                <span className="block text-sm text-gray-800">{p.name}</span>
+                <span className="block text-sm text-gray-800">{p.name}{p.fee_vnd === null && <span className="ml-1 text-[11px] text-amber-700">điểm mới</span>}</span>
                 <span className="block text-[11px] leading-snug text-gray-400">{p.address}</span>
               </button>
             </li>
@@ -62,7 +66,8 @@ function PlacePicker({ places, value, taken, onPick }: {
 }
 
 /** "Gửi Xe" tab of /cham-cong: the signed-in driver declares the parking they
- *  paid in a payroll period. Rules and the check: lib/parking-fee.ts. */
+ *  paid in a payroll period. What was sent is final and listed read only below.
+ *  Rules and the check: lib/parking-fee.ts. */
 export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -73,6 +78,11 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
   const expiredRef = useRef(onExpired);
   expiredRef.current = onExpired;
 
+  // One id per form as it stands: a retry after a lost answer is saved once, and
+  // any edit makes it a different submission.
+  const requestId = useRef(newId());
+  const editRows = (f: (rs: Row[]) => Row[]) => { requestId.current = newId(); setRows(f); };
+
   const load = useCallback(async (month?: string) => {
     setLoadError("");
     const r = await fetch(`/api/parking-fee${month ? `?month=${month}` : ""}`, { cache: "no-store" });
@@ -80,10 +90,6 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
     const j = await r.json().catch(() => null);
     if (!j?.ok) { setLoadError(j?.error ?? "Không tải được dữ liệu."); return; }
     setData(j);
-    const cur = (j as Data).current;
-    setRows(cur && cur.status === "pending"
-      ? cur.lines.map((l) => ({ key: nextKey++, place_id: l.place_id, amount: String(l.amount_vnd), times: String(l.times) }))
-      : [emptyRow()]);
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -94,15 +100,15 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
   const lines = rows.map((r) => {
     const p = byId.get(r.place_id);
     const amount = Number(r.amount) || 0, times = Number(r.times) || 0;
-    const visits = p ? data?.visits[p.id] ?? 0 : 0;
+    const left = p ? data?.left[p.id] ?? 0 : 0;
     const filled = !!p && amount > 0 && times > 0;
-    return { r, p, amount, times, visits, claimed: amount * times, problem: filled ? lineProblem(amount, times, p!.fee_vnd, visits) : null, filled };
+    return { r, p, amount, times, claimed: amount * times, problem: filled ? lineProblem(amount, times, p!.fee_vnd, left) : null, filled };
   });
   const complete = lines.length > 0 && lines.every((l) => l.filled);
   const invalid = lines.some((l) => l.problem);
   const total = lines.reduce((s, l) => s + l.claimed, 0);
 
-  const setRow = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const setRow = (key: number, patch: Partial<Row>) => editRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
   async function submit() {
     if (!data) return;
@@ -111,15 +117,18 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
       const r = await fetch("/api/parking-fee", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          month: data.month,
+          month: data.month, request_id: requestId.current,
           lines: lines.map((l) => ({ place_id: l.r.place_id, amount_vnd: l.amount, times: l.times })),
         }),
       });
       if (r.status === 401) return expiredRef.current();
       const j = await r.json().catch(() => null);
       if (!j?.ok) { setMsg({ ok: false, text: j?.error ?? "Không gửi được. Thử lại sau." }); return; }
-      setMsg({ ok: true, text: `Đã gửi ${vnd(j.check.claimed_vnd)} — chờ duyệt.` });
+      setMsg({ ok: true, text: `Đã gửi ${vnd(j.claimed_vnd)}.${j.pending > 0 ? " Điểm mới đang chờ duyệt." : ""}` });
+      editRows(() => [emptyRow()]);
       load(data.month);
+    } catch {
+      setMsg({ ok: false, text: "Mất kết nối. Bấm gửi lại — phiếu đã nhận sẽ không bị ghi trùng." });
     } finally { setBusy(false); }
   }
 
@@ -131,18 +140,14 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
   return (
     <div className="space-y-4">
       {data.months.length > 1 ? (
-        <select value={data.month} onChange={(e) => load(e.target.value)}
+        <select value={data.month} onChange={(e) => { editRows(() => [emptyRow()]); setMsg(null); load(e.target.value); }}
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
           {data.months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
       ) : <p className="text-sm font-semibold text-gray-700">{monthLabel(data.month)}</p>}
 
-      {data.current && (
-        <p className="text-xs text-gray-500 bg-gray-50 rounded-lg px-3 py-2">
-          Đã gửi {vnd(data.current.claimed_vnd)} lúc {new Date(data.current.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })} ·{" "}
-          <span className="font-semibold">{STATUS[data.current.status] ?? data.current.status}</span>
-          {data.current.status === "pending" && ". Gửi lại sẽ thay bản trước."}
-        </p>
+      {data.today_missing && (
+        <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">Chưa tính được chuyến hôm nay. Vui lòng thử lại sau.</p>
       )}
 
       {lines.map((l, i) => (
@@ -150,7 +155,7 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">Điểm {i + 1}</span>
             {rows.length > 1 && (
-              <button type="button" aria-label="Xoá điểm này" onClick={() => setRows((rs) => rs.filter((r) => r.key !== l.r.key))}
+              <button type="button" aria-label="Xoá điểm này" onClick={() => editRows((rs) => rs.filter((r) => r.key !== l.r.key))}
                 className="text-gray-400 hover:text-red-600 p-1"><Trash2 size={14} /></button>
             )}
           </div>
@@ -175,7 +180,7 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
         </div>
       ))}
 
-      <button type="button" onClick={() => setRows((rs) => [...rs, emptyRow()])}
+      <button type="button" onClick={() => editRows((rs) => [...rs, emptyRow()])}
         className="w-full flex items-center justify-center gap-1.5 border border-dashed border-gray-300 rounded-xl py-2 text-sm text-gray-600 hover:bg-gray-50">
         <Plus size={14} /> Thêm điểm gửi xe
       </button>
@@ -194,6 +199,27 @@ export function ParkingFeeTab({ onExpired }: { onExpired: () => void }) {
         Xác nhận tiền gửi xe cần hoàn trả trong kỳ lương
       </button>
       {msg && <p className={`text-sm ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</p>}
+
+      {data.history.length > 0 && (
+        <div className="border-t border-gray-200 pt-3 space-y-2">
+          <p className="text-xs font-semibold text-gray-700">Đã gửi trong kỳ (không sửa được)</p>
+          {data.history.map((d) => (
+            <div key={d.id} className="bg-gray-50 rounded-lg px-3 py-2 text-xs text-gray-600 space-y-0.5">
+              <div className="flex justify-between gap-2">
+                <span>{new Date(d.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</span>
+                <span className={`font-semibold ${STATUS_COLOR[d.status] ?? ""}`}>{STATUS[d.status] ?? d.status}</span>
+              </div>
+              {d.lines.map((l) => (
+                <div key={l.place_id} className="flex justify-between gap-2">
+                  <span className="min-w-0 truncate">{l.name}</span>
+                  <span className="shrink-0 tabular-nums">{l.times} × {vnd(l.amount_vnd)}</span>
+                </div>
+              ))}
+              {d.status === "rejected" && d.decision_note && <p className="text-red-700">Lý do: {d.decision_note}</p>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

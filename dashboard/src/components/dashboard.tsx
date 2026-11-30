@@ -28,6 +28,7 @@ import { PayTeamPanel } from "./pay-team-panel";
 import { OvertimeReviewPanel } from "./overtime-review-panel";
 import { GasAllowancePanel } from "./gas-allowance-panel";
 import { RideHailPanel } from "./ride-hail-panel";
+import { ParkingReviewPanel } from "./parking-review-panel";
 import { LocationsPanel, TplMappingsPanel } from "./locations-panel";
 import { ClientBotsPanel } from "./client-bots-panel";
 import { toast } from "sonner";
@@ -42,7 +43,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
 
 export function Dashboard() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -697,7 +698,7 @@ export function Dashboard() {
 
   const setupActive = ["config", "schedule", "shifts", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
-  const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail";
+  const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
 
   /** Main menu, on the dark header bar. Icons only from 2xl: at 1280–1536px
    *  they are what pushed the bar onto a second line. */
@@ -868,6 +869,7 @@ export function Dashboard() {
             <button aria-pressed={rightTab === "overtime"} onClick={() => setRightTab("overtime")} className={tabBtn(rightTab === "overtime")}>Tăng ca</button>
             <button aria-pressed={rightTab === "gas"} onClick={() => setRightTab("gas")} className={tabBtn(rightTab === "gas")}>Phụ cấp xăng</button>
             <button aria-pressed={rightTab === "ridehail"} onClick={() => setRightTab("ridehail")} className={tabBtn(rightTab === "ridehail")}>Xe công nghệ</button>
+            <button aria-pressed={rightTab === "parking"} onClick={() => setRightTab("parking")} className={tabBtn(rightTab === "parking")}>Gửi xe</button>
           </nav>}
           {syncFailure && (
             <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-900 shrink-0">
@@ -1051,6 +1053,8 @@ export function Dashboard() {
               <div className="h-[72vh] lg:h-full"><GasAllowancePanel /></div>
             ) : rightTab === "ridehail" ? (
               <div className="h-[72vh] lg:h-full"><RideHailPanel /></div>
+            ) : rightTab === "parking" ? (
+              <div className="h-[72vh] lg:h-full"><ParkingReviewPanel /></div>
             ) : rightTab === "drivers" ? (
               <div className="h-[72vh] lg:h-full"><DriverListPanel /></div>
             ) : rightTab === "newcustomer" ? (

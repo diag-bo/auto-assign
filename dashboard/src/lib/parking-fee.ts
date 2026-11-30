@@ -2,28 +2,35 @@
  * Tiền gửi xe — a driver declares, per payroll period, the parking they paid:
  * per place, the price of one parking and how many times. A place is one
  * Cartrack client (master_clients row); its standard price is
- * master_clients.parking_fee_vnd (null = not a parking place).
+ * master_clients.parking_fee_vnd (null = a NEW place).
  *
- * The check is per line and strict (supervisor, 2026-11-19 — some places are
- * free for the first hour, so anything above the record is refused, not just
- * flagged): the price may not exceed the standard price, and the count may not
- * exceed the driver's VISITS in the period, a visit being an arrival at the
- * client from a different client (tat_legs — consecutive stops there are one
- * parking). An invalid line blocks the whole submission until corrected.
+ * A submission is FINAL and adds to the ones before it. Per line: the price may
+ * not exceed the standard price (supervisor, 2026-11-19 — some places are free for
+ * the first hour), and the count may not exceed the driver's VISITS in the period
+ * minus what they already claimed there. A known place that passes is accepted at
+ * once; a new place waits for a supervisor, whose approval records its price
+ * (2026-11-30). The check that counts is SQL `parking_submit`; this file is the
+ * browser's copy of it plus the parts that need no database.
+ *
+ * A visit is an arrival at the client from a different client — consecutive stops
+ * there are one parking — or the first stop of the day. Past days come from
+ * tat_legs (SQL `parking_visits`), today from the day the engine stored.
  */
+import { isChamCong } from "./job-filters";
 import { payrollPeriod, runningPayMonth } from "./pay-period";
 
 export interface ClientRow {
-  customer_id: string; customer_name: string | null; address_line_1: string | null; parking_fee_vnd: number;
+  customer_id: string; customer_name: string | null; address_line_1: string | null; parking_fee_vnd: number | null;
 }
-export interface ParkingPlace { id: string; name: string; address: string; fee_vnd: number }
+/** fee_vnd null = a new place: no price recorded yet, so a claim there waits. */
+export interface ParkingPlace { id: string; name: string; address: string; fee_vnd: number | null }
 export interface ParkingLineInput { place_id: string; amount_vnd: number; times: number }
-export interface ParkingLine extends ParkingLineInput {
-  name: string; fee_vnd: number; visits: number; claimed_vnd: number;
-  /** Vietnamese reason the line is refused, or null. */
-  problem: string | null;
+/** A line as stored on a submission. */
+export interface ParkingLine extends ParkingLineInput { name: string; fee_vnd: number | null; claimed_vnd: number }
+export interface ParkingDeclaration {
+  id: number; driver_id: string; driver_name: string; pay_month: string; lines: ParkingLine[]; claimed_vnd: number;
+  status: "pending" | "approved" | "rejected" | "withdrawn"; created_at: string; decided_at: string | null; decision_note: string;
 }
-export interface ParkingCheck { lines: ParkingLine[]; claimed_vnd: number; valid: boolean }
 
 /** "SENDOUT4 - D5 - NCThanh - Bệnh Viện Chợ Rẫy" → "Bệnh Viện Chợ Rẫy". Code,
  *  district and street are the first three parts; the name may itself hold " - ". */
@@ -42,12 +49,36 @@ export function toPlaces(rows: ClientRow[]): ParkingPlace[] {
   })).sort((a, b) => a.name.localeCompare(b.name, "vi") || a.address.localeCompare(b.address, "vi"));
 }
 
-/** Visits per client: arrivals there from a different client. */
-export function countVisits(legs: { from_customer_id: string | null; to_customer_id: string | null }[]): Map<string, number> {
+interface VisitJob {
+  reference_number: string | null; labels: string[];
+  stops: { customer_id: string | undefined; activity_arrived_ts: string | null; activity_completed_ts: string | null }[];
+}
+
+/** One account's visits today, {place: [arrival]}: the stops they finished, in the
+ *  order worked, consecutive stops at one client being one visit. Cartrack times
+ *  carry no zone and are VN. */
+export function visitsFromJobs(jobs: VisitJob[]): Map<string, string[]> {
+  const iso = (ts: string) => `${ts.replace(" ", "T")}+07:00`;
+  const stops = jobs.filter((j) => !isChamCong(j)).flatMap((j) => j.stops)
+    .filter((s) => s.activity_completed_ts)
+    .sort((x, y) => x.activity_completed_ts!.localeCompare(y.activity_completed_ts!));
+  const out = new Map<string, string[]>();
+  let prev: string | undefined;
+  for (const s of stops) {
+    if (s.customer_id && s.customer_id !== prev) {
+      out.set(s.customer_id, [...(out.get(s.customer_id) ?? []), iso(s.activity_arrived_ts ?? s.activity_completed_ts!)]);
+    }
+    prev = s.customer_id;
+  }
+  return out;
+}
+
+/** Times already claimed per place: waiting and accepted submissions, never rejected ones. */
+export function claimedTimes(rows: Pick<ParkingDeclaration, "lines" | "status">[]): Map<string, number> {
   const n = new Map<string, number>();
-  for (const l of legs) {
-    if (!l.to_customer_id || l.from_customer_id === l.to_customer_id) continue;
-    n.set(l.to_customer_id, (n.get(l.to_customer_id) ?? 0) + 1);
+  for (const d of rows) {
+    if (d.status !== "pending" && d.status !== "approved") continue;
+    for (const l of d.lines) n.set(l.place_id, (n.get(l.place_id) ?? 0) + l.times);
   }
   return n;
 }
@@ -72,24 +103,14 @@ export function badLines(lines: unknown, places: Map<string, ParkingPlace>): str
     if (!p) return "Chọn điểm gửi xe từ danh sách.";
     if (seen.has(p.id)) return `${p.name}: mỗi điểm chỉ nhập một dòng.`;
     seen.add(p.id);
-    if (!Number.isInteger(l.amount_vnd) || l.amount_vnd! <= 0) return `${p.name}: số tiền 1 lần không hợp lệ.`;
-    if (!Number.isInteger(l.times) || l.times! <= 0) return `${p.name}: số lần không hợp lệ.`;
+    if (!Number.isInteger(l.amount_vnd) || l.amount_vnd! <= 0 || l.amount_vnd! > 1_000_000) return `${p.name}: số tiền 1 lần không hợp lệ.`;
+    if (!Number.isInteger(l.times) || l.times! <= 0 || l.times! > 1_000) return `${p.name}: số lần không hợp lệ.`;
   }
   return null;
 }
 
 /** The driver is told THAT a line is wrong, never why (supervisor, 2026-11-19):
  *  naming the limit would tell them what to type. */
-export function lineProblem(amount: number, times: number, fee: number, visits: number): string | null {
-  return amount > fee || times > visits ? "Yêu cầu không hợp lệ" : null;
-}
-
-export function checkLines(lines: ParkingLineInput[], places: Map<string, ParkingPlace>, visits: Map<string, number>): ParkingCheck {
-  const out: ParkingLine[] = lines.map((l) => {
-    const p = places.get(l.place_id)!;
-    const v = visits.get(p.id) ?? 0;
-    return { place_id: p.id, amount_vnd: l.amount_vnd, times: l.times, name: p.name, fee_vnd: p.fee_vnd,
-      visits: v, claimed_vnd: l.amount_vnd * l.times, problem: lineProblem(l.amount_vnd, l.times, p.fee_vnd, v) };
-  });
-  return { lines: out, claimed_vnd: out.reduce((s, l) => s + l.claimed_vnd, 0), valid: out.every((l) => !l.problem) };
+export function lineProblem(amount: number, times: number, fee: number | null, left: number): string | null {
+  return (fee != null && amount > fee) || times > left ? "Yêu cầu không hợp lệ" : null;
 }

@@ -676,6 +676,18 @@ export async function driversJobs(
 }
 
 /**
+ * Several drivers' jobs exactly as the engine last stored them: two Redis commands,
+ * and NEVER a rebuild — for a reader (Gửi Xe) that can say "not counted yet" instead.
+ * null = no stored copy (the engine is off and the day's copy has expired).
+ */
+export async function storedDriversJobs(date: string, env: Env, driverIds: string[]): Promise<Map<string, SnapJob[]> | null> {
+  const redis = getRedis();
+  if (!redis) return null;
+  try { return (await readDriversSlice(redis, env, date, driverIds))?.byDriver ?? null; }
+  catch { return null; }
+}
+
+/**
  * Whole jobs by id, straight off the stored day in ONE HMGET — for LABELS only.
  *
  * The job-admin search asks Cartrack for stops on the road, and Cartrack returns only
