@@ -81,8 +81,8 @@ eq("the final says chính thức", post.startsWith("Team gửi lịch làm việ
 eq("no @All in either", (draft + post).includes("@All"), false);
 eq("points at the open-slots picture", post.includes('(xem hình "Ca còn trống")'), true);
 eq("counts two digits, as before", post.includes("Hiện đang trống 02 vị trí"), true);
-eq("lists an empty slot with its hours", post.includes("D022\t06:00 - 15:00\n"), true);
-eq("marks the leave-opened slot, by its short name", post.includes("PK Q2, Bình Thạnh ca 2\t15:00 - 20:00 (cần người thay)"), true);
+eq("lists an empty slot with its hours", post.includes("\n- D022\t06:00 - 15:00\n"), true);
+eq("marks the leave-opened slot, by its short name", post.includes("\n- PK Q2, Bình Thạnh ca 2\t15:00 - 20:00 (cần người thay)"), true);
 eq("never names who is on leave", post.includes("Hùng"), false);
 eq("keeps the B1–B3 leave steps", post.includes("B3: Thường xuyên kiểm tra"), true);
 eq("fits one Zalo message", post.length <= 2000, true);

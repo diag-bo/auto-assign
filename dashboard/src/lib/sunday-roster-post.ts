@@ -78,8 +78,9 @@ export const openLines = (lines: PostLine[]) => lines.filter((l) => isPublished(
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+/** One "- " line per slot: sent as Zalo markdown, each becomes a real bullet. */
 function slotList(open: PostLine[]): string {
-  return open.map((l) => `${displayArea(l.area)}\t${displayShift(l.shift)}${l.away ? " (cần người thay)" : ""}`).join("\n");
+  return open.map((l) => `- ${displayArea(l.area)}\t${displayShift(l.shift)}${l.away ? " (cần người thay)" : ""}`).join("\n");
 }
 
 /** Wednesday 13:00 sends the DRAFT, Friday 13:00 the FINAL. */

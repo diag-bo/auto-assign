@@ -188,7 +188,7 @@ const driverGroups = () => {
 export async function sendDriverGroup(text: string): Promise<boolean> {
   const g = driverGroups();
   if (!g) return false;
-  const sent = await Promise.all(g.chats.map((c) => sendZaloMessage(g.token, c, text)));
+  const sent = await Promise.all(g.chats.map((c) => sendZaloMessage(g.token, c, text, "markdown")));
   return sent.every(Boolean);
 }
 
@@ -214,7 +214,7 @@ export async function postWeekly(date: string, stage: Stage, opts: { test?: bool
   const results = await Promise.all(g.chats.map(async (c) => {
     const photos: boolean[] = [];
     for (const u of urls) photos.push(await sendZaloPhoto(g.token, c, u));
-    return { c, photos, text: await sendZaloMessage(g.token, c, text) };
+    return { c, photos, text: await sendZaloMessage(g.token, c, text, "markdown") };
   }));
   const failed = results.filter((r) => !r.text || r.photos.some((p) => !p));
   return failed.length
@@ -238,7 +238,7 @@ async function alertAdmins(date: string, next: Stage): Promise<void> {
     const [url] = await preparedImageUrls(date, lines, next, ["open"]);
     if (url && !(await sendZaloPhoto(token, chat, url))) console.warn("[sunday-roster] admin alert picture not sent", date);
   }
-  await notifyAdminGroup(text);
+  await notifyAdminGroup(text, "markdown");
 }
 
 /** Lịch CN mẫu: the last TEMPLATE_WEEKS saved Sundays, averaged (`averageRoster`). */
