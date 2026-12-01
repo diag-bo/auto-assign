@@ -21,6 +21,21 @@ export type SalesUser = { email: string; name: string };
 const SALES_ADMINS = new Set(["long.nguyen@diag.vn"]);
 export const isSalesAdmin = (email: string) => SALES_ADMINS.has(email.trim().toLowerCase().replace(/\+[^@]*@/, "@"));
 
+/** Reps who also see and act on everything another person does, exact addresses only
+ *  (supervisor, 2026-12-01: Lại Quốc Kỳ Anh as Bùi Thị Hà). They still sign in, and are
+ *  named in every notice, as themselves. */
+const SAME_ACCESS_AS: Record<string, string> = { "anh.lai@diag.vn": "ha.bui@diag.vn" };
+
+/** The addresses whose clients this sign-in may see: its own, plus the one it shares. */
+export function accessEmails(email: string): string[] {
+  const me = email.trim().toLowerCase();
+  return [me, SAME_ACCESS_AS[me]].filter(Boolean);
+}
+
+/** The one ownership test: is a client with this owner / supervisor this sign-in's? */
+export const ownsClient = (email: string, owner?: string | null, supervisor?: string | null) =>
+  isSalesAdmin(email) || [owner, supervisor].some((e) => !!e && accessEmails(email).includes(e.toLowerCase()));
+
 function hmac(body: string): string {
   const s = process.env.DRIVER_SESSION_SECRET || process.env.CARTRACK_WEB_PASS || "";
   return crypto.createHmac("sha256", s).update(body).digest("base64url");
@@ -70,7 +85,7 @@ export async function repClients<T extends object = object>(email: string, filte
   const rows = await sbSelect<T & { customer_id: string; client_code: string | null; sales_email: string | null; supervisor_email: string | null }>(
     "master_clients_read",
     `select=${select},sales_email,supervisor_email&${filter}` +
-      (admin ? "" : `&and=(or(sales_email.ilike.${encodeURIComponent(`"${me}"`)},supervisor_email.ilike.${encodeURIComponent(`"${me}"`)}))`) +
+      (admin ? "" : `&and=(or(${accessEmails(me).flatMap((e) => ["sales_email", "supervisor_email"].map((c) => `${c}.ilike.${encodeURIComponent(`"${e}"`)}`)).join(",")}))`) +
       "&limit=5000");
-  return admin ? rows : rows.filter((r) => r.sales_email?.toLowerCase() === me || r.supervisor_email?.toLowerCase() === me);
+  return rows.filter((r) => ownsClient(me, r.sales_email, r.supervisor_email));
 }
