@@ -23,6 +23,19 @@ const QUARTER_HOURS = Array.from({ length: 69 }, (_, i) => {
   const m = 330 + i * 15;
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 });
+const IN_ORDER = ["open", "break_from", "break_to", "close"] as const;
+/** The times a field may take: after every time set before it in the day and before
+ *  every one set after it, so a close earlier than the open is never offered. The
+ *  first and last slot are kept for the open and the close. The field's own value
+ *  always stays, even one off the quarter-hour. */
+export function timeOptions(day: DayDraft | undefined, field: (typeof IN_ORDER)[number]): string[] {
+  const i = IN_ORDER.indexOf(field);
+  const set = (fs: readonly (typeof IN_ORDER)[number][]) => fs.map((f) => day?.[f]).filter((t): t is string => !!t).sort();
+  const lo = set(IN_ORDER.slice(0, i)).at(-1) ?? (i ? QUARTER_HOURS[0] : "");
+  const hi = set(IN_ORDER.slice(i + 1))[0] ?? (i < 3 ? QUARTER_HOURS[QUARTER_HOURS.length - 1] : "24:00");
+  const own = day?.[field];
+  return [...new Set([...QUARTER_HOURS.filter((t) => t > lo && t < hi), ...(own ? [own] : [])])].sort();
+}
 const TIME_INPUT = "flex-1 min-w-0 min-h-[40px] appearance-none [text-align-last:center] border rounded-lg px-1 py-1.5 text-base bg-white focus:outline-none focus:ring-2 focus:ring-slate-400";
 
 /** Giờ làm việc, laid out like Google Business Profile: a switch and a time range
@@ -76,9 +89,7 @@ export function HoursEditor({ value, onChange }: { value: WeekDraft; onChange: (
               className={`${TIME_INPUT} ${dayError ? "border-red-300" : ""} ${x?.from ? "text-slate-400" : "text-slate-800"}`}
             >
               <option value="">--:--</option>
-              {/* A saved time off the quarter-hour still shows as itself. */}
-              {x?.[f] && !QUARTER_HOURS.includes(x[f]!) && <option value={x[f]}>{x[f]}</option>}
-              {QUARTER_HOURS.map((t) => <option key={t} value={t}>{t}</option>)}
+              {timeOptions(x, f).map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           );
           return (

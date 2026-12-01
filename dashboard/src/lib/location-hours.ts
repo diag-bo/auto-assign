@@ -53,7 +53,7 @@ export function weekHoursGroups(h: WeekHours | null | undefined): { days: string
   const text = (d: DayHours) => {
     if (d.closed) return "nghỉ";
     const span = d.open || d.close ? `${d.open ?? "?"}–${d.close ?? "?"}` : "";
-    const brk = d.break_from ? `nghỉ ${d.break_from}–${d.break_to}` : "";
+    const brk = d.break_from ? `nghỉ ${d.break_from}–${d.break_to ?? "?"}` : "";
     return span && brk ? `${span} (${brk})` : span || brk;
   };
   const parts: { days: string; text: string }[] = [];
