@@ -7,7 +7,7 @@ import serverChromium from "@sparticuz/chromium-min";
 const CHROMIUM_PACK = "https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.x64.tar";
 import { chromium } from "playwright-core";
 import { authenticator } from "otplib";
-import { runMisaSync, readPendingOvertime } from "../../../misa-fetcher/lib/run.mjs";
+import { runMisaSync, readPendingOvertime, approvePendingOvertime } from "../../../misa-fetcher/lib/run.mjs";
 import { findLeaveConflict, loadLeaveEntriesStrict } from "./leave-config";
 import { deleteMasterLeaves, masterLeaveRows } from "./master-leave";
 
@@ -56,6 +56,12 @@ const run = async (months: string[]) => runMisaSync({...await browserOptions(),.
 /** Overtime requests waiting for approval in MISA (read only). */
 export async function readMisaOvertime() {
   return readPendingOvertime(await browserOptions());
+}
+
+/** Approve requests as the MISA login. Guarded by /api/overtime/approve — nothing
+ *  else may call this. */
+export async function approveMisaOvertime(ids: number[], vet: (rows: Record<string, unknown>[], userId: number, approved: Record<string, unknown>[]) => Promise<Map<number, string | null>>, deadline: number) {
+  return approvePendingOvertime({ ...(await browserOptions()), ids, vet, deadline });
 }
 
 /** Every month in ONE browser. One launch per month, each its own invocation, kept

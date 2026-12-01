@@ -25,6 +25,9 @@ const URLS = {
   timesheets: `${ORIGIN}/APIS/g2/TimeSheetAPI/api/TimeSheet/v2/datapaging`,
   timesheetDetail: `${ORIGIN}/APIS/g2/TimeSheetAPI/api/TimeSheetDetail/paging`,
   overtime: `${ORIGIN}/APIS/g2/TimeSheetAPI/api/OverTime/v2/datapaging`,
+  // The approver's own app ("Quản lý đơn") — acts as whoever is logged in.
+  appData: `${ORIGIN}/APIS/g1/EmployeeCnBAPI/api/System/app-data`,
+  otApp: `${ORIGIN}/APIS/g1/EmployeeCnBAPI/api/Overtime`,
 };
 
 const WRONG_CREDS_TEXT = "Tên đăng nhập hoặc mật khẩu không đúng";
@@ -154,7 +157,9 @@ async function login(page, context, { username, password, totpSecret, generateTo
   await page.waitForFunction(
     (errText) =>
       !!document.querySelector('input[name="otp"]') ||
-      (document.body.innerText || "").includes(errText) ||
+      // No body for a moment while MISA navigates away from the form; reading it
+      // then threw and lost the login (2026-12-01).
+      (document.body?.innerText || "").includes(errText) ||
       !location.pathname.startsWith("/login"),
     WRONG_CREDS_TEXT,
     { timeout: 45_000 },
@@ -163,7 +168,7 @@ async function login(page, context, { username, password, totpSecret, generateTo
   if (!(await page.evaluate(() => location.pathname.startsWith("/login")))) {
     log("device remembered — logged in without an OTP prompt");
   } else {
-    if (await page.evaluate((t) => (document.body.innerText || "").includes(t), WRONG_CREDS_TEXT)) {
+    if (await page.evaluate((t) => (document.body?.innerText || "").includes(t), WRONG_CREDS_TEXT)) {
       throw new Error("MISA rejected credentials — wrong username or password");
     }
 
@@ -426,29 +431,92 @@ const OVERTIME_COLUMNS =
   "OverTimeID,EmployeeID,EmployeeCode,FullName,JobPositionName,ApprovalName,OrganizationUnitID,OrganizationUnitName,ApplyDate,BreakTimeFrom,BreakTimeTo,FromDate,ToDate,Reason,Status,WorkingShiftName,OverTimeInWorkingShiftName,Description,DataSourceID,ApprovalToID,Step,NextStep,IsProcess,ProcessApprovalOldID,StepOld,NextStepOld,IsApplyProcessNew,JobPositionID,JobTitleID,WorkingShiftID,OverTimeInWorkingShift,RelationShipNames,OvertimeType,OvertimeTypeName,TotalTime,EmployeeOverTimeNames,EmployeeOverTimeCodes,EmployeeOverTimeIDs,WorkingShiftCode,JobTitleName,ProcessApprovalOldValue,IsApply,WorkLocationName,ShowEmployeeOverTime,IsAttachedFile,TimeZone,IsMultipleDate,BreakTimeStart,BreakTimeEnd,RelationShipIDs,FromTime,ToTime,ProcessDetail,IsViolateDeadline,ViolateDeadlineType,ViolateDeadlineValue";
 const OVERTIME_PAGE_SIZE = 100;
 
-export async function fetchOvertime(page, status = 1) {
+/** `since` (YYYY-MM-DD) keeps only requests ENDING on or after that day: newest
+ *  first, stopping at the first page that goes past it. The whole approved list is
+ *  20 MB and ~40 s, and this list ignores filters (tried 2026-12-01). Stops early
+ *  only while the rows really do come newest first; otherwise it reads everything. */
+export async function fetchOvertime(page, status = 1, since = null) {
   const all = [];
+  let ordered = true;
+  const end = (r) => String(r.ToDate ?? "");
   for (let pageIndex = 1; ; pageIndex++) {
     const resp = await pageFetch(page, URLS.overtime, {
       method: "POST",
       body: {
         PageSize: OVERTIME_PAGE_SIZE, PageIndex: pageIndex, Filter: null, CustomFilter: null, QuickSearch: null,
         CustomParam: { OrganizationUnitID: null, Inactive: false, Status: status },
-        // Name alone is not unique: same-name rows swap places between pages, so
+        // One sort column is not unique: equal rows swap places between pages, so
         // some come twice and others never (2026-11-19: 14 of 597 lost). The id
         // tie-break makes the order stable; the dedupe below is the backstop.
-        Sort: b64([{ selector: "FullName", desc: false }, { selector: "OverTimeID", desc: false }]), Columns: OVERTIME_COLUMNS,
+        Sort: b64([since ? { selector: "ToDate", desc: true } : { selector: "FullName", desc: false }, { selector: "OverTimeID", desc: false }]),
+        Columns: OVERTIME_COLUMNS,
       },
     });
     if (resp.status !== 200 || !resp.data?.Success) {
       throw new Error(`overtime page ${pageIndex} failed (HTTP ${resp.status}): ${resp.data?.UserMessage || resp.text?.slice(0, 200)}`);
     }
     const rows = Array.isArray(resp.data.Data) ? resp.data.Data : resp.data.Data?.PageData || [];
+    ordered &&= [all.at(-1), ...rows].filter(Boolean).every((r, i, a) => !i || end(a[i - 1]) >= end(r));
     all.push(...rows);
     if (rows.length < OVERTIME_PAGE_SIZE) break;
+    if (since && ordered && end(rows.at(-1)).slice(0, 10) < since) break;
     await page.waitForTimeout(300);
   }
-  const unique = [...new Map(all.map((r) => [r.OverTimeID, r])).values()];
-  log(`overtime status ${status}: ${unique.length} request(s)`);
+  const unique = [...new Map(all.map((r) => [r.OverTimeID, r])).values()].filter((r) => !since || end(r).slice(0, 10) >= since);
+  log(`overtime status ${status}${since ? ` since ${since}` : ""}: ${unique.length} request(s)`);
   return unique;
+}
+
+// -------------------------------------------------------- overtime approve ---
+// The calls MISA's approve page makes, in its order (read from its page code,
+// 2026-12-01): hour limits, locked timesheet, approval deadline, then
+// approve-request. Whether approve-request repeats those checks is not known, so
+// all three run here and anything but a clear pass refuses.
+
+/** EmployeeID of the logged-in person — the approver everything is done as. */
+export async function fetchMisaUserId(page) {
+  const r = await pageFetch(page, URLS.appData);
+  const id = Number(r.data?.Data?.UserInfo?.EmployeeID);
+  if (r.status !== 200 || !id) throw new Error(`MISA user unknown (HTTP ${r.status})`);
+  return id;
+}
+
+/** Why MISA's own pre-checks stop this approval, or null when all three pass. */
+export async function precheckOvertime(page, id) {
+  const post = (path, body) => pageFetch(page, `${URLS.otApp}/${path}`, { method: "POST", body });
+  const ok = (r) => r.status === 200 && r.data?.Success === true;
+  const exceed = await post("validate-overtime-exceed", { OverTimeIDs: String(id) });
+  if (!ok(exceed) || !Array.isArray(exceed.data.Data)) return "MISA không kiểm được giới hạn giờ làm thêm";
+  if (exceed.data.Data.length) return "Vượt giới hạn giờ làm thêm của MISA — duyệt trong MISA";
+  const lock = await post("check-requests-warnings", { RequestIDs: String(id), CheckRequestWarningType: "ValidateTimesheetLock" });
+  if (!ok(lock)) {
+    return lock.data?.ValidateInfo?.some?.((v) => v.Code === "TimesheetPeriodLocked")
+      ? "Bảng công của kỳ này đã khoá trong MISA" : "MISA không kiểm được khoá bảng công";
+  }
+  const due = await post("check-overdue", { SubSystemCode: "OverTime", ListRequestID: String(id) });
+  if (!ok(due) || !due.data.Data) return "MISA không kiểm được hạn duyệt";
+  if (due.data.Data.IsAllValid !== true) return "Đã quá hạn duyệt của MISA";
+  return null;
+}
+
+const REFUSALS = {
+  NO_DATA_EXIST: "MISA không còn đơn này", Disable_Edit_Approval_Request: "MISA không cho sửa đơn này",
+  Invalid_Approver_Request: "MISA: không phải người duyệt của đơn này",
+  APPROVAL_DATE_OVERDUE: "Đã quá hạn duyệt của MISA", APPROVAL_DATE_OVERDUE_MULTIPLE: "Đã quá hạn duyệt của MISA",
+};
+
+/**
+ * Approve ONE request (Status 2). Returns null when MISA took it, else its reason.
+ * "Success" alone is not a yes: a refusal comes back 200/Success with ValidateInfo
+ * filled, at either level. Sent ONCE — never retried, so a 5xx after MISA already
+ * saved cannot send it twice; the caller re-reads the request to know the truth.
+ */
+export async function approveOvertime(page, id) {
+  let r;
+  try {
+    r = await pageFetchOnce(page, `${URLS.otApp}/approve-request`, { method: "POST", body: { RequestIDs: String(id), Status: 2, Message: "" } });
+  } catch (e) { return `không rõ kết quả gửi (${e.message.slice(0, 120)})`; }
+  const info = [...(r.data?.Data?.ValidateInfo ?? []), ...(r.data?.ValidateInfo ?? [])];
+  if (r.status === 200 && r.data?.Success === true && !info.length) return null;
+  return REFUSALS[info[0]?.Code] ?? (info[0]?.ErrorMessage || r.data?.UserMessage || `MISA từ chối (HTTP ${r.status})`);
 }

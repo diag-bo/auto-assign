@@ -1,7 +1,7 @@
 /** Shared MISA pipeline for CLI and Vercel. Browser/OTP runtime is supplied by the caller. */
 import fs from "node:fs";
 import path from "node:path";
-import { createSession, ensureLoggedIn, fetchOvertime, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
+import { createSession, ensureLoggedIn, fetchOvertime, fetchMisaUserId, precheckOvertime, approveOvertime, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
 import { monthRange, payPeriodRange, buildLeaveMap, parseShifts, pickTimesheets, parseTimesheetShifts } from "./parse.mjs";
 import { pushSupabase, saveOvertimeSnapshot } from "./sinks.mjs";
 import {
@@ -347,6 +347,62 @@ export async function readPendingOvertime({ creds, chromium, launchOptions, stat
     const rows = await fetchOvertime(page, 1);
     await saveOvertimeSnapshot(rows).catch((e) => console.warn(`[misa] overtime snapshot not saved: ${e.message}`));
     return rows;
+  } finally {
+    await browser.close();
+  }
+}
+
+const MISA_CALLS = { createSession, ensureLoggedIn, fetchMisaUserId, fetchOvertime, precheckOvertime, approveOvertime, saveOvertimeSnapshot };
+/**
+ * Approve overtime requests as the logged-in MISA user. `vet(rows, userId,
+ * approvedRows)` gets the pending and approved lists read in THIS session and
+ * returns Map(id → reason to refuse, or null): every decision is made on what MISA holds now, not on the saved copy.
+ *
+ * One at a time, and the outcome is what a re-read of MISA says, never the reply
+ * to the approve call: "approved", "passed" (on to the next approver), "refused"
+ * (nothing was sent, or MISA still has it with us), "unknown" (sent, not seen).
+ */
+export async function approvePendingOvertime({ creds, chromium, launchOptions, statePath, ids, vet, deadline = Infinity, misa = MISA_CALLS } = {}) {
+  if (!creds?.username || !creds.password || !creds.totpSecret) {
+    throw new Error("MISA_USERNAME / MISA_PASSWORD / MISA_TOTP_SECRET must be set");
+  }
+  const { browser, context, page } = await misa.createSession({ chromium, launchOptions, statePath });
+  try {
+    await misa.ensureLoggedIn(page, context, creds, monthRange(), statePath);
+    const me = await misa.fetchMisaUserId(page);
+    const waiting = await misa.fetchOvertime(page, 1);
+    // Every approved request that could share hours with a waiting one, or be one of
+    // ours once sent, ends on or after the earliest waiting day.
+    const since = waiting.map((r) => String(r.FromDate).slice(0, 10)).sort()[0];
+    const verdicts = await vet(waiting, me, since ? await misa.fetchOvertime(page, 2, since) : []);
+    const results = new Map(), sent = new Map();
+    for (const id of ids) {
+      const refuse = (reason) => results.set(id, { id, outcome: "refused", reason });
+      if (!verdicts.has(id)) { refuse("Đơn không còn chờ duyệt"); continue; }
+      if (verdicts.get(id) !== null) { refuse(verdicts.get(id)); continue; }
+      if (Date.now() > deadline) { refuse("Hết giờ — chưa gửi, duyệt lại lượt sau"); continue; }
+      let stop;
+      try { stop = await misa.precheckOvertime(page, id); }
+      catch (e) { stop = `MISA không kiểm được (${e.message.slice(0, 120)})`; }
+      if (stop) { refuse(stop); continue; }
+      sent.set(id, await misa.approveOvertime(page, id));
+    }
+    if (sent.size) {
+      let pending = null, approved = null;
+      try {
+        pending = await misa.fetchOvertime(page, 1);
+        approved = new Set((await misa.fetchOvertime(page, 2, since)).map((r) => Number(r.OverTimeID)));
+      } catch (e) { console.warn(`[misa] overtime re-read failed: ${e.message}`); }
+      for (const [id, said] of sent) {
+        const still = pending?.find((r) => Number(r.OverTimeID) === id);
+        results.set(id, approved?.has(id) ? { id, outcome: "approved" }
+          : still && Number(still.ApprovalToID) !== me ? { id, outcome: "passed", reason: `Đã chuyển tới ${still.ApprovalName ?? "người duyệt sau"}` }
+          : still ? { id, outcome: "refused", reason: said ?? "MISA chưa ghi nhận — đơn vẫn chờ duyệt" }
+          : { id, outcome: "unknown", reason: said ?? "Đã gửi nhưng chưa đọc lại được — kiểm trong MISA" });
+      }
+      if (pending) await misa.saveOvertimeSnapshot(pending).catch((e) => console.warn(`[misa] overtime snapshot not saved: ${e.message}`));
+    }
+    return ids.map((id) => results.get(id));
   } finally {
     await browser.close();
   }
