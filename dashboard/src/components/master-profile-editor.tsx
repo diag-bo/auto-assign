@@ -6,6 +6,8 @@ import { FilterMultiSelect } from "./filter-multi-select";
 import { isInactiveLocation } from "@/lib/location-status";
 import { haversineKm } from "@/lib/distance";
 import { staffCode } from "@/lib/display-names";
+import { cleanWeekHours, type WeekHours } from "@/lib/location-hours";
+import { HoursEditor, hoursKey, type WeekDraft } from "./hours-editor";
 
 type Kind = "client" | "driver";
 const clientFields = ["customer_name", "address_line_1", "address_line_2", "contact_number", "email", "postal_code", "client_reference", "latitude", "longitude", "default_dropoff_id", "eta_minutes", "is_active"];
@@ -57,6 +59,8 @@ export function MasterProfileEditor({ kind, id, initial, clients, linkedLabcente
 }) {
   const [draft, setDraft] = useState(() => Object.fromEntries((kind === "client" ? clientFields : driverFields)
     .map(key => [key, key === "phone_code" && creating ? "84" : key === "is_active" ? String(!isInactiveLocation(initial.customer_name)) : shiftFields.has(key) ? String(initial[key] ?? "").slice(0, 5) : String(initial[key] ?? "")])));
+  const savedHours = (initial.opening_hours ?? {}) as WeekHours;
+  const [hours, setHours] = useState<WeekDraft>(savedHours);
   const [gpsPaste,setGpsPaste]=useState("");
   const [keepGps, setKeepGps] = useState(!gpsOnly);
   const [saving, setSaving] = useState(false);
@@ -97,6 +101,11 @@ export function MasterProfileEditor({ kind, id, initial, clients, linkedLabcente
     try {
       if(kind==="client" && !keepGps && gpsPaste.trim() && !parseGpsPair(gpsPaste))throw new Error("Dán GPS theo dạng vĩ độ, kinh độ; vĩ độ từ −90 đến 90, kinh độ từ −180 đến 180");
       const patch = profilePatch(kind, creating?{}:initial, gpsOnly ? {latitude:draft.latitude,longitude:draft.longitude} : draft, keepGps);
+      if (kind === "client" && !gpsOnly && linkedLabcenter) {
+        const week = cleanWeekHours(hours);
+        if ("error" in week) throw new Error(week.error);
+        if (hoursKey(week.hours) !== hoursKey(savedHours)) patch.opening_hours = week.hours;
+      }
       if(creating) {
         const res=await fetch("/api/drivers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request_id:requestId,profile:patch})});
         const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error || `HTTP ${res.status}`);
@@ -140,6 +149,10 @@ export function MasterProfileEditor({ kind, id, initial, clients, linkedLabcente
         {/* Multi-line: in a one-line input, Enter submitted the form and saved only the first line. */}
         <label className="block min-w-0 space-y-1"><span className="text-xs font-medium text-slate-700">Lưu ý</span>
           <textarea className={`${fieldClass} min-h-20 resize-y`} rows={4} value={draft.address_line_2 ?? ""} onChange={e => set("address_line_2", e.target.value)} /></label>
+        <section className="space-y-2 rounded-lg border border-slate-200 p-3" aria-label="Giờ làm việc">
+          <span className="text-xs font-semibold text-slate-800">Giờ làm việc</span>
+          {linkedLabcenter ? <HoursEditor value={hours} onChange={setHours} /> : <p className="text-xs text-slate-600">Chưa liên kết Labcenter nên chưa lưu được giờ làm việc.</p>}
+        </section>
         <div className="grid grid-cols-2 gap-3">{input("contact_number", "Điện thoại")}{input("email", "Email")}{input("postal_code", "Mã bưu chính")}{input("client_reference", "Mã tham chiếu")}</div>
 
         <div className="space-y-3">{location("default_dropoff_id", "Điểm giao mặc định")}{input("eta_minutes", "ETA (phút)", "number")}</div>

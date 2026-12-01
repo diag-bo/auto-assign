@@ -3,6 +3,7 @@ import { staffCode } from "@/lib/display-names";
 import { isInactiveLocation } from "@/lib/location-status";
 import type { DriverShift } from "@/lib/driver-shifts";
 import type { PickupVolume } from "@/lib/pickup-setup";
+import { weekHoursGroups, type WeekHours } from "@/lib/location-hours";
 
 export type ClientMeta = {
   customer_id: string; cartrack: Record<string, unknown>;
@@ -12,7 +13,7 @@ export type ClientMeta = {
   default_dropoff_id: string | null; labcenter_location_id: number | null;
   sales_name: string | null; sales_email: string | null;
   supervisor_name: string | null; supervisor_email: string | null;
-  pickup_volume?: PickupVolume | null;
+  pickup_volume?: PickupVolume | null; opening_hours?: WeekHours | null;
 };
 export type DriverMeta = {
   driver_id: string; cartrack: Record<string, unknown>; roster: Record<string, unknown>;
@@ -37,6 +38,7 @@ export function MasterProfileDetails({ client, driver, clients }: {
       && Math.abs(Number(c.latitude)) <= 90 && Math.abs(Number(c.longitude)) <= 180 ? `${Number(c.latitude)}, ${Number(c.longitude)}` : "";
     groups = [
       [[MapPin, "Địa chỉ", text(c.address_line_1)], [MessageCircle, "Lưu ý", text(c.address_line_2)],
+        [Clock3, "Giờ làm việc", weekHoursGroups(client.opening_hours).map(g => `${g.days}: ${g.text}`).join("\n")],
         [Navigation, "Phường mới", text(client.new_ward)], [MapPin, "GPS", gps]],
       [[Phone, "Điện thoại", text(c.contact_number)], [Mail, "Email", text(c.email)]],
       [[Route, "PSC gần nhất", text(client.nearest_psc_name) ? `${client.nearest_psc_name}${client.nearest_psc_km == null ? "" : ` · ${client.nearest_psc_km.toFixed(1)} km`}` : ""],

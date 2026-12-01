@@ -1,5 +1,6 @@
 import { sbRpc, sbSelect, sbSelectAll } from "./supabase-rest";
 import type { ConfigCells } from "./unmapped-row";
+import type { WeekHours } from "./location-hours";
 import { timeToMins, vnDate } from "./time";
 import { rosterSunday, sundayDrivers } from "./sunday-roster";
 import { PROXY_ID, UUID } from "./master-reconcile";
@@ -13,7 +14,7 @@ export type MasterRule = {
   /** Sunday rules only: the roster areas whose drivers drive this rule. */
   areas?:string[];
 };
-export type MasterClient = { customer_id: string; cartrack: Record<string, unknown>; client_code: string | null; new_ward: string | null; nearest_psc_id: string | null; nearest_psc_name: string | null; nearest_psc_km: number | null; labcenter_location_id: number | null; default_dropoff_id: string | null; default_dropoff_name: string | null; eta_minutes: number | null; sales_name: string | null; sales_email: string | null; supervisor_name: string | null; supervisor_email: string | null };
+export type MasterClient = { customer_id: string; cartrack: Record<string, unknown>; client_code: string | null; new_ward: string | null; nearest_psc_id: string | null; nearest_psc_name: string | null; nearest_psc_km: number | null; labcenter_location_id: number | null; default_dropoff_id: string | null; default_dropoff_name: string | null; eta_minutes: number | null; sales_name: string | null; sales_email: string | null; supervisor_name: string | null; supervisor_email: string | null; opening_hours?: WeekHours | null };
 export type MasterDriver = { driver_id: string; cartrack: Record<string, unknown>; roster: Record<string, string>; driver_zalo_id: string | null; bot_token: string | null; has_bot_token?:boolean; phone_number_update: string | null };
 /**
  * A Sunday rule names AREAS, never a driver: its drivers are whoever the
@@ -63,7 +64,7 @@ export async function masterRuleRows(day:"weekday"|"sunday", sundayDate?:string,
   for(let i=0;i<out.length;i++) out[i]??={};
   return out;
 }
-export const masterClients=()=>sbSelectAll<MasterClient>("master_clients_read","select=customer_id,cartrack,is_active,client_code,new_ward,nearest_psc_id,nearest_psc_name,nearest_psc_km,labcenter_location_id,default_dropoff_id,default_dropoff_name,eta_minutes,sales_name,sales_email,supervisor_name,supervisor_email","customer_id.asc");
+export const masterClients=()=>sbSelectAll<MasterClient>("master_clients_read","select=customer_id,cartrack,is_active,client_code,new_ward,nearest_psc_id,nearest_psc_name,nearest_psc_km,labcenter_location_id,default_dropoff_id,default_dropoff_name,eta_minutes,sales_name,sales_email,supervisor_name,supervisor_email,opening_hours","customer_id.asc");
 export async function inactiveMasterClientIds():Promise<string[]> {
   return (await sbSelectAll<{customer_id:string;is_active:boolean}>("master_clients","select=customer_id,is_active&is_active=eq.false","customer_id.asc")).filter(c=>c.is_active===false).map(c=>c.customer_id);
 }

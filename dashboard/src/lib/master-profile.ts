@@ -5,6 +5,7 @@ import { masterClient, masterDriver } from "./master-store";
 import { sbPatch, sbSelect, sbUpsert } from "./supabase-rest";
 import { commitPickupSetup, type SetupRow } from "./pickup-setup";
 import { isInactiveLocation, locationName } from "./location-status";
+import { cleanWeekHours } from "./location-hours";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function requiredText(value: unknown, name: string): string {
@@ -12,10 +13,21 @@ function requiredText(value: unknown, name: string): string {
   return value.trim();
 }
 
-export async function editClient(id: string, patch: Record<string, unknown>) {
+export async function editClient(id: string, { opening_hours, ...patch }: Record<string, unknown>) {
   if (!uuid.test(id)) throw new Error("Mã khách hàng không hợp lệ");
   const row = await masterClient(id);
   if (!row) throw new Error("Khách hàng không có trong Master Client Info");
+  // Opening hours live only in Supabase, keyed by the Labcenter location (as /sales
+  // saves them): checked before anything is written, saved after the rest succeeded.
+  const week = opening_hours === undefined ? null : cleanWeekHours(opening_hours);
+  if (week && "error" in week) throw new Error(week.error);
+  if (week && (!row.labcenter_location_id || !row.client_code)) throw new Error("Chưa liên kết Labcenter nên chưa lưu được giờ làm việc");
+  const saveHours = async () => {
+    if (week) await sbUpsert("location_hours", [{ lc_location_id: row.labcenter_location_id, client_code: row.client_code,
+      hours: week.hours, updated_at: new Date().toISOString(), updated_by: "dashboard" }], "lc_location_id");
+    return { customer_id: id };
+  };
+  if (!Object.keys(patch).length) return saveHours();
   const token = row.labcenter_location_id ? await getAdminToken() : null;
   if (row.labcenter_location_id && !token) throw new Error("Không đăng nhập được Labcenter — chưa thay đổi Cartrack");
   const allowed = new Set(["customer_name", "address_line_1", "address_line_2", "email", "postal_code", "client_reference", "latitude", "longitude", "contact_number", "default_dropoff_id", "eta_minutes", "is_active"]);
@@ -116,7 +128,7 @@ export async function editClient(id: string, patch: Record<string, unknown>) {
   } else if (changeDropoff) await sbPatch("master_clients", `customer_id=eq.${id}`, {
     default_dropoff_id: dropId || null, eta_minutes: eta,
   });
-  return { customer_id: id };
+  return saveHours();
 }
 
 export async function editDriver(id: string, patch: Record<string, unknown>) {

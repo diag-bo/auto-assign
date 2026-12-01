@@ -1417,7 +1417,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           </div>
           {profileEditing && profileHover && (hoverClient || hoverDriver) ? <MasterProfileEditor
             key={`${profileHover.kind}-${profileHover.id}-${gpsEditing}`} gpsOnly={gpsEditing} kind={profileHover.kind} id={profileHover.id}
-            initial={hoverClient ? { ...hoverClient.cartrack, default_dropoff_id: hoverClient.default_dropoff_id, default_dropoff_name: hoverClient.default_dropoff_name, eta_minutes: hoverClient.eta_minutes }
+            initial={hoverClient ? { ...hoverClient.cartrack, default_dropoff_id: hoverClient.default_dropoff_id, default_dropoff_name: hoverClient.default_dropoff_name, eta_minutes: hoverClient.eta_minutes, opening_hours: hoverClient.opening_hours }
               : { ...hoverDriver!.cartrack, ...hoverDriver!.roster, driver_zalo_id: hoverDriver!.driver_zalo_id, phone_number_update: hoverDriver!.phone_number_update }}
             clients={clientMetadata ?? []} linkedLabcenter={!!hoverClient?.labcenter_location_id}
             onCancel={() => {setProfileEditing(false);setGpsEditing(false);}} onSaved={async () => { await loadMetadata(); await load(true); closeProfile(); toast.success("Đã lưu và đồng bộ hồ sơ"); }}

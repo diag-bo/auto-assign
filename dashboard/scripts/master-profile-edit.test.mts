@@ -59,12 +59,13 @@ globalThis.fetch = async (input, init) => {
     assert.equal(method, "GET");
     const id = new URL(url).searchParams.get("customer_id")?.slice(3);
     if (!id) return json([pickup,destination,alternate].map(customer_id=>({customer_id,customer_name:"Location",cartrack:{customer_name:"Location"}})));
-    return json([{ customer_id: id, cartrack: { customer_name: "Location" }, default_dropoff_id: null, eta_minutes: null,
+    return json([{ customer_id: id, client_code: "1", cartrack: { customer_name: "Location" }, default_dropoff_id: null, eta_minutes: null,
       labcenter_location_id: linked ? id === pickup ? 10 : 20 : null }]);
   }
   if (url.includes("/rest/v1/master_rules_read")) return json([{ ...rule, master_rule_drivers: [{driver_id:driver,selection_order:0}] }]);
   if (url.includes("/rest/v1/master_drivers")) return json([{driver_id:driver,first_name:"Driver",last_name:"",cartrack:{first_name:"Driver"},roster:{}}]);
   if (url.endsWith("/rest/v1/rpc/master_write_rules")) { writes.push({url,body:JSON.parse(String(init?.body))}); return json([{id:1,revision:8,source_row:2}]); }
+  if (url.includes("/rest/v1/location_hours?")) { writes.push({url,body:JSON.parse(String(init?.body))[0]}); return new Response(null,{status:201}); }
   if (url.includes("/rest/v1/pickup_setup?")) return json([]);
   if (url.endsWith("/rest/v1/rpc/commit_pickup_setup")) { writes.push({url,body:JSON.parse(String(init?.body))}); return new Response(null,{status:204}); }
   if (url.includes("fleetapi-vn.cartrack.com") && method === "GET") return json({ data: { customer_name: "Location", latitude: "invalid", longitude: "invalid" } });
@@ -89,6 +90,19 @@ try {
   assert.equal(writes.length, 1); // A failed Labcenter read-back must not update Supabase.
   writes.length = 0;
   await assert.rejects(editClient(pickup, { default_dropoff_id: "", eta_minutes: 20 }));
+  assert.equal(writes.length, 0);
+  // Hours alone: one Supabase row, nothing sent to Cartrack or Labcenter. Linked places only.
+  writes.length = 0;
+  await editClient(pickup, { opening_hours: { "1": { open: "08:30", close: "20:30", break_from: "12:00", break_to: "17:00" }, "2": {} } });
+  assert.equal(writes.length, 1);
+  assert.deepEqual([writes[0].body.lc_location_id, writes[0].body.client_code, writes[0].body.hours],
+    [10, "1", { "1": { open: "08:30", close: "20:30", break_from: "12:00", break_to: "17:00" } }]);
+  writes.length = 0;
+  for (const bad of [null, [], { "8": { open: "08:30" } }, { "1": { open: "20:30", close: "08:30" } }])
+    await assert.rejects(editClient(pickup, { opening_hours: bad, default_dropoff_id: destination, eta_minutes: 20 }));
+  linked = false;
+  await assert.rejects(editClient(pickup, { opening_hours: {} }), /Labcenter/);
+  linked = true;
   assert.equal(writes.length, 0);
   const target = {expectPickup:"Location",expected:{rule_id:1,revision:7,driver:"Driver",start:"22:00",end:"06:00",dropoff:"Location"}};
   await editMasterConfig(target,{alt_drop_off_id:alternate});
