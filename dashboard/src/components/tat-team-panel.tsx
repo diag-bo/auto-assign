@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, AlertCircle, Download, ChevronLeft, ChevronRight } from "lucide-react";
 import { DriverName } from "./driver-name";
+import { TatDailyPanel } from "./tat-daily-panel";
 
 interface DriverRow {
   driver_id: string;
@@ -59,7 +60,23 @@ function defaultMonth(): string {
 const pctTone = (p: number | null) =>
   p == null ? "text-slate-400" : p >= 80 ? "text-green-600" : p >= 60 ? "text-amber-600" : "text-red-600";
 
+/** Hiệu suất: the day report (the Logistics Daily Report's shape) or the month
+ *  ranking. Opens on the month — that is the payroll view people already use. */
 export function TatTeamPanel() {
+  const [view, setView] = useState<"month" | "day">("month");
+  const btn = (on: boolean) => `px-3 py-1 text-xs font-semibold rounded-md ${on ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`;
+  return (
+    <div className="h-full flex flex-col gap-2">
+      <div role="group" aria-label="Chế độ xem" className="inline-flex self-start rounded-lg bg-slate-100 p-0.5 shrink-0">
+        <button aria-pressed={view === "day"} onClick={() => setView("day")} className={btn(view === "day")}>Theo ngày</button>
+        <button aria-pressed={view === "month"} onClick={() => setView("month")} className={btn(view === "month")}>Theo tháng</button>
+      </div>
+      <div className="flex-1 min-h-0">{view === "day" ? <TatDailyPanel /> : <TatMonthPanel />}</div>
+    </div>
+  );
+}
+
+function TatMonthPanel() {
   const [month, setMonth] = useState<string>(defaultMonth);
   const [data, setData] = useState<TeamReport | null>(null);
   const [loading, setLoading] = useState(false);
