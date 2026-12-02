@@ -60,7 +60,7 @@ export async function readMisaOvertime() {
 
 /** Approve requests as the MISA login. Guarded by /api/overtime/approve — nothing
  *  else may call this. */
-export async function approveMisaOvertime(ids: number[], vet: (rows: Record<string, unknown>[], userId: number, approved: Record<string, unknown>[]) => Promise<Map<number, string | null>>, deadline: number) {
+export async function approveMisaOvertime(ids: number[], vet: (rows: Record<string, unknown>[], userId: number, approved: Promise<Record<string, unknown>[]>) => Promise<Map<number, string | null>>, deadline: number) {
   return approvePendingOvertime({ ...(await browserOptions()), ids, vet, deadline });
 }
 

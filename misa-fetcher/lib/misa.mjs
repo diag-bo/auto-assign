@@ -439,11 +439,14 @@ export async function fetchOvertime(page, status = 1, since = null) {
   const all = [];
   let ordered = true;
   const end = (r) => String(r.ToDate ?? "");
+  // A row is ~34 KB, so a 100-row page is 3.4 MB and ~2 s. Newest-first reads
+  // usually need a dozen rows: small pages stop sooner.
+  const size = since ? 20 : OVERTIME_PAGE_SIZE;
   for (let pageIndex = 1; ; pageIndex++) {
     const resp = await pageFetch(page, URLS.overtime, {
       method: "POST",
       body: {
-        PageSize: OVERTIME_PAGE_SIZE, PageIndex: pageIndex, Filter: null, CustomFilter: null, QuickSearch: null,
+        PageSize: size, PageIndex: pageIndex, Filter: null, CustomFilter: null, QuickSearch: null,
         CustomParam: { OrganizationUnitID: null, Inactive: false, Status: status },
         // One sort column is not unique: equal rows swap places between pages, so
         // some come twice and others never (2026-11-19: 14 of 597 lost). The id
@@ -458,7 +461,7 @@ export async function fetchOvertime(page, status = 1, since = null) {
     const rows = Array.isArray(resp.data.Data) ? resp.data.Data : resp.data.Data?.PageData || [];
     ordered &&= [all.at(-1), ...rows].filter(Boolean).every((r, i, a) => !i || end(a[i - 1]) >= end(r));
     all.push(...rows);
-    if (rows.length < OVERTIME_PAGE_SIZE) break;
+    if (rows.length < size) break;
     if (since && ordered && end(rows.at(-1)).slice(0, 10) < since) break;
     await page.waitForTimeout(300);
   }
@@ -485,15 +488,18 @@ export async function fetchMisaUserId(page) {
 export async function precheckOvertime(page, id) {
   const post = (path, body) => pageFetch(page, `${URLS.otApp}/${path}`, { method: "POST", body });
   const ok = (r) => r.status === 200 && r.data?.Success === true;
-  const exceed = await post("validate-overtime-exceed", { OverTimeIDs: String(id) });
+  // All three read only, so they go at once; the answers are still judged in MISA's order.
+  const [exceed, lock, due] = await Promise.all([
+    post("validate-overtime-exceed", { OverTimeIDs: String(id) }),
+    post("check-requests-warnings", { RequestIDs: String(id), CheckRequestWarningType: "ValidateTimesheetLock" }),
+    post("check-overdue", { SubSystemCode: "OverTime", ListRequestID: String(id) }),
+  ]);
   if (!ok(exceed) || !Array.isArray(exceed.data.Data)) return "MISA không kiểm được giới hạn giờ làm thêm";
   if (exceed.data.Data.length) return "Vượt giới hạn giờ làm thêm của MISA — duyệt trong MISA";
-  const lock = await post("check-requests-warnings", { RequestIDs: String(id), CheckRequestWarningType: "ValidateTimesheetLock" });
   if (!ok(lock)) {
     return lock.data?.ValidateInfo?.some?.((v) => v.Code === "TimesheetPeriodLocked")
       ? "Bảng công của kỳ này đã khoá trong MISA" : "MISA không kiểm được khoá bảng công";
   }
-  const due = await post("check-overdue", { SubSystemCode: "OverTime", ListRequestID: String(id) });
   if (!ok(due) || !due.data.Data) return "MISA không kiểm được hạn duyệt";
   if (due.data.Data.IsAllValid !== true) return "Đã quá hạn duyệt của MISA";
   return null;

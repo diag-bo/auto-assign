@@ -374,7 +374,11 @@ export async function approvePendingOvertime({ creds, chromium, launchOptions, s
     // Every approved request that could share hours with a waiting one, or be one of
     // ours once sent, ends on or after the earliest waiting day.
     const since = waiting.map((r) => String(r.FromDate).slice(0, 10)).sort()[0];
-    const verdicts = await vet(waiting, me, since ? await misa.fetchOvertime(page, 2, since) : []);
+    // The approved list is read while the dashboard judges the evidence: vet gets
+    // it as a promise and awaits it only for the twice-paid check.
+    const approvedRows = since ? misa.fetchOvertime(page, 2, since) : Promise.resolve([]);
+    approvedRows.catch(() => {}); // vet may throw first; the read's own failure still reaches vet
+    const verdicts = await vet(waiting, me, approvedRows);
     const results = new Map(), sent = new Map();
     for (const id of ids) {
       const refuse = (reason) => results.set(id, { id, outcome: "refused", reason });
@@ -390,8 +394,9 @@ export async function approvePendingOvertime({ creds, chromium, launchOptions, s
     if (sent.size) {
       let pending = null, approved = null;
       try {
-        pending = await misa.fetchOvertime(page, 1);
-        approved = new Set((await misa.fetchOvertime(page, 2, since)).map((r) => Number(r.OverTimeID)));
+        const [p, a] = await Promise.all([misa.fetchOvertime(page, 1), misa.fetchOvertime(page, 2, since)]);
+        pending = p;
+        approved = new Set(a.map((r) => Number(r.OverTimeID)));
       } catch (e) { console.warn(`[misa] overtime re-read failed: ${e.message}`); }
       for (const [id, said] of sent) {
         const still = pending?.find((r) => Number(r.OverTimeID) === id);

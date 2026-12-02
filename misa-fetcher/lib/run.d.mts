@@ -13,5 +13,5 @@ export type OvertimeOutcome = {id:number;outcome:"approved"|"passed"|"refused"|"
 export function approvePendingOvertime(options: {
   creds:{username?:string,password?:string,totpSecret?:string,generateTotp:()=>string};
   chromium:unknown;launchOptions?:{args:string[],executablePath:string};statePath?:string;
-  ids:number[];vet:(rows:Record<string, unknown>[],userId:number,approved:Record<string, unknown>[])=>Promise<Map<number,string|null>>;deadline?:number;misa?:any;
+  ids:number[];vet:(rows:Record<string, unknown>[],userId:number,approved:Promise<Record<string, unknown>[]>)=>Promise<Map<number,string|null>>;deadline?:number;misa?:any;
 }):Promise<OvertimeOutcome[]>;

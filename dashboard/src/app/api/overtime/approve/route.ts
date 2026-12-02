@@ -45,8 +45,9 @@ export async function POST(req: NextRequest) {
   let seen: ReviewedRequest[] = [];
   try {
     const results = await approveMisaOvertime(ids, async (rows, userId, approved) => {
-      seen = (await reviewRequests(rows)).filter((r) => items.has(r.id));
-      const twice = alreadyApproved(rows, approved);
+      const [reviewed, approvedRows] = await Promise.all([reviewRequests(rows), approved]);
+      seen = reviewed.filter((r) => items.has(r.id));
+      const twice = alreadyApproved(rows, approvedRows);
       const verdicts = new Map<number, string | null>(seen.map((r) => {
         const want = items.get(r.id)!;
         return [r.id, r.rev !== want.rev ? "Đơn hoặc bằng chứng đã đổi — tải lại rồi xem lại"
