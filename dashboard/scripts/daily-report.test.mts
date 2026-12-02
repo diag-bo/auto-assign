@@ -3,7 +3,7 @@
  *
  *   npx tsx scripts/daily-report.test.mts
  */
-const { tatByGroup, tripGroupOf } = await import("../src/lib/daily-report");
+const { tatByGroup, tatByDriver, tripGroupOf } = await import("../src/lib/daily-report");
 
 let failures = 0;
 function check(label: string, cond: boolean, detail = "") {
@@ -22,6 +22,14 @@ const t = tatByGroup([
 check("all", JSON.stringify(t.all) === '{"total":4,"pass":2,"fail":2}', JSON.stringify(t.all));
 check("FT", JSON.stringify(t.FT) === '{"total":2,"pass":1,"fail":1}', JSON.stringify(t.FT));
 check("PT", JSON.stringify(t.PT) === '{"total":1,"pass":1,"fail":0}', JSON.stringify(t.PT));
+
+// Per driver: worst first (most fails, then lower pass share); ungraded drivers left out.
+const L = (id: string, ok: boolean | null) => ({ driver_id: id, driver_name: `F - C - ${id}`, on_time: ok });
+const per = tatByDriver([L("a", true), L("a", false), L("b", false), L("b", false), L("b", true),
+  L("c", true), L("d", null), L("e", false), L("e", true), L("e", true), L("e", true)]);
+check("worst first", per.map((d) => d.driver_id).join() === "b,a,e,c", per.map((d) => d.driver_id).join());
+check("driver counts", per[0].total === 3 && per[0].fail === 2 && per[0].pass === 1);
+check("ungraded driver left out", !per.some((d) => d.driver_id === "d"));
 
 // Trip groups, emoji and all.
 check("PSC", tripGroupOf(["🛵 Vận chuyển mẫu PSC"], "x") === "PSC");

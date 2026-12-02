@@ -38,6 +38,23 @@ export function tatByGroup(legs: { driver_name: string | null; on_time: boolean 
   return out;
 }
 
+export interface DriverTat extends TatCount { driver_id: string; driver_name: string }
+
+/** The same counts per driver, worst first: most failed legs, then the lower
+ *  pass share — the order a supervisor works down when talking to drivers.
+ *  Drivers with no graded leg are left out; there is nothing to discuss. */
+export function tatByDriver(legs: { driver_id: string; driver_name: string | null; on_time: boolean | null }[]): DriverTat[] {
+  const by = new Map<string, DriverTat>();
+  for (const l of legs) {
+    if (l.on_time == null) continue;
+    const d = by.get(l.driver_id) ?? { driver_id: l.driver_id, driver_name: l.driver_name ?? l.driver_id.slice(0, 8), total: 0, pass: 0, fail: 0 };
+    d.total++;
+    if (l.on_time) d.pass++; else d.fail++;
+    by.set(l.driver_id, d);
+  }
+  return [...by.values()].sort((a, b) => b.fail - a.fail || a.pass / a.total - b.pass / b.total || b.total - a.total);
+}
+
 // ── Report 02: trips by group ──────────────────────────────────────────────
 
 export const TRIP_GROUPS = ["PSC", "C&H", "AHC", "KQ/VT", "Khác"] as const;
