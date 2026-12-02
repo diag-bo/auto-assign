@@ -1,7 +1,7 @@
 /** Shared MISA pipeline for CLI and Vercel. Browser/OTP runtime is supplied by the caller. */
 import fs from "node:fs";
 import path from "node:path";
-import { createSession, ensureLoggedIn, fetchOvertime, fetchMisaUserId, precheckOvertime, approveOvertime, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
+import { createSession, ensureLoggedIn, cookiePage, sessionCookie, fetchOvertime, fetchMisaUserId, precheckOvertime, approveOvertime, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
 import { monthRange, payPeriodRange, buildLeaveMap, parseShifts, pickTimesheets, parseTimesheetShifts } from "./parse.mjs";
 import { pushSupabase, saveOvertimeSnapshot } from "./sinks.mjs";
 import {
@@ -15,7 +15,7 @@ import {
 import { buildGrid } from "./grid.mjs";
 import { buildLeaveSubmissions, pushLeave, withdrawnMisaRows, knownLeaveAccounts, WITHDRAW_CAP } from "./leave-push.mjs";
 
-export async function runMisaSync({creds,chromium,launchOptions,month,flags=[],statePath,outDir,writeDump=true,leaveOnFile,withdrawLeave}={}) {
+export async function runMisaSync({creds,chromium,launchOptions,month,flags=[],statePath,outDir,writeDump=true,leaveOnFile,withdrawLeave,session}={}) {
   const args=new Set(flags),DRY_RUN=args.has("--dry-run");
   const STATE_PATH=statePath,OUT_DIR=outDir;
   if (!creds?.username || !creds.password || !creds.totpSecret) {
@@ -52,6 +52,8 @@ export async function runMisaSync({creds,chromium,launchOptions,month,flags=[],s
 
   try {
     await ensureLoggedIn(page, context, creds, range, STATE_PATH);
+    // The day's first login, kept so "Tải lại" and approving start without one.
+    await keepSession(session, context);
 
     // Overtime waiting for approval, saved for the dashboard's Tăng ca tab while
     // the session is open anyway. Never the reason the sync fails.
@@ -337,16 +339,42 @@ async function syncLeave({ attendance, byCode, drivers, range, args, DRY_RUN, le
 }
 
 /** Log in and read the overtime requests waiting for approval. Read only. */
-export async function readPendingOvertime({ creds, chromium, launchOptions, statePath } = {}) {
-  if (!creds?.username || !creds.password || !creds.totpSecret) {
-    throw new Error("MISA_USERNAME / MISA_PASSWORD / MISA_TOTP_SECRET must be set");
-  }
-  const { browser, context, page } = await createSession({ chromium, launchOptions, statePath });
-  try {
-    await ensureLoggedIn(page, context, creds, monthRange(), statePath);
+export async function readPendingOvertime({ session, ...opts } = {}) {
+  return withMisa({ ...opts, session }, async (page) => {
     const rows = await fetchOvertime(page, 1);
     await saveOvertimeSnapshot(rows).catch((e) => console.warn(`[misa] overtime snapshot not saved: ${e.message}`));
     return rows;
+  });
+}
+
+/** Keep a fresh login for the next caller. Never the reason a run fails. */
+const keepSession = async (session, context) => {
+  if (session) await sessionCookie(context).then((c) => session.set(c)).catch((e) => console.warn(`[misa] session not kept: ${e.message}`));
+};
+
+/**
+ * Run `fn(page, userId)` in a MISA session. A kept session (`session.get`) is
+ * used over plain HTTP when MISA still takes it — no browser download, no login,
+ * which is most of a cold start. Otherwise a browser logs in as before and its
+ * session is kept for the next caller.
+ */
+async function withMisa({ creds, chromium, launchOptions, statePath, session, misa = MISA_CALLS }, fn) {
+  if (!creds?.username || !creds.password || !creds.totpSecret) {
+    throw new Error("MISA_USERNAME / MISA_PASSWORD / MISA_TOTP_SECRET must be set");
+  }
+  const kept = session && await session.get().catch(() => null);
+  if (kept) {
+    const page = cookiePage(kept);
+    const me = await misa.fetchMisaUserId(page).catch(() => null);
+    if (me) return fn(page, me);
+    console.log("[misa] kept session refused — logging in");
+  }
+  const launch = typeof launchOptions === "function" ? await launchOptions() : launchOptions;
+  const { browser, context, page } = await misa.createSession({ chromium, launchOptions: launch, statePath });
+  try {
+    await misa.ensureLoggedIn(page, context, creds, monthRange(), statePath);
+    await keepSession(session, context);
+    return await fn(page, await misa.fetchMisaUserId(page));
   } finally {
     await browser.close();
   }
@@ -362,14 +390,8 @@ const MISA_CALLS = { createSession, ensureLoggedIn, fetchMisaUserId, fetchOverti
  * to the approve call: "approved", "passed" (on to the next approver), "refused"
  * (nothing was sent, or MISA still has it with us), "unknown" (sent, not seen).
  */
-export async function approvePendingOvertime({ creds, chromium, launchOptions, statePath, ids, vet, deadline = Infinity, misa = MISA_CALLS } = {}) {
-  if (!creds?.username || !creds.password || !creds.totpSecret) {
-    throw new Error("MISA_USERNAME / MISA_PASSWORD / MISA_TOTP_SECRET must be set");
-  }
-  const { browser, context, page } = await misa.createSession({ chromium, launchOptions, statePath });
-  try {
-    await misa.ensureLoggedIn(page, context, creds, monthRange(), statePath);
-    const me = await misa.fetchMisaUserId(page);
+export async function approvePendingOvertime({ ids, vet, deadline = Infinity, misa = MISA_CALLS, ...opts } = {}) {
+  return withMisa({ ...opts, misa }, async (page, me) => {
     const waiting = await misa.fetchOvertime(page, 1);
     // Every approved request that could share hours with a waiting one, or be one of
     // ours once sent, ends on or after the earliest waiting day.
@@ -408,7 +430,5 @@ export async function approvePendingOvertime({ creds, chromium, launchOptions, s
       if (pending) await misa.saveOvertimeSnapshot(pending).catch((e) => console.warn(`[misa] overtime snapshot not saved: ${e.message}`));
     }
     return ids.map((id) => results.get(id));
-  } finally {
-    await browser.close();
-  }
+  });
 }

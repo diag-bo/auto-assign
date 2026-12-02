@@ -1,17 +1,21 @@
+type LaunchOptions = {args:string[],executablePath:string};
+/** Where a logged-in MISA session is kept between runs (its Cookie header). */
+export type MisaSession = {get:()=>Promise<string|null>;set:(cookie:string)=>Promise<unknown>};
 export function runMisaSync(options: {
   creds:{username?:string,password?:string,totpSecret?:string,generateTotp:()=>string};
   chromium:unknown;launchOptions?:{args:string[],executablePath:string};month?:string;flags?:string[];
   statePath?:string;outDir?:string;writeDump?:boolean;
   leaveOnFile?:()=>Promise<(sub:any)=>boolean>;
   withdrawLeave?:{list:()=>Promise<any[]>;remove:(rows:any[])=>Promise<unknown>};
+  session?:MisaSession;
 }):Promise<{shiftRows:number;leave:unknown;gaps:number;unlinked:number;unresolvedPt:number}|undefined>;
 export function readPendingOvertime(options: {
   creds:{username?:string,password?:string,totpSecret?:string,generateTotp:()=>string};
-  chromium:unknown;launchOptions?:{args:string[],executablePath:string};statePath?:string;
+  chromium:unknown;launchOptions?:LaunchOptions|(()=>Promise<LaunchOptions>);statePath?:string;session?:MisaSession;
 }):Promise<Record<string, unknown>[]>;
 export type OvertimeOutcome = {id:number;outcome:"approved"|"passed"|"refused"|"unknown";reason?:string};
 export function approvePendingOvertime(options: {
   creds:{username?:string,password?:string,totpSecret?:string,generateTotp:()=>string};
-  chromium:unknown;launchOptions?:{args:string[],executablePath:string};statePath?:string;
-  ids:number[];vet:(rows:Record<string, unknown>[],userId:number,approved:Promise<Record<string, unknown>[]>)=>Promise<Map<number,string|null>>;deadline?:number;misa?:any;
+  chromium:unknown;launchOptions?:LaunchOptions|(()=>Promise<LaunchOptions>);statePath?:string;
+  session?:MisaSession;ids:number[];vet:(rows:Record<string, unknown>[],userId:number,approved:Promise<Record<string, unknown>[]>)=>Promise<Map<number,string|null>>;deadline?:number;misa?:any;
 }):Promise<OvertimeOutcome[]>;

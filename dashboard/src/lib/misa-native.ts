@@ -8,6 +8,7 @@ const CHROMIUM_PACK = "https://github.com/Sparticuz/chromium/releases/download/v
 import { chromium } from "playwright-core";
 import { authenticator } from "otplib";
 import { runMisaSync, readPendingOvertime, approvePendingOvertime } from "../../../misa-fetcher/lib/run.mjs";
+import { sharedRedis } from "./redis";
 import { findLeaveConflict, loadLeaveEntriesStrict } from "./leave-config";
 import { deleteMasterLeaves, masterLeaveRows } from "./master-leave";
 
@@ -40,28 +41,41 @@ const withdrawLeave = {
   remove: (rows: WithdrawRow[]) => deleteMasterLeaves(rows.map((r) => r.id), new Map(rows.map((r) => [r.id, r.revision]))),
 };
 
+// The MISA login, kept between runs so "Tải lại" and approving skip the browser
+// download and the login (most of a cold start). It is the Cookie header of the
+// MISA account the sync logs in with, so it sits beside that account's password
+// in what it can do. MISA decides how long it lasts; a refused one is replaced at
+// the next login, and the TTL only stops a dead one lingering.
+const MISA_SESSION_KEY = "misa:session";
+const session = {
+  get: async () => (await sharedRedis()?.get<string>(MISA_SESSION_KEY)) ?? null,
+  set: async (cookie: string) => sharedRedis()?.set(MISA_SESSION_KEY, cookie, { ex: 24 * 3600 }),
+};
+
 // MISA_CHROMIUM_PATH: a local Chrome for `npm run dev` on Windows/macOS, where the
 // Linux server build cannot run. Unset on Vercel.
-const browserOptions = async () => ({chromium,statePath:"/tmp/misa-session.json",
-  launchOptions:process.env.MISA_CHROMIUM_PATH ? {args:[],executablePath:process.env.MISA_CHROMIUM_PATH}
-    : {args:serverChromium.args,executablePath:await serverChromium.executablePath(CHROMIUM_PACK)},
+// Asked for only when a browser is actually launched: a kept session needs none,
+// and the download is most of what a cold start costs.
+const launchOptions = async () => process.env.MISA_CHROMIUM_PATH ? {args:[],executablePath:process.env.MISA_CHROMIUM_PATH}
+  : {args:serverChromium.args,executablePath:await serverChromium.executablePath(CHROMIUM_PACK)};
+const browserOptions = () => ({chromium,statePath:"/tmp/misa-session.json",launchOptions,
   creds:{username:process.env.MISA_USERNAME,password:process.env.MISA_PASSWORD,totpSecret:process.env.MISA_TOTP_SECRET,
     generateTotp:()=>authenticator.generate(process.env.MISA_TOTP_SECRET!)}});
 
 // One month asked for by name (the dashboard's ?month=) reads that month; the
 // morning run takes runMisaSync's default, the two open pay periods.
-const run = async (months: string[]) => runMisaSync({...await browserOptions(),...(months.length===1?{month:months[0]}:{}),
-  writeDump:false,leaveOnFile,withdrawLeave});
+const run = async (months: string[]) => runMisaSync({...browserOptions(),launchOptions:await launchOptions(),...(months.length===1?{month:months[0]}:{}),
+  writeDump:false,leaveOnFile,withdrawLeave,session});
 
 /** Overtime requests waiting for approval in MISA (read only). */
 export async function readMisaOvertime() {
-  return readPendingOvertime(await browserOptions());
+  return readPendingOvertime({ ...browserOptions(), session });
 }
 
 /** Approve requests as the MISA login. Guarded by /api/overtime/approve — nothing
  *  else may call this. */
 export async function approveMisaOvertime(ids: number[], vet: (rows: Record<string, unknown>[], userId: number, approved: Promise<Record<string, unknown>[]>) => Promise<Map<number, string | null>>, deadline: number) {
-  return approvePendingOvertime({ ...(await browserOptions()), ids, vet, deadline });
+  return approvePendingOvertime({ ...browserOptions(), session, ids, vet, deadline });
 }
 
 /** Every month in ONE browser. One launch per month, each its own invocation, kept

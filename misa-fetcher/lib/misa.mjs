@@ -8,7 +8,10 @@
  * with valid credentials (reCAPTCHA gate). So we drive the actual login *form*
  * (MISA's own page code runs reCAPTCHA + the device handshake), then make every
  * data call *inside* the page so the browser supplies all cookies automatically.
- * Nothing long-lived is stored — each run can log in from scratch.
+ * Each run can log in from scratch. The data APIs themselves take the session's
+ * cookies from plain HTTP too (2026-12-02), so a caller may keep the session and
+ * reuse it without a browser — `cookiePage` — falling back to a login when MISA
+ * refuses it.
  *
  * Login: fill username + password → submit → TOTP (Google Authenticator) → land
  * authenticated. Then cookie-authenticated in-page POSTs to the datapaging APIs.
@@ -96,8 +99,22 @@ async function pageFetch(page, url, opts = {}) {
   }
 }
 
+/** A stand-in for a page that sends the calls over plain HTTP with a saved
+ *  session's cookies: no browser, no login. MISA refusing it (401, an HTML
+ *  page) shows up as a failed call, so the caller can log in instead. */
+export const cookiePage = (cookie) => ({ cookie, waitForTimeout: (ms) => new Promise((r) => setTimeout(r, ms)) });
+
+/** The MISA cookies of a logged-in browser, as one Cookie header. */
+export const sessionCookie = async (context) =>
+  (await context.cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
+
 async function pageFetchOnce(page, url, { method = "GET", body } = {}) {
-  const result = await page.evaluate(
+  const result = page.cookie ? await (async () => {
+    const resp = await fetch(url, { method, body: body != null ? JSON.stringify(body) : undefined,
+      headers: { Accept: "application/json, text/plain, */*", ...(body != null ? { "Content-Type": "application/json" } : {}),
+        Cookie: page.cookie, "User-Agent": UA, Origin: ORIGIN, Referer: `${ORIGIN}/` } });
+    return { status: resp.status, text: await resp.text() };
+  })() : await page.evaluate(
     async ({ url, method, body }) => {
       const headers = { Accept: "application/json, text/plain, */*" };
       if (body != null) headers["Content-Type"] = "application/json";

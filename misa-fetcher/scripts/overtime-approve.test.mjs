@@ -52,17 +52,18 @@ check("a dropped call is not a yes", typeof said === "string", said);
 
 // The whole run: what is sent, and what the re-read says.
 const ME = 7, creds = { username: "u", password: "p", totpSecret: "t" };
-const run = async ({ ids = [1], verdicts = { 1: null }, before, after, done = [], said = null, pre = null, deadline, vet, rereadFails = false }) => {
-  const calls = { sent: [], saved: null, closed: false }; let reads = 0;
+const run = async ({ ids = [1], verdicts = { 1: null }, before, after, done = [], said = null, pre = null, deadline, vet, rereadFails = false, session, keptAlive = true }) => {
+  const calls = { sent: [], saved: null, closed: false, launched: false, pages: [] }; let reads = 0;
   before ??= ids.map((id) => ({ OverTimeID: id, ApprovalToID: ME, FromDate: "2026-11-21T17:00" }));
   const misa = {
-    createSession: async () => ({ browser: { close: async () => { calls.closed = true; } }, context: {}, page: {} }),
-    ensureLoggedIn: async () => {}, fetchMisaUserId: async () => ME,
+    createSession: async () => { calls.launched = true; return { browser: { close: async () => { calls.closed = true; } }, context: { cookies: async () => [{ name: "x-sessionid", value: "new" }] }, page: {} }; },
+    ensureLoggedIn: async () => {},
+    fetchMisaUserId: async (p) => { calls.pages.push(p.cookie ?? "browser"); if (p.cookie && !keptAlive) throw new Error("401"); return ME; },
     fetchOvertime: async (_p, s) => { reads++; if (reads > 2 && rereadFails) throw new Error("down"); return s === 1 ? (reads > 2 ? after : before) : reads > 2 ? done.map((id) => ({ OverTimeID: id })) : []; },
     precheckOvertime: async () => pre, approveOvertime: async (_p, id) => { calls.sent.push(id); return said; },
     saveOvertimeSnapshot: async (r) => { calls.saved = r; },
   };
-  const results = await approvePendingOvertime({ creds, ids, deadline, misa, vet: vet ?? (async () => new Map(Object.entries(verdicts).map(([k, v]) => [Number(k), v]))) }).catch((e) => ({ error: e.message }));
+  const results = await approvePendingOvertime({ creds, ids, deadline, misa, session, vet: vet ?? (async () => new Map(Object.entries(verdicts).map(([k, v]) => [Number(k), v]))) }).catch((e) => ({ error: e.message }));
   return { results, calls };
 };
 let r = await run({ after: [], done: [1] });
@@ -85,6 +86,19 @@ r = await run({ deadline: Date.now() - 1 });
 check("past the deadline sends nothing", !r.calls.sent.length);
 r = await run({ vet: async () => { throw new Error("log down"); } });
 check("no audit log, nothing sent", !r.calls.sent.length && r.results.error === "log down" && r.calls.closed);
+
+// A kept session skips the browser; a refused one logs in and is replaced.
+const store = (v) => ({ v, get: async () => store.last.v, set: async (c) => { store.last.v = c; } });
+store.last = store("x-sessionid=old");
+r = await run({ after: [], done: [1], session: store.last });
+check("kept session: approved with no browser", r.results[0].outcome === "approved" && !r.calls.launched && r.calls.pages.join() === "x-sessionid=old", JSON.stringify(r));
+r = await run({ after: [], done: [1], session: store.last, keptAlive: false });
+check("refused session: logs in, approves, keeps the new one", r.results[0].outcome === "approved" && r.calls.launched && r.calls.closed && store.last.v === "x-sessionid=new", JSON.stringify(r));
+store.last = store(null);
+r = await run({ after: [], done: [1], session: store.last });
+check("no session yet: logs in and keeps it", r.calls.launched && store.last.v === "x-sessionid=new");
+r = await run({ after: [], done: [1], session: { get: async () => { throw new Error("redis down"); }, set: async () => { throw new Error("redis down"); } } });
+check("store down: still approves through the browser", r.results[0].outcome === "approved" && r.calls.launched);
 
 // Newest-first reading: stops past the day, but never trusts an order it did not see.
 const list = (n, day) => Array.from({ length: n }, (_, i) => ({ OverTimeID: `${day}-${i}`, ToDate: `${day}T10:00` }));
