@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbSelectAll } from "@/lib/supabase-rest";
 import { loadSundayLines } from "@/lib/sunday-roster-zalo";
 import { displayArea, displayShift, isMorning, isOpen, isPublished } from "@/lib/sunday-roster-post";
@@ -20,7 +21,7 @@ async function masterSchedule(today: string): Promise<ScheduleResponse> {
     const open = isOpen(l);
     const entry: ScheduleEntry = {
       stt: "", name: l.away ? "" : l.name, addr: displayArea(l.area), ca: displayShift(l.shift), note: l.note, phone: l.phone,
-      id: l.id, open, ...(l.away ? { away: true } : {}), ...(claimable && open ? { claimable: true } : {}),
+      id: l.id, open, driver_id: l.driver_id ?? undefined, ...(l.away ? { away: true } : {}), ...(claimable && open ? { claimable: true } : {}),
     };
     (isMorning(l.shift) ? out.morning : out.afternoon).push(entry);
   }
@@ -42,6 +43,18 @@ interface ScheduleEntry {
   open?: boolean;
   away?: boolean;
   claimable?: boolean;
+  /** Server-side only: stripped before the response, which carries `mine` instead. */
+  driver_id?: string;
+  /** The signed-in driver's own line on an upcoming Sunday ("Xin nghỉ"). */
+  mine?: boolean;
+}
+
+/** The cached body is shared by every viewer, so who "mine" is gets decided per request. */
+function forViewer(body: ScheduleResponse, me: string | null, today: string): ScheduleResponse {
+  const upcoming = !!body.date && body.date >= today;
+  const f = ({ driver_id, ...e }: ScheduleEntry): ScheduleEntry =>
+    upcoming && me && driver_id === me && !e.away ? { ...e, mine: true } : e;
+  return { ...body, morning: body.morning.map(f), afternoon: body.afternoon.map(f) };
 }
 
 // Per-instance and in-memory, held for a minute: the read is two cheap Supabase
@@ -61,10 +74,12 @@ function vnToday(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
   const today = vnToday();
-  if (!fresh && cached && cached.day === today && Date.now() - cached.at < MASTER_TTL_MS) return NextResponse.json(cached.body);
+  const me = verifySession(req.cookies.get(NV_COOKIE)?.value)?.driver_id ?? null;
+  const send = (b: ScheduleResponse) => NextResponse.json(forViewer(b, me, today));
+  if (!fresh && cached && cached.day === today && Date.now() - cached.at < MASTER_TTL_MS) return send(cached.body);
 
   try {
     const body = await masterSchedule(today);
@@ -74,11 +89,11 @@ export async function GET(req: Request) {
     // schedule until midnight with no way back short of ?fresh=1 — and nobody
     // knows to ask for that.
     if (morning.length > 0 || afternoon.length > 0) cached = { day: today, at: Date.now(), body };
-    return NextResponse.json(body);
+    return send(body);
   } catch (e) {
     // Serve a good earlier copy rather than an error screen — the schedule is display-only
     // and yesterday's answer beats none while Supabase is briefly unreachable.
-    if (cached) return NextResponse.json(cached.body);
+    if (cached) return send(cached.body);
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
 }

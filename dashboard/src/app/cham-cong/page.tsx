@@ -164,6 +164,8 @@ interface ScheduleEntry {
   id?: number;
   away?: boolean;
   claimable?: boolean;
+  /** The signed-in driver's own line on an upcoming Sunday ("Xin nghỉ"). */
+  mine?: boolean;
 }
 
 interface ScheduleData {
@@ -172,7 +174,10 @@ interface ScheduleData {
   dateLabel: string;
 }
 
-function ShiftSection({ title, accent, rows }: { title: string; accent: "amber" | "blue"; rows: ScheduleEntry[] }) {
+function ShiftSection({ title, accent, rows, offBusy, onOff }: {
+  title: string; accent: "amber" | "blue"; rows: ScheduleEntry[];
+  offBusy: number | null; onOff: (r: ScheduleEntry) => void;
+}) {
   if (rows.length === 0) return null;
   const head = accent === "amber" ? "bg-amber-500" : "bg-blue-600";
   return (
@@ -203,6 +208,14 @@ function ShiftSection({ title, accent, rows }: { title: string; accent: "amber" 
                 )}
               </div>
             </div>
+            {r.mine && (
+              <button
+                type="button" disabled={offBusy !== null} onClick={() => onOff(r)}
+                className="shrink-0 self-center min-h-11 rounded-lg border border-red-300 px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+              >
+                {offBusy === r.id ? <Loader2 size={16} className="animate-spin" /> : "Xin nghỉ"}
+              </button>
+            )}
           </li>
         ))}
       </ul>
@@ -931,6 +944,28 @@ export default function ChamCongPage() {
       setSlotNotice(res.ok
         ? { ok: true, text: `Đã nhận ca ${e.addr} ${e.ca}. Đội điều phối và nhóm Zalo đã được báo.` }
         : { ok: false, text: data.error ?? "Không nhận được ca — thử lại sau." });
+      await loadSchedule(true);
+    } finally {
+      setClaimingSlot(null);
+    }
+  }
+
+  // "Xin nghỉ": the signed-in driver asks their own Sunday off. Filed as a whole-day
+  // leave; the line then shows under "Ca trống" for someone else to claim.
+  async function requestSundayOff(e: ScheduleEntry) {
+    if (e.id === undefined || claimingSlot !== null) return;
+    if (!confirm(`Xin nghỉ Chủ nhật ${schedule?.dateLabel ?? ""} (ca ${e.addr} ${e.ca})?
+Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
+    setClaimingSlot(e.id);
+    setSlotNotice(null);
+    try {
+      const res = await fetch("/api/sunday-roster/off", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setSlotNotice(res.ok
+        ? { ok: true, text: `Đã gửi xin nghỉ Chủ nhật ${schedule?.dateLabel ?? ""}. Đội điều phối đã được báo.` }
+        : { ok: false, text: data.error ?? "Không gửi được — thử lại sau." });
       await loadSchedule(true);
     } finally {
       setClaimingSlot(null);
@@ -2124,8 +2159,8 @@ export default function ChamCongPage() {
                     )}
                   </div>
 
-                  <ShiftSection title="🌅 Ca sáng" accent="amber" rows={filteredSchedule.morning} />
-                  <ShiftSection title="🌆 Ca chiều" accent="blue" rows={filteredSchedule.afternoon} />
+                  <ShiftSection title="🌅 Ca sáng" accent="amber" rows={filteredSchedule.morning} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
+                  <ShiftSection title="🌆 Ca chiều" accent="blue" rows={filteredSchedule.afternoon} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
 
                   {filteredSchedule.morning.length === 0 && filteredSchedule.afternoon.length === 0 && filteredSchedule.emptySlots.length === 0 && (
                     <p className="text-center text-sm text-gray-400 py-6">
