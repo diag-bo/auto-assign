@@ -240,7 +240,7 @@ export async function GET(req: NextRequest) {
         return pickup?.customer_name ?? dropoff?.customer_name ?? j.reference_number ?? `Job #${j.job_id}`;
       });
 
-      return NextResponse.json({ checkInCount, completedCheckOuts, activeCheckOuts, pendingJobs, pendingJobNames, ongoing, tasks, account_name: s.driver_name });
+      return NextResponse.json({ checkInCount, completedCheckOuts, activeCheckOuts, pendingJobs, pendingJobNames, ongoing, tasks });
     } catch (e) {
       return NextResponse.json({ error: String(e) }, { status: 500 });
     }

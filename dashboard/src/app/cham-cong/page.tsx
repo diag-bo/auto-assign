@@ -61,8 +61,6 @@ interface ShiftState {
   pendingJobNames: string[];
   ongoing: OngoingChamCong | null;
   tasks: ChamCongTask[];
-  /** The account the punches go on: a DC login's PT account when the person has one. */
-  account_name?: string;
   fetchedAt: number;
 }
 
@@ -769,8 +767,6 @@ export default function ChamCongPage() {
   const [scheduleStatus, setScheduleStatus] = useState<Status>("idle");
   const [claimingSlot,   setClaimingSlot]   = useState<number | null>(null);
   const [slotNotice,     setSlotNotice]     = useState<{ ok: boolean; text: string } | null>(null);
-  /** The account today's punches go on (a DC login → its PT twin); "" until read. */
-  const [ccAccount,      setCcAccount]      = useState("");
 
   // ── Nhận Việc tab ─────────────────────────────────────────────────────────
   const [nvPhone,     setNvPhone]     = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_NV_PHONE) ?? "" : "");
@@ -889,6 +885,12 @@ export default function ChamCongPage() {
     scheduleLoadedRef.current = true;
     void loadSchedule();
   };
+  // Open by default: the section shows only the driver's own line and the open
+  // slots, a small read (Supabase, 60 s cache) rather than the whole roster.
+  useEffect(() => {
+    if (tab === "cham-cong" && nvSession) openSchedule();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, nvSession]);
 
   // "Nhận ca": the signed-in driver takes an open line. First one in wins on the
   // server; either way the list is re-read so it shows who has it now.
@@ -966,7 +968,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         const state: ShiftState = { ...data, fetchedAt: Date.now() };
         shiftStateRef.current = state;
         setTasks(state.tasks ?? []);
-        setCcAccount(state.account_name ?? "");
         return state;
       }
       return null;
@@ -989,7 +990,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       const state: ShiftState = { ...data, fetchedAt: Date.now() };
       shiftStateRef.current = state;
       setTasks(state.tasks ?? []);
-      setCcAccount(state.account_name ?? "");
       return state;
     } catch {
       return null;
@@ -1078,7 +1078,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     setTatReport(null); // shares the same session — must not survive a logout
     shiftStateRef.current = null;
     setTasks([]);
-    setCcAccount("");
     setSwitchingJobId(null);
     try { localStorage.removeItem(LS_NV_SESSION); } catch { /* ignore */ }
     // Keep the remembered phone so they don't retype it.
@@ -1656,11 +1655,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                     <LogOut size={16} />
                   </button>
                 </div>
-                {tab === "cham-cong" && ccAccount && ccAccount !== driverName && (
-                  <p className="rounded-lg px-4 py-2.5 text-sm bg-blue-50 border border-blue-200 text-blue-800">
-                    Chấm công vào tài khoản PT của bạn.
-                  </p>
-                )}
               </div>
           )}
 
@@ -2014,10 +2008,9 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
             </>
           )}
 
-          {/* ── Lịch Chủ Nhật, inside Chấm Công. Native <details>: loads only when a
-                 driver opens it, so a check-in does not download the whole roster. ── */}
+          {/* ── Lịch Chủ Nhật, inside Chấm Công: open by default, collapsible. ── */}
           {tab === "cham-cong" && nvLoggedIn && (
-            <details className="rounded-xl border border-gray-200 px-4" onToggle={(e) => { if (e.currentTarget.open) openSchedule(); }}>
+            <details open className="rounded-xl border border-gray-200 px-4">
               <summary className="cursor-pointer min-h-11 flex items-center gap-2 text-sm font-semibold text-gray-800">
                 <CalendarDays size={16} className="text-blue-600" /> Lịch Chủ Nhật
               </summary>
@@ -2075,7 +2068,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                               {pscAddresses(r.addr).map((a) => <p key={a} className="text-xs text-gray-400">{a}</p>)}
                               <div className="mt-1 flex flex-wrap gap-1.5">
                                 {r.ca && <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 rounded px-1.5 py-0.5">{r.ca}</span>}
-                                {r.away && <span className="inline-block text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">Cần người thay</span>}
                               </div>
                             </div>
                             {r.claimable && (
