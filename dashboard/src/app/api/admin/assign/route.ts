@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { assignJob, getJobDetailsFast, type Env } from "@/lib/cartrack";
+import { assignJob, getJobDetailsFast, getLiveDrivers, type Env } from "@/lib/cartrack";
+import { farFromPickupKm, FAR_ASSIGN_KM } from "@/lib/far-assign";
 import { JOB_STATUS } from "@/lib/job-filters";
 import { loadDrivers } from "@/lib/config";
 import { pushRunLog } from "@/lib/smart-log-kv";
@@ -14,6 +15,10 @@ import { vnTimestamp } from "@/lib/time";
  * old, and the RPC assign puts a cancelled job straight back on a driver's route
  * (job 34509625, 27/10: cancelled 15:22, assigned from here 15:24, driver sent to a
  * client who had called it off).
+ *
+ * A driver more than FAR_ASSIGN_KM (live GPS, straight line) from the pickup still
+ * gets the job — the admin may know why — but the answer carries a `warning` the
+ * dashboard toasts, and the run-log line says so.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -43,6 +48,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // In parallel with the assign, so the check adds no wait to it.
+    const liveP = getLiveDrivers(env).catch(() => null);
     const { status, body } = await assignJob(driver_id, job_id, env);
 
     if (status !== 200) {
@@ -55,6 +62,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const pickup = job.stops?.find((s: { stop_type_id?: number }) => s.stop_type_id === 1);
+    const farKm = farFromPickupKm((await liveP)?.find((d) => d.deliveryDriverId === driver_id), pickup);
+    const warning = farKm != null
+      ? `Tài xế đang cách điểm lấy mẫu ${farKm} km (ngưỡng ${FAR_ASSIGN_KM} km) — kiểm tra lại người được gán`
+      : undefined;
+
     // Cartrack records this exactly like an engine assign (an API call, no name), so
     // without this line a hand-assign is indistinguishable from the engine's
     // (job 34544397, 25/11: no way to tell who gave it to Minh Trung).
@@ -64,8 +77,8 @@ export async function POST(req: NextRequest) {
       const who = String(by).trim().slice(0, 60) || "?";
       await pushRunLog([{
         ts: vnTimestamp(),
-        level: "OK",
-        msg: `Job ${job_id} - Gán thủ công cho ${driverName} (bởi ${who}) | ${stop(1)} → ${stop(2)}`,
+        level: farKm != null ? "WARN" : "OK",
+        msg: `Job ${job_id} - Gán thủ công cho ${driverName} (bởi ${who}) | ${stop(1)} → ${stop(2)}${farKm != null ? ` | ⚠ cách điểm lấy ${farKm} km` : ""}`,
       }]).catch(() => {});
     }
 
@@ -74,6 +87,7 @@ export async function POST(req: NextRequest) {
       message: `Job ${job_id} đã gán cho tài xế ${driver_id}`,
       job_id,
       driver_id,
+      warning,
     });
   } catch (err) {
     return NextResponse.json(
