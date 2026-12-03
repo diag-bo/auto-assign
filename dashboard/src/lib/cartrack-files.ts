@@ -33,7 +33,9 @@ import { getRedis } from "./tat-archive";
 import { vnDate, addDays } from "./time";
 
 const PUBLIC_BASE = "https://fleetweb-vn.cartrack.com/jsonrpc/todoImage/image?img=";
-const LOCK_KEY = "cartrack:proof-upload:lock";
+// Where Cartrack stores the carrier's files: every fileUrl it ever returned was here.
+const STORE_DIR = "/fleet/VN/1516/";
+const LOCK_KEY ="cartrack:proof-upload:lock";
 
 export interface UploadFile { name: string; dataUrl: string }
 
@@ -55,7 +57,7 @@ type Rpc = <T = unknown>(method: string, params: unknown) => Promise<{ ok: true;
  * account 2026-08-10); it is surfaced, never retried — Cartrack counts failures
  * and locks the account.
  */
-async function proofSession(): Promise<Rpc> {
+async function proofSession(): Promise<{ jsonRpc: Rpc; download: (params: unknown) => Promise<Response> }> {
   const res = await fetch(JSONRPC_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: process.env.CARTRACK_AUTH! },
@@ -78,17 +80,20 @@ async function proofSession(): Promise<Rpc> {
     .map((m) => `${m[1]}=${m[2]}`)
     .join("; ");
 
-  return async <T,>(method: string, params: unknown) => {
-    const r = await fetch(JSONRPC_URL, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain", Authorization: `Bearer ${token}`, Cookie: cookie },
-      body: JSON.stringify({ version: "2.0", method, id: 10, params }),
-      cache: "no-store",
-    });
+  const post = (method: string, params: unknown) => fetch(JSONRPC_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain", Authorization: `Bearer ${token}`, Cookie: cookie },
+    body: JSON.stringify({ version: "2.0", method, id: 10, params }),
+    cache: "no-store",
+  });
+  const jsonRpc: Rpc = async <T,>(method: string, params: unknown) => {
+    const r = await post(method, params);
     const j = (await r.json().catch(() => null)) as { result?: T; error?: unknown } | null;
     if (!r.ok || !j || j.error) return { ok: false as const, error: j?.error ? JSON.stringify(j.error).slice(0, 300) : `HTTP ${r.status}` };
     return { ok: true as const, result: j.result as T };
   };
+  // delivery_get_appointment_file answers with the file itself, not JSON.
+  return { jsonRpc, download: (params) => post("delivery_get_appointment_file", params) };
 }
 
 /** "07:00:00+07" + date → the full window timestamp the RPC wants. Same as the POC. */
@@ -116,7 +121,7 @@ export async function uploadToCartrack(files: UploadFile[]): Promise<string[]> {
   if (files.length === 0) return [];
 
   return withLock(async () => {
-    const jsonRpc = await proofSession();
+    const { jsonRpc, download } = await proofSession();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const got = await jsonRpc<any>("delivery_get_appointment", { data: { appointmentId } });
     if (!got.ok) throw new Error(`delivery_get_appointment: ${got.error}`);
@@ -151,11 +156,30 @@ export async function uploadToCartrack(files: UploadFile[]): Promise<string[]> {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const back = await jsonRpc<any>("delivery_get_appointment", { data: { appointmentId } });
       if (!back.ok) throw new Error(`delivery_get_appointment: ${back.error}`);
-      // Either spelling on the way back — the read side has not been seen yet.
-      const stored: { fileUrl?: string; file_url?: string }[] = back.result?.data?.files ?? [];
-      const urls = stored.map((f) => f.fileUrl ?? f.file_url).filter((u): u is string => !!u);
-      const links = urls.map((u) => PUBLIC_BASE + encodeURIComponent(new URL(u).pathname));
-      if (links.length !== files.length) throw new Error(`Cartrack giữ ${links.length}/${files.length} tệp.`);
+      // The read-back no longer carries a fileUrl (seen 2026-12-03: only
+      // {appointmentFileId, fileName}), so each file's stored name is read off its
+      // download, and the link is the same public path the fileUrl used to give.
+      // fileUrl is still taken first, should Cartrack bring it back.
+      const stored: { appointmentFileId?: string; fileUrl?: string; file_url?: string }[] =
+        [...(back.result?.data?.files ?? [])].sort((a, b) => Number(a.appointmentFileId) - Number(b.appointmentFileId));
+      if (stored.length !== files.length) throw new Error(`Cartrack giữ ${stored.length}/${files.length} tệp.`);
+      const links: string[] = [];
+      for (const f of stored) {
+        const url = f.fileUrl ?? f.file_url;
+        if (url) { links.push(PUBLIC_BASE + encodeURIComponent(new URL(url).pathname)); continue; }
+        const r = await download({ data: { appointmentId, appointmentFileId: f.appointmentFileId } });
+        await r.body?.cancel().catch(() => {});
+        const cd = r.headers.get("content-disposition") ?? "";
+        const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1];
+        const name = star ? decodeURIComponent(star) : /filename="?([^";]+)"?/.exec(cd)?.[1];
+        if (!r.ok || !name) throw new Error(`Cartrack không trả tên tệp ${f.appointmentFileId} (HTTP ${r.status}).`);
+        const link = PUBLIC_BASE + encodeURIComponent(STORE_DIR + name);
+        // The folder is inferred from every link the old fileUrl gave; prove it holds.
+        const check = await fetch(link, { cache: "no-store" });
+        await check.body?.cancel().catch(() => {});
+        if (!check.ok) throw new Error(`Liên kết ảnh không mở được (HTTP ${check.status}).`);
+        links.push(link);
+      }
       return links;
     } finally {
       // Leave the carrier empty whatever happened; the links survive it.

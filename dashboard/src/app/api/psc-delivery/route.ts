@@ -240,7 +240,15 @@ export async function POST(req: NextRequest) {
       };
       // One upload for the whole booking (one login, one lock), split back per client.
       // Only when there are files: the uploader refuses outright where it is not configured.
-      const links = allFiles.length ? await uploadToCartrack(allFiles) : [];
+      // A failed upload never costs the trip (supervisor, 2026-12-03, after the carrier
+      // appointment was cancelled and every upload came back "giữ 0/N tệp"): the trip
+      // goes without photos and the run log says so.
+      const links = allFiles.length
+        ? await uploadToCartrack(allFiles).catch(async (e) => {
+          await pushRunLog([{ ts: vnTimestamp(), level: "WARN", msg: `Giao KQ/VT - ảnh không lưu được (${String(e).slice(0, 80)}), tạo chuyến không kèm ảnh | ${psc}` }]).catch(() => {});
+          return [] as string[];
+        })
+        : [];
       // Today's roster or none, and an unreadable leave sheet is not an empty one: either
       // missing → the collect job goes out driverless, for the dispatcher.
       const [config, leave] = await Promise.all([
