@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import { notifyAdminGroup } from "@/lib/zalo";
 import { assignJob, getJobDetailsFast, getLiveDrivers, type Env } from "@/lib/cartrack";
 import { farFromPickupKm, FAR_ASSIGN_KM } from "@/lib/far-assign";
 import { JOB_STATUS } from "@/lib/job-filters";
@@ -18,7 +19,8 @@ import { vnTimestamp } from "@/lib/time";
  *
  * A driver more than FAR_ASSIGN_KM (live GPS, straight line) from the pickup still
  * gets the job — the admin may know why — but the answer carries a `warning` the
- * dashboard toasts, and the run-log line says so.
+ * dashboard keeps on screen until dismissed, the run-log line says so, and the
+ * admin Zalo group is told (prod only).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -80,6 +82,15 @@ export async function POST(req: NextRequest) {
         level: farKm != null ? "WARN" : "OK",
         msg: `Job ${job_id} - Gán thủ công cho ${driverName} (bởi ${who}) | ${stop(1)} → ${stop(2)}${farKm != null ? ` | ⚠ cách điểm lấy ${farKm} km` : ""}`,
       }]).catch(() => {});
+      // After the reply, so the admin's toast doesn't wait on Zalo.
+      if (farKm != null) {
+        after(() => notifyAdminGroup(
+          `⚠️ Gán thủ công xa điểm lấy mẫu\n` +
+          `Job ${job_id} → ${driverName} (bởi ${who})\n` +
+          `${stop(1)} → ${stop(2)}\n` +
+          `Tài xế đang cách điểm lấy ${farKm} km (ngưỡng ${FAR_ASSIGN_KM} km)`,
+        ));
+      }
     }
 
     return NextResponse.json({

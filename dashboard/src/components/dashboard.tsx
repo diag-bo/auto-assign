@@ -300,7 +300,7 @@ export function Dashboard() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { closed: res.status === 409 });
       // The assign went through; a driver far from the pickup is still worth a look.
-      if (data.warning) toast.warning(`Đã gán Job ${jobId} — ${data.warning}`, { duration: 15_000 });
+      if (data.warning) toast.warning(`Đã gán Job ${jobId} — ${data.warning}`, { duration: Infinity, closeButton: true });
       else toast.success(`Đã gán Job ${jobId}`);
     },
     [env],
