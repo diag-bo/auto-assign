@@ -12,8 +12,15 @@ export default function SalesPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Asked on open AND whenever the page comes back to the screen: a home-screen app stays
+  // open for days, and each ask renews the login (7 days), so it never runs out under it.
   useEffect(() => {
-    fetch("/api/sales/login").then((r) => r.json()).then((d) => setUser(d.user ?? null)).catch(() => setUser(null));
+    const check = (first: boolean) => fetch("/api/sales/login").then((r) => r.json())
+      .then((d) => setUser(d.user ?? null)).catch(() => { if (first) setUser(null); });
+    check(true);
+    const onShow = () => { if (document.visibilityState === "visible") check(false); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
   }, []);
 
   const login = async (e: React.FormEvent) => {

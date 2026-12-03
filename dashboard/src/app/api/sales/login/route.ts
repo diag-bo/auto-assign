@@ -12,9 +12,13 @@ const COOKIE_OPTS = {
   secure: process.env.NODE_ENV === "production",
 };
 
-// GET — who is signed in (null = show the login form)
+// GET — who is signed in (null = show the login form). A live session is renewed for
+// another full term, so a rep who keeps using the page is never asked to sign in again.
 export async function GET(req: NextRequest) {
-  return NextResponse.json({ user: salesUser(req) });
+  const user = salesUser(req);
+  const resp = NextResponse.json({ user });
+  if (user) resp.cookies.set(SALES_COOKIE, signSalesSession(user), { ...COOKIE_OPTS, maxAge: SALES_COOKIE_MAX_AGE });
+  return resp;
 }
 
 // POST { email, password } — checked against Labcenter, never stored

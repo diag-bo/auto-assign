@@ -10,7 +10,10 @@ import type { NextRequest } from "next/server";
 import { sbSelect } from "./supabase-rest";
 
 export const SALES_COOKIE = "sales_session";
-const TTL_MS = 12 * 60 * 60 * 1000;
+// Renewed every time the page opens or comes back to the screen (GET /api/sales/login), so a
+// rep who uses it at least once in 7 days never signs in again (supervisor, 2026-12-03: a
+// 12-hour login ran out under a page left open, and its submissions reached Zalo unnamed).
+const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SALES_COOKIE_MAX_AGE = TTL_MS / 1000;
 
 export type SalesUser = { email: string; name: string };
@@ -64,11 +67,11 @@ export function verifySalesSession(token: string | undefined | null): SalesUser 
 
 export const salesUser = (req: NextRequest) => verifySalesSession(req.cookies.get(SALES_COOKIE)?.value);
 
-/** "\n👤 Name (email)" for an admin-group notice, "" when nobody is signed in
- *  (the dashboard's own copy of the sales tool has no session). */
+/** "\n👤 Name (email)" for an admin-group notice. Never blank: with no sales login the
+ *  request came from the dashboard's own copy of the form, which has none. */
 export function salesByline(req: NextRequest): string {
   const u = salesUser(req);
-  return u ? `\n👤 ${u.name ? `${u.name} (${u.email})` : u.email}` : "";
+  return `\n👤 ${u ? (u.name ? `${u.name} (${u.email})` : u.email) : "Dashboard Logistics (không đăng nhập Sales)"}`;
 }
 
 /** Master client rows (one per Cartrack customer) matching a PostgREST filter that
