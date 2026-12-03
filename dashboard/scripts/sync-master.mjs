@@ -3,7 +3,9 @@ import { pathToFileURL } from "node:url";
 
 export async function runMasterSync(baseUrl = "https://diag-logistics.vercel.app", request = fetch) {
   const call = async (path, method = "POST") => {
-    const response = await request(`${baseUrl}${path}`, {method, signal: AbortSignal.timeout(295_000)});
+    // The sync API is dashboard-only behind src/proxy.ts; run with CRON_SECRET set.
+    const headers = process.env.CRON_SECRET ? {authorization: `Bearer ${process.env.CRON_SECRET}`} : {};
+    const response = await request(`${baseUrl}${path}`, {method, headers, signal: AbortSignal.timeout(295_000)});
     const data = await response.json();
     if (!response.ok || data.ok === false || data.status === "error") throw new Error(data.error || `Sync HTTP ${response.status}`);
     return data;

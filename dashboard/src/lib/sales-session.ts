@@ -44,12 +44,18 @@ function hmac(body: string): string {
   return crypto.createHmac("sha256", s).update(body).digest("base64url");
 }
 
-export function signSalesSession(user: SalesUser): string {
-  const body = Buffer.from(JSON.stringify({ k: "sales", ...user, exp: Date.now() + TTL_MS })).toString("base64url");
+/** A Labcenter sign-in as a signed token of one kind: "sales" here, "admin" for the
+ *  điều phối dashboard (admin-session.ts). The kind is signed in, so neither cookie
+ *  verifies as the other. */
+export function signUserToken(kind: string, user: SalesUser): string {
+  const body = Buffer.from(JSON.stringify({ k: kind, email: user.email, name: user.name, exp: Date.now() + TTL_MS })).toString("base64url");
   return `${body}.${hmac(body)}`;
 }
 
-export function verifySalesSession(token: string | undefined | null): SalesUser | null {
+export const signSalesSession = (user: SalesUser) => signUserToken("sales", user);
+export const verifySalesSession = (token: string | undefined | null) => verifyUserToken("sales", token);
+
+export function verifyUserToken(kind: string, token: string | undefined | null): SalesUser | null {
   if (!token) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
@@ -58,7 +64,7 @@ export function verifySalesSession(token: string | undefined | null): SalesUser 
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString());
-    if (p.k !== "sales" || typeof p.exp !== "number" || Date.now() > p.exp || !p.email) return null;
+    if (p.k !== kind || typeof p.exp !== "number" || Date.now() > p.exp || !p.email) return null;
     return { email: p.email, name: p.name ?? "" };
   } catch {
     return null;

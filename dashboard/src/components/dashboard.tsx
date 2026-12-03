@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, Loader2, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
+import type { LabcenterUser } from "@/components/labcenter-gate";
+import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -45,7 +46,7 @@ import type { LabcenterMetadataReport } from "@/lib/master-sync";
 type Env = "prod" | "uat";
 type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
 
-export function Dashboard() {
+export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   /** False until the first status poll answers: the switch shows a neutral "…"
@@ -295,7 +296,7 @@ export function Dashboard() {
       const res = await fetch("/api/admin/assign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job_id: jobId, driver_id: driverId, env, by: localStorage.getItem("dashboard:admin_name") ?? "" }),
+        body: JSON.stringify({ job_id: jobId, driver_id: driverId, env }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { closed: res.status === 409 });
@@ -496,20 +497,12 @@ export function Dashboard() {
 
   // Turn the switch ON — arm the server-side engine until the next 22:00 VN.
   const arm = useCallback(async () => {
-    let by = "";
-    if (typeof window !== "undefined") {
-      by = localStorage.getItem("dashboard:admin_name") ?? "";
-      if (!by) {
-        by = (window.prompt("Tên người bật (để ghi nhận):") ?? "").trim();
-        if (by) localStorage.setItem("dashboard:admin_name", by);
-      }
-    }
     setArmBusy(true);
     try {
       const res = await fetch("/api/assign/arm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ env, by }),
+        body: JSON.stringify({ env }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.armed) {
@@ -518,7 +511,7 @@ export function Dashboard() {
       }
       setIsRunning(true);
       setArmUntil(data.state?.armedUntil ?? null);
-      setArmedBy(data.state?.armedBy ?? by);
+      setArmedBy(data.state?.armedBy ?? "");
       toast.success("Đã bật — System tự động chạy đến 22:00");
     } catch {
       toast.error("Không thể bật tự động");
@@ -532,12 +525,7 @@ export function Dashboard() {
   // A manual off now STAYS off — the server holds it until someone arms again.
   const disarm = useCallback(async (reason?: string) => {
     try {
-      const by =
-        typeof window !== "undefined"
-          ? localStorage.getItem("dashboard:admin_name") ?? ""
-          : "";
       const qs = new URLSearchParams();
-      if (by) qs.set("by", by);
       if (reason) qs.set("reason", reason);
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
       setArmBusy(true);
@@ -842,6 +830,12 @@ export function Dashboard() {
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
+          <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`}
+            className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60">
+            <span className="max-w-40 truncate">{user.name || user.email}</span>
+            <LogOut aria-hidden="true" className="size-4" />
+            <span className="sr-only">Đăng xuất</span>
+          </Button>
         </div>
       </header>
 

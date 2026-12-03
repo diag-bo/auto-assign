@@ -16,6 +16,7 @@ import {
 import { runArmedCycle } from "@/lib/run-cycle";
 import { nextAutoOffMs } from "@/lib/auto-arm";
 import { vnTimestamp } from "@/lib/time";
+import { adminName } from "@/lib/admin-session";
 
 // Headroom for the immediate first cycle kicked off after arming.
 export const maxDuration = 60;
@@ -35,7 +36,7 @@ export async function GET() {
 
 /** Turn the switch ON until the next 22:00 VN auto-off. */
 export async function POST(req: NextRequest) {
-  let body: { env?: string; by?: string } = {};
+  let body: { env?: string } = {};
   try {
     body = await req.json();
   } catch {
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
   const state: ArmState = {
     armedUntil,
     armedTs: new Date().toISOString(),
-    armedBy: (body.by ?? "").trim().slice(0, 60),
+    armedBy: adminName(req).slice(0, 60),
     env: body.env === "uat" ? "uat" : "prod",
   };
 
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
  *  mid-switch the auto-arm should still recover the engine. */
 export async function DELETE(req: NextRequest) {
   await clearArmState();
-  const by = (req.nextUrl.searchParams.get("by") ?? "").trim();
+  const by = adminName(req);
   const reason = (req.nextUrl.searchParams.get("reason") ?? "").trim();
   await setLastDisarm(by, reason || undefined).catch(() => {});
   if (!reason) await setArmHold(by).catch(() => {});

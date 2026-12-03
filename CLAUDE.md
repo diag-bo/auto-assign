@@ -287,6 +287,18 @@ ever named, which is how a warning stops being read.
 
 5. **PSC Routes**: hard-coded in `src/lib/psc-routes-data.ts` (the sheet tab was retired). `src/lib/psc-config.ts` still loads the PSC tỉnh 3PL list — Supabase `master_tpl_entries` in production, the 3PL tab otherwise.
 
+### Dashboard sign-in (2026-12-03)
+
+The điều phối dashboard ("/") asks for the person's own Labcenter login and lets in
+only accounts with Labcenter's `delivery-admin` role (`/api/dashboard-login`, cookie
+`admin_session`, 7 days, renewed on every call — `lib/admin-session.ts`, sharing the
+/sales signer). The lock is on the server: `src/proxy.ts` answers 401 to every
+dashboard-only API without that cookie; `CRON_SECRET` bearer calls and Vercel Cron on
+`/api/schedule-job` pass. Run-log names (manual assign, engine on/off) come from the
+sign-in, never a typed name. **A new API is a decision:** add it to the proxy's
+`matcher` or to `OPEN` in `scripts/admin-gate.test.mts`, which fails on any route in
+neither. APIs shared with /qr, /psc-tinh, /ao, /sales or the driver app stay open.
+
 ### API Routes
 
 | Route | Purpose |

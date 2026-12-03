@@ -60,7 +60,7 @@ export const getReceptionistToken = () => login("receptionist");
 /** Check a person's OWN Labcenter credentials (the /sales sign-in). Only the
  *  confirmed identity is kept; their token is not, every read still goes through
  *  the service accounts. null = Labcenter refused the credentials. */
-export async function verifyLabcenterUser(email: string, password: string): Promise<{ email: string; name: string } | null> {
+export async function verifyLabcenterUser(email: string, password: string): Promise<{ email: string; name: string; roles: string[] } | null> {
   const res = await fetch(LOGIN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -70,7 +70,9 @@ export async function verifyLabcenterUser(email: string, password: string): Prom
   if (!res.ok) throw new Error(`Labcenter login ${res.status}`);
   const data = await res.json().catch(() => ({}));
   if (!data?.token) return null;
-  return { email: String(data.user?.email ?? email).trim().toLowerCase(), name: String(data.user?.full_name ?? "").trim() };
+  // Role names, e.g. "delivery-admin" (`user.roles[].name`; the JWT's `roles` carries the same).
+  const roles = Array.isArray(data.user?.roles) ? data.user.roles.map((r: { name?: unknown }) => String(r?.name ?? "")).filter(Boolean) : [];
+  return { email: String(data.user?.email ?? email).trim().toLowerCase(), name: String(data.user?.full_name ?? "").trim(), roles };
 }
 
 export type ClientHit = { code: string; client_legal_name: string };
