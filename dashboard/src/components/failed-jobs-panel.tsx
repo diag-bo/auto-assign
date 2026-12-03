@@ -462,6 +462,8 @@ function FailedRow({
       {showDriverSelect && (
         <DriverPicker
           drivers={drivers}
+          jobId={job.job_id}
+          env={env}
           onConfirm={(driverId) => onAssign(job, driverId)}
           onCancel={() => setShowDriverSelect(false)}
         />

@@ -381,6 +381,8 @@ export function NoteReviewPanel({
             <span className="text-xs font-semibold text-slate-700">Giao thẳng cho tài xế</span>
             <DriverPicker
               drivers={drivers}
+              jobId={job.job_id}
+              env={env}
               onConfirm={(driverId) => {
                 setPickId(null);
                 onManualAssign(job, driverId);

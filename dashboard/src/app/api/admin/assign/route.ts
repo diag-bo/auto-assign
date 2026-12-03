@@ -1,12 +1,60 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { notifyAdminGroup } from "@/lib/zalo";
 import { assignJob, getJobDetailsFast, getLiveDrivers, type Env } from "@/lib/cartrack";
-import { farFromPickupKm, FAR_ASSIGN_KM } from "@/lib/far-assign";
+import { farFromPickupKm, kmFromFix, todayHours, FAR_ASSIGN_KM } from "@/lib/far-assign";
+import { dailyDriverShifts, shiftDrivers } from "@/lib/driver-shifts";
 import { JOB_STATUS } from "@/lib/job-filters";
 import { loadDrivers } from "@/lib/config";
 import { pushRunLog } from "@/lib/smart-log-kv";
-import { vnTimestamp } from "@/lib/time";
+import { vnDate, vnMinutesSinceMidnight, vnTimestamp } from "@/lib/time";
 import { adminName } from "@/lib/admin-session";
+
+/**
+ * GET /api/admin/assign?job_id=&env=
+ * For the "Gán thủ công" picker, read once when it opens: every driver's
+ * straight-line km to the job's pickup (live fix ≤30 min old; absent = unknown)
+ * and today's Lịch ca hours. `gps` / `shifts` false = that read failed, so the
+ * picker says nothing rather than "unknown" for everyone.
+ */
+export async function GET(req: NextRequest) {
+  const jobId = Number(req.nextUrl.searchParams.get("job_id"));
+  const env = (req.nextUrl.searchParams.get("env") === "uat" ? "uat" : "prod") as Env;
+  if (!Number.isInteger(jobId) || jobId <= 0) return NextResponse.json({ error: "job_id không hợp lệ" }, { status: 400 });
+
+  const [job, live, shifts, roster] = await Promise.all([
+    getJobDetailsFast(jobId, env).then((r) => r.data).catch(() => null),
+    getLiveDrivers(env).catch(() => null),
+    dailyDriverShifts(vnDate()).catch(() => null),
+    shiftDrivers().catch(() => []),
+  ]);
+
+  const pickup = job?.stops?.find((s: { stop_type_id?: number }) => s.stop_type_id === 1);
+  const km: Record<string, number> = {};
+  for (const d of live ?? []) {
+    const k = kmFromFix(d, pickup);
+    if (k != null) km[d.deliveryDriverId] = k;
+  }
+
+  // A Lịch ca row names its driver by id, or only by staff code — matched the way
+  // the Config tab matches it, and only where that code belongs to one driver.
+  const hours: Record<string, { text: string; on: boolean }> = {};
+  if (shifts) {
+    const codeCounts = new Map<string, number>();
+    for (const r of roster) codeCounts.set(r.employee_code, (codeCounts.get(r.employee_code) ?? 0) + 1);
+    const nowMin = vnMinutesSinceMidnight();
+    for (const r of roster) {
+      const rows = shifts.filter((s) => s.driver_id === r.driver_id ||
+        (!s.driver_id && codeCounts.get(r.employee_code) === 1 && s.employee_code === r.employee_code));
+      const h = todayHours(rows, nowMin);
+      if (h) hours[r.driver_id] = h;
+    }
+  }
+
+  return NextResponse.json(
+    { far_km: FAR_ASSIGN_KM, gps: live != null && pickup?.latitude != null, shifts: shifts != null, km, hours },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
+}
 
 /**
  * POST /api/admin/assign
