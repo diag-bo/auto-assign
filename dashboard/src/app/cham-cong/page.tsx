@@ -168,6 +168,8 @@ interface ScheduleData {
   morning: ScheduleEntry[];
   afternoon: ScheduleEntry[];
   dateLabel: string;
+  /** The Sunday as YYYY-MM-DD. */
+  date?: string;
 }
 
 function ShiftSection({ title, accent, rows, offBusy, onOff }: {
@@ -761,6 +763,8 @@ export default function ChamCongPage() {
   const [leaveStatus,       setLeaveStatus]       = useState<Status>("idle");
   const [leaveError,        setLeaveError]        = useState("");
   const [leaveSummary,      setLeaveSummary]      = useState("");
+  /** Set when the form was opened from "Xin nghỉ" on the driver's Sunday line. */
+  const [leaveSundayLine,   setLeaveSundayLine]   = useState<{ id: number; date: string; label: string } | null>(null);
 
   // ── Lịch CN tab ───────────────────────────────────────────────────────────
   const [schedule,       setSchedule]       = useState<ScheduleData | null>(null);
@@ -875,7 +879,7 @@ export default function ChamCongPage() {
       .then((r) => r.json())
       .then((sd) => {
         if (sd.error) { setScheduleStatus("error"); return; }
-        setSchedule({ morning: sd.morning ?? [], afternoon: sd.afternoon ?? [], dateLabel: sd.dateLabel ?? "" });
+        setSchedule({ morning: sd.morning ?? [], afternoon: sd.afternoon ?? [], dateLabel: sd.dateLabel ?? "", date: sd.date });
         setScheduleStatus("success");
       })
       .catch(() => setScheduleStatus("error"));
@@ -915,24 +919,17 @@ export default function ChamCongPage() {
 
   // "Xin nghỉ": the signed-in driver asks their own Sunday off. Filed as a whole-day
   // leave; the line then shows under "Ca trống" for someone else to claim.
-  async function requestSundayOff(e: ScheduleEntry) {
-    if (e.id === undefined || claimingSlot !== null) return;
-    if (!confirm(`Xin nghỉ Chủ nhật ${schedule?.dateLabel ?? ""} (ca ${e.addr} ${e.ca})?
-Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
-    setClaimingSlot(e.id);
-    setSlotNotice(null);
-    try {
-      const res = await fetch("/api/sunday-roster/off", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.id }),
-      });
-      const data = await res.json().catch(() => ({}));
-      setSlotNotice(res.ok
-        ? { ok: true, text: `Đã gửi xin nghỉ Chủ nhật ${schedule?.dateLabel ?? ""}. Đội điều phối đã được báo.` }
-        : { ok: false, text: data.error ?? "Không gửi được — thử lại sau." });
-      await loadSchedule(true);
-    } finally {
-      setClaimingSlot(null);
-    }
+  // "Xin nghỉ" on the driver's own Sunday line: open Đơn Nghỉ with that day filled
+  // in. Sending it files the day off on the account the LINE names (the roster may
+  // name the person's other account), so the line then shows under "Ca trống".
+  function requestSundayOff(e: ScheduleEntry) {
+    if (e.id === undefined || !schedule?.date) return;
+    resetLeaveForm();
+    setLeaveType("nguyen_buoi");
+    setLeaveFromDate(schedule.date);
+    setLeaveToDate(schedule.date);
+    setLeaveSundayLine({ id: e.id, date: schedule.date, label: [e.addr, e.ca].filter(Boolean).join(" ") });
+    setTab("nghi-phep");
   }
 
   // Nhận Việc: (re)load jobs when the tab is opened while logged in.
@@ -1405,6 +1402,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
   }, [leaveStartTime]);
 
   function resetLeaveForm() {
+    setLeaveSundayLine(null);
     setLeaveType("");
     setLeaveFromDate("");
     setLeaveToDate("");
@@ -1443,6 +1441,11 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       copyText = `⚠️ Thông Báo Nghỉ Việc, ${driverName} đã nộp đơn chấm dứt hợp tác làm việc với Diag. Ngày cuối cùng làm việc là ${fmtDate(leaveDate)} (${vnWeekday(leaveDate)}). Nhờ đội điều phối hỗ trợ sắp xếp và hướng dẫn các thủ tục bàn giao!`;
     }
 
+    // Still exactly the Sunday picked from the roster (whole day, that date only)?
+    // Then it goes through the roster route, which files it on the line's account.
+    const sunday = leaveSundayLine && leaveType === "nguyen_buoi"
+      && leaveFromDate === leaveSundayLine.date && leaveToDate === leaveSundayLine.date ? leaveSundayLine : null;
+
     setLeaveStatus("loading");
 
     // No driver on the body: the server files it for the signed-in session.
@@ -1456,10 +1459,10 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     };
 
     try {
-      const res = await fetch("/api/nghi-phep", {
+      const res = await fetch(sunday ? "/api/sunday-roster/off" : "/api/nghi-phep", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(sunday ? { id: sunday.id } : payload),
       });
 
       if (res.status === 401) nvHandleExpired();
@@ -1481,6 +1484,10 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         summary = `Bạn đã nộp đơn nghỉ việc thành công. Ngày làm việc cuối cùng: ${fmtDate(leaveDate)} (${vnWeekday(leaveDate)}).`;
       }
 
+      if (sunday) {
+        summary += ` Ca ${sunday.label} đã mở cho tài xế khác nhận.`;
+        void loadSchedule(true);
+      }
       setLeaveSummary(summary);
       setLeaveStatus("success");
     } catch (e) {
@@ -1885,6 +1892,11 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
               ) : (
                 /* Leave form */
                 <>
+                  {leaveSundayLine && (
+                    <p className="rounded-lg px-4 py-2.5 text-sm bg-blue-50 border border-blue-200 text-blue-800">
+                      Xin nghỉ ca Chủ nhật: <span className="font-semibold">{leaveSundayLine.label}</span>
+                    </p>
+                  )}
                   {/* Loại nghỉ */}
                   <div className="space-y-1">
                     <label className="text-sm font-medium text-gray-700">Loại nghỉ</label>
