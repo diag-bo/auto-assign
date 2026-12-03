@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { verifySession, NV_COOKIE } from "@/lib/driver-session";
+import { personAccounts } from "@/lib/pay-days";
 import { sbSelectAll } from "@/lib/supabase-rest";
 import { loadSundayLines } from "@/lib/sunday-roster-zalo";
 import { displayArea, displayShift, isMorning, isOpen, isPublished } from "@/lib/sunday-roster-post";
@@ -50,10 +51,10 @@ interface ScheduleEntry {
 }
 
 /** The cached body is shared by every viewer, so who "mine" is gets decided per request. */
-function forViewer(body: ScheduleResponse, me: string | null, today: string): ScheduleResponse {
+function forViewer(body: ScheduleResponse, me: string[], today: string): ScheduleResponse {
   const upcoming = !!body.date && body.date >= today;
   const f = ({ driver_id, ...e }: ScheduleEntry): ScheduleEntry =>
-    upcoming && me && driver_id === me && !e.away ? { ...e, mine: true } : e;
+    upcoming && !!driver_id && me.includes(driver_id) && !e.away ? { ...e, mine: true } : e;
   return { ...body, morning: body.morning.map(f), afternoon: body.afternoon.map(f) };
 }
 
@@ -77,7 +78,10 @@ function vnToday(): string {
 export async function GET(req: NextRequest) {
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
   const today = vnToday();
-  const me = verifySession(req.cookies.get(NV_COOKIE)?.value)?.driver_id ?? null;
+  // The viewer is a PERSON: the roster mostly names PT accounts (57 of 62 lines on
+  // 06/12), and a DC login must still find its own line.
+  const session = verifySession(req.cookies.get(NV_COOKIE)?.value);
+  const me = session ? (await personAccounts(session).catch(() => ({ ids: [session.driver_id] }))).ids : [];
   const send = (b: ScheduleResponse) => NextResponse.json(forViewer(b, me, today));
   if (!fresh && cached && cached.day === today && Date.now() - cached.at < MASTER_TTL_MS) return send(cached.body);
 

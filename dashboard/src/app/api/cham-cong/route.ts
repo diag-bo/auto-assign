@@ -6,17 +6,21 @@ import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { isStopStarted, CHAM_CONG_PREFIX } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, getChamCongIds, addChamCongId, setChamCongIds } from "@/lib/smart-log-kv";
 import { verifySession, NV_COOKIE } from "@/lib/driver-session";
+import { payAccountFor } from "@/lib/pay-days";
 
 /** The driver is the signed-in session (phone + PIN), never a name picked on the page:
- *  the picker let anyone punch for anyone. Part-time ("P - ") accounts only, as the
- *  picker was — payroll reads the PT account's punches. */
-function sessionDriver(req: NextRequest): { driver_id: string } | NextResponse {
+ *  the picker let anyone punch for anyone. A full-time login punches on the same
+ *  person's PT account when they hold one (payroll reads PT punches — the rule the
+ *  pay screen uses, payAccountFor), else on its own account. */
+async function sessionDriver(req: NextRequest): Promise<{ driver_id: string; driver_name: string } | NextResponse> {
   const s = verifySession(req.cookies.get(NV_COOKIE)?.value);
   if (!s) return NextResponse.json({ error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", expired: true }, { status: 401 });
-  if (!s.driver_name.startsWith("P - ")) {
-    return NextResponse.json({ error: "Chấm công dùng tài khoản part-time (PT). Đăng xuất rồi đăng nhập bằng số điện thoại của tài khoản PT." }, { status: 403 });
+  try {
+    return (await payAccountFor(s)) ?? s;
+  } catch {
+    // Unread roster: guessing the DC account would put a PT person's punch where payroll never looks.
+    return NextResponse.json({ error: "Chưa kiểm tra được tài khoản — vui lòng thử lại." }, { status: 503 });
   }
-  return s;
 }
 
 interface OngoingChamCong {
@@ -191,7 +195,7 @@ export async function GET(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
   // ── Shift state for the signed-in driver ─────────────────────────────────
   if (req.nextUrl.searchParams.has("me")) {
-    const s = sessionDriver(req);
+    const s = await sessionDriver(req);
     if (s instanceof NextResponse) return s;
     const driverId = s.driver_id;
     try {
@@ -236,7 +240,7 @@ export async function GET(req: NextRequest) {
         return pickup?.customer_name ?? dropoff?.customer_name ?? j.reference_number ?? `Job #${j.job_id}`;
       });
 
-      return NextResponse.json({ checkInCount, completedCheckOuts, activeCheckOuts, pendingJobs, pendingJobNames, ongoing, tasks });
+      return NextResponse.json({ checkInCount, completedCheckOuts, activeCheckOuts, pendingJobs, pendingJobNames, ongoing, tasks, account_name: s.driver_name });
     } catch (e) {
       return NextResponse.json({ error: String(e) }, { status: 500 });
     }
@@ -252,7 +256,7 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
-  const s = sessionDriver(req);
+  const s = await sessionDriver(req);
   if (s instanceof NextResponse) return s;
   const driver_id = s.driver_id;
 
@@ -345,7 +349,7 @@ export async function PATCH(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
   let lockKey: string | null = null;
-  const s = sessionDriver(req);
+  const s = await sessionDriver(req);
   if (s instanceof NextResponse) return s;
   const driver_id = s.driver_id;
 

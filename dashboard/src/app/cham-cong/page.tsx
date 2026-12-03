@@ -61,6 +61,8 @@ interface ShiftState {
   pendingJobNames: string[];
   ongoing: OngoingChamCong | null;
   tasks: ChamCongTask[];
+  /** The account the punches go on: a DC login's PT account when the person has one. */
+  account_name?: string;
   fetchedAt: number;
 }
 
@@ -765,9 +767,10 @@ export default function ChamCongPage() {
   // ── Lịch CN tab ───────────────────────────────────────────────────────────
   const [schedule,       setSchedule]       = useState<ScheduleData | null>(null);
   const [scheduleStatus, setScheduleStatus] = useState<Status>("idle");
-  const [scheduleSearch, setScheduleSearch] = useState("");
   const [claimingSlot,   setClaimingSlot]   = useState<number | null>(null);
   const [slotNotice,     setSlotNotice]     = useState<{ ok: boolean; text: string } | null>(null);
+  /** The account today's punches go on (a DC login → its PT twin); "" until read. */
+  const [ccAccount,      setCcAccount]      = useState("");
 
   // ── Nhận Việc tab ─────────────────────────────────────────────────────────
   const [nvPhone,     setNvPhone]     = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_NV_PHONE) ?? "" : "");
@@ -818,7 +821,7 @@ export default function ChamCongPage() {
   useEffect(() => {
     // Chấm công acts as the signed-in driver (phone + PIN); a remembered session
     // loads today's tasks at once. An expired cookie answers 401 → login form.
-    if (nvSession?.driver_name.startsWith("P - ")) fetchShiftState();
+    if (nvSession) fetchShiftState();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -827,10 +830,9 @@ export default function ChamCongPage() {
   const nvLoggedIn = !!nvSession;
   const nvDisplayName = driverDisplayName(nvSession?.driver_name);
   // Chấm Công and Đơn Nghỉ act as the signed-in driver, never a picked name: the
-  // server takes the driver from the session cookie. Part-time accounts only, as the
-  // old name picker was (it listed "P - " accounts) — payroll reads the PT punches.
+  // server takes the driver from the session cookie. Any account may sign in; a
+  // full-time login checks in on the same person's PT account when there is one.
   const driverName = nvSession?.driver_name ?? "";
-  const ccAllowed = driverName.startsWith("P - ");
 
   // The earnings tab exists only for part-time accounts: the rates are the
   // part-time contract, and a full-time driver shown a figure computed from them
@@ -964,6 +966,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         const state: ShiftState = { ...data, fetchedAt: Date.now() };
         shiftStateRef.current = state;
         setTasks(state.tasks ?? []);
+        setCcAccount(state.account_name ?? "");
         return state;
       }
       return null;
@@ -986,6 +989,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       const state: ShiftState = { ...data, fetchedAt: Date.now() };
       shiftStateRef.current = state;
       setTasks(state.tasks ?? []);
+      setCcAccount(state.account_name ?? "");
       return state;
     } catch {
       return null;
@@ -994,18 +998,17 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
   const filteredSchedule = useMemo(() => {
     if (!schedule) return { morning: [], afternoon: [], emptySlots: [] };
-    const q = scheduleSearch.toLowerCase().trim();
-    const matchesFilled = (e: ScheduleEntry) =>
-      !!e.name && (!q || e.name.toLowerCase().includes(q) || e.addr.toLowerCase().includes(q));
-    const morning   = schedule.morning.filter(matchesFilled);
-    const afternoon = schedule.afternoon.filter(matchesFilled);
+    // Only the driver's own line(s) (`mine`, decided on the server — either of the
+    // person's accounts) and the open slots; nobody else's line.
+    const morning   = schedule.morning.filter((e) => e.mine);
+    const afternoon = schedule.afternoon.filter((e) => e.mine);
     // Empty slots are always collected from the full list, separate from matched rows.
     const emptySlots = [
       ...schedule.morning.filter((e) => !e.name),
       ...schedule.afternoon.filter((e) => !e.name),
     ];
     return { morning, afternoon, emptySlots };
-  }, [schedule, scheduleSearch]);
+  }, [schedule]);
 
   // ── Nhận Việc ─────────────────────────────────────────────────────────────
   // The session cookie expired (or was cleared) server-side → drop back to login.
@@ -1057,7 +1060,8 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         localStorage.setItem(LS_NV_PHONE, nvPhone.trim());
       } catch { /* ignore */ }
       nvLoadJobs();
-      if (String(data.driver_name ?? "").startsWith("P - ")) { shiftStateRef.current = null; fetchShiftState(); }
+      shiftStateRef.current = null;
+      fetchShiftState();
     } catch {
       setNvLoginError("Không kết nối được máy chủ. Vui lòng thử lại.");
     } finally {
@@ -1074,6 +1078,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     setTatReport(null); // shares the same session — must not survive a logout
     shiftStateRef.current = null;
     setTasks([]);
+    setCcAccount("");
     setSwitchingJobId(null);
     try { localStorage.removeItem(LS_NV_SESSION); } catch { /* ignore */ }
     // Keep the remembered phone so they don't retype it.
@@ -1383,12 +1388,12 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
   // ── Leave form ────────────────────────────────────────────────────────────
   const canSubmitLeave = useMemo(() => {
-    if (!ccAllowed || !leaveType) return false;
+    if (!nvLoggedIn || !leaveType) return false;
     if (leaveType === "nguyen_buoi") return !!(leaveFromDate && leaveToDate);
     if (leaveType === "nua_buoi")    return !!(leaveDate && leaveStartTime && leaveEndTime);
     if (leaveType === "nghi_viec")   return !!leaveDate;
     return false;
-  }, [ccAllowed, leaveType, leaveFromDate, leaveToDate, leaveDate, leaveStartTime, leaveEndTime]);
+  }, [nvLoggedIn, leaveType, leaveFromDate, leaveToDate, leaveDate, leaveStartTime, leaveEndTime]);
 
   const endTimeSlots = useMemo(() => {
     if (!leaveStartTime) return TIME_SLOTS;
@@ -1414,7 +1419,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
   async function submitLeave() {
     setLeaveError("");
-    if (!ccAllowed) { setLeaveError("Vui lòng đăng nhập bằng tài khoản PT"); return; }
+    if (!nvLoggedIn) { setLeaveError("Vui lòng đăng nhập lại"); return; }
     if (!leaveType) { setLeaveError("Vui lòng chọn loại nghỉ"); return; }
     if (leaveType === "nguyen_buoi") {
       if (!leaveFromDate || !leaveToDate) { setLeaveError("Vui lòng chọn đầy đủ ngày nghỉ từ và đến"); return; }
@@ -1651,16 +1656,16 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                     <LogOut size={16} />
                   </button>
                 </div>
-                {!ccAllowed && (
-                  <p className="rounded-lg px-4 py-3 text-sm bg-amber-50 border border-amber-200 text-amber-800">
-                    {tab === "cham-cong" ? "Chấm công" : "Đơn nghỉ"} dùng tài khoản part-time (PT). Đăng xuất rồi đăng nhập bằng số điện thoại của tài khoản PT.
+                {tab === "cham-cong" && ccAccount && ccAccount !== driverName && (
+                  <p className="rounded-lg px-4 py-2.5 text-sm bg-blue-50 border border-blue-200 text-blue-800">
+                    Chấm công vào tài khoản PT của bạn.
                   </p>
                 )}
               </div>
           )}
 
           {/* ── Chấm Công tab ───────────────────────────────────────────── */}
-          {tab === "cham-cong" && ccAllowed && (
+          {tab === "cham-cong" && (
             <>
               {/* Location dropdown for creating a new Vào Ca / Ra Ca. The per-task
                   change-location pickers live inline in the task list below and carry
@@ -1739,7 +1744,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
               {/* Today's chấm-công tasks — the full record of the day. Un-started tasks
                   ("pending") carry an inline change-location control; "started"/"done"
                   ones are locked (Cartrack won't move a real record, PATCH rejects it). */}
-              {ccAllowed && (
+              {nvLoggedIn && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-gray-800">Chấm công hôm nay</h3>
@@ -1866,7 +1871,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
           )}
 
           {/* ── Nộp Đơn Nghỉ tab ────────────────────────────────────────── */}
-          {tab === "nghi-phep" && ccAllowed && (
+          {tab === "nghi-phep" && (
             <>
               {leaveStatus === "success" ? (
                 /* Minimal success view — the điều phối notification is sent by a
@@ -2041,33 +2046,12 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                     )}
                   </div>
 
-                  <div className="relative">
-                    <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                    <input
-                      type="text"
-                      className="w-full border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="Tìm tên hoặc địa điểm..."
-                      value={scheduleSearch}
-                      onChange={(e) => setScheduleSearch(e.target.value)}
-                    />
-                    {scheduleSearch && (
-                      <button
-                        aria-label="Xoá tìm kiếm"
-                        className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-gray-400 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                        onClick={() => setScheduleSearch("")}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
 
                   <ShiftSection title="🌅 Ca sáng" accent="amber" rows={filteredSchedule.morning} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
                   <ShiftSection title="🌆 Ca chiều" accent="blue" rows={filteredSchedule.afternoon} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
 
-                  {filteredSchedule.morning.length === 0 && filteredSchedule.afternoon.length === 0 && filteredSchedule.emptySlots.length === 0 && (
-                    <p className="text-center text-sm text-gray-400 py-6">
-                      {scheduleSearch ? "Không tìm thấy kết quả." : "Chưa có lịch."}
-                    </p>
+                  {filteredSchedule.morning.length === 0 && filteredSchedule.afternoon.length === 0 && (
+                    <p className="text-center text-sm text-gray-500 py-2">Bạn không có ca Chủ nhật này.</p>
                   )}
 
                   {slotNotice && (

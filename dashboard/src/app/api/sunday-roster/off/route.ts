@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbSelect } from "@/lib/supabase-rest";
+import { personAccounts } from "@/lib/pay-days";
 import { vnDate } from "@/lib/time";
 import { loadSundayLines } from "@/lib/sunday-roster-zalo";
 import { POST as fileLeave } from "@/app/api/nghi-phep/route";
@@ -26,16 +27,28 @@ export async function POST(req: NextRequest) {
   const date = row.work_date;
   if (date < vnDate()) return fail("Ngày này đã qua.");
 
+  // Either of the person's accounts: the roster mostly names the PT one, people sign in on either.
+  const { ids } = await personAccounts(session).catch(() => ({ ids: [session.driver_id] }));
   const line = (await loadSundayLines(date)).find((l) => l.id === id);
-  if (!line || line.driver_id !== session.driver_id) return fail("Ca này không phải của bạn.", 403);
+  if (!line?.driver_id || !ids.includes(line.driver_id)) return fail("Ca này không phải của bạn.", 403);
   if (line.away) return fail(`Bạn đã có đơn nghỉ ngày này (${line.away}).`, 409);
+
+  // The leave goes on the account the LINE names (that is the one the roster checks),
+  // under its own label — the leave writer resolves the driver from the name.
+  let accountName = session.driver_name;
+  if (line.driver_id !== session.driver_id) {
+    const [d] = await sbSelect<{ first_name: string | null; last_name: string | null }>(
+      "master_drivers", `select=first_name,last_name&driver_id=eq.${line.driver_id}`);
+    accountName = `${d?.first_name ?? ""} ${d?.last_name ?? ""}`.trim();
+    if (!accountName) return fail("Không tìm thấy tài khoản của ca này — liên hệ Đội điều phối.", 500);
+  }
 
   const dl = `${date.slice(8)}/${date.slice(5, 7)}/${date.slice(0, 4)}`;
   return fileLeave(new NextRequest(new URL("/api/nghi-phep", req.url), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      driver_id: session.driver_id, driver_name: session.driver_name,
+      driver_id: line.driver_id, driver_name: accountName,
       loai_nghi: "nguyen_buoi", ngay_bat_dau: date, ngay_ket_thuc: date,
       notify_message: `⚠️ Thông Báo Nghỉ Chủ Nhật, ${session.driver_name} xin nghỉ Chủ nhật ${dl} (ca ${line.area} ${line.shift}). Ca này đã mở cho tài xế khác nhận ở tab Lịch CN.`,
     }),
