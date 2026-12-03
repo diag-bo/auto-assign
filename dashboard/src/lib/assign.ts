@@ -6,6 +6,7 @@ import { getDueTomorrowJobs } from "./scheduled-dispatch";
 import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL, loadSchedulePreassignments, scheduleReferenceBase } from "./schedule-job";
 import { sendZaloMessage } from "./zalo";
+import { lunchCycle, NO_LUNCH, type LunchNow } from "./lunch-break";
 import { PSC_TINH_LABEL } from "./psc-config";
 import { DIAG_LOCATION_CUSTOMER_IDS } from "./psc-routes-data";
 import { detectAndCreateReturnTrips, PSC_RETURN_LABEL, PSC_OUTBOUND_LABEL } from "./return-trips";
@@ -27,6 +28,7 @@ import {
   vnTimestamp,
   vnHoursMinutes,
   vnMinutesSinceMidnight,
+  vnIsSunday,
   parseVnTimestamp,
 } from "./time";
 import { haversineKm } from "./distance";
@@ -2025,6 +2027,8 @@ export function buildSmartPool(
   leaveEntries: LeaveEntry[],
   openTaskCount: Map<string, number>,
   keepId?: string,
+  /** Called for lunch or eating (lib/lunch-break.ts): out of the pool unless that leaves nobody. */
+  away?: Set<string>,
 ) {
   const driverById = new Map<string, Driver>(
     allGpsDrivers.map((d): [string, Driver] => [d.delivery_driver_id, d])
@@ -2077,9 +2081,15 @@ export function buildSmartPool(
     candidates.push(cand);
     if (subFor) subForByDriverId.set(cand.delivery_driver_id, subFor);
   }
+  // At lunch (or called for it): left out, unless nobody else is there.
+  const atLunch = candidates.filter((d) => away?.has(d.delivery_driver_id) && d.delivery_driver_id !== keepId);
+  const present = atLunch.length && atLunch.length < candidates.length
+    ? candidates.filter((d) => !atLunch.includes(d)) : candidates;
+  const lunchTag = present !== candidates
+    ? ` · nghỉ trưa: ${atLunch.map((d) => driverDisplayName(`${d.first_name} ${d.last_name}`.trim())).join(", ")}` : "";
   // Drivers with MAX_OPEN_TASKS open jobs already sit this one out.
   const { pool, full, allFull } = withoutFullDrivers(
-    candidates,
+    present,
     (d) => openTaskCount.get(d.delivery_driver_id) ?? 0,
     keepId ? (d) => d.delivery_driver_id === keepId : undefined,
   );
@@ -2087,7 +2097,7 @@ export function buildSmartPool(
   const fullTag = fullNames.length === 0 ? ""
     : allFull ? ` · cả ${fullNames.length} tài xế đang có ≥${MAX_OPEN_TASKS} việc, chọn người tốt nhất`
     : ` · bỏ qua (đang có ≥${MAX_OPEN_TASKS} việc): ${fullNames.join(", ")}`;
-  return { driverById, subForByDriverId, candidates: pool, tplCovered, onLeaveNoSub, fullTag };
+  return { driverById, subForByDriverId, candidates: pool, tplCovered, onLeaveNoSub, fullTag: fullTag + lunchTag };
 }
 
 // Each candidate's straight-line distance to the pickup and the reference
@@ -2206,6 +2216,7 @@ async function recheckSmartJobs(
   kqvt: KqvtCycle,
   getPrep: () => Promise<SmartPrep>,
   log: (msg: string, level?: LogLevel) => void,
+  lunch: LunchNow = NO_LUNCH,
 ): Promise<void> {
   const mode = recheckMode();
   if (mode === "off") return;
@@ -2231,7 +2242,7 @@ async function recheckSmartJobs(
     const mapping = findSmartMapping(config, customerId, now, dropoffId);
     if (!mapping || mapping.smart_driver_id.length < 2) continue;
     const holderId = job.delivery_driver_id!;
-    const pool = buildSmartPool(mapping.smart_driver_id, prep.allGpsDrivers, prep.phase1Coords, leaveEntries, prep.openTaskCount, holderId);
+    const pool = buildSmartPool(mapping.smart_driver_id, prep.allGpsDrivers, prep.phase1Coords, leaveEntries, prep.openTaskCount, holderId, lunch.away);
     // A holder outside today's pool (config changed, no position) has nothing fair to be compared with.
     if (!pool.candidates.some((d) => d.delivery_driver_id === holderId)) continue;
     const holderInfo = prep.infoWithout(holderId, job.job_id);
@@ -2255,12 +2266,16 @@ async function recheckSmartJobs(
       kqvt.holders.get(p.customerId),
       (x) => x.d.delivery_driver_id,
     );
+    // The holder was called for lunch 30+ min ago and has not collected this yet:
+    // it goes to the best OTHER driver, however small the gain (lib/lunch-break.ts).
+    const draining = lunch.draining.has(p.holderId);
     // As in the assign loop, an on-leave driver nobody covers for cannot take it.
-    const winner = ranked.find((x) =>
-      p.pool.subForByDriverId.has(x.d.delivery_driver_id) || !isDriverOnLeave(x.d.delivery_driver_id, leaveEntries).onLeave);
+    const winner = ranked.find((x) => (!draining || x.d.delivery_driver_id !== p.holderId) && (
+      p.pool.subForByDriverId.has(x.d.delivery_driver_id) || !isDriverOnLeave(x.d.delivery_driver_id, leaveEntries).onLeave));
     const holder = ranked.find((x) => x.d.delivery_driver_id === p.holderId);
     if (!winner || !holder) continue;
-    const gain = moveGain(p.holderId, holder.etaMin, winner.d.delivery_driver_id, winner.etaMin);
+    const gain = draining ? holder.etaMin - winner.etaMin
+      : moveGain(p.holderId, holder.etaMin, winner.d.delivery_driver_id, winner.etaMin);
     if (gain == null) continue;
 
     const route = `${p.job.stops.find((s) => s.stop_type_id === 1)?.customer_name ?? p.customerId} → ${
@@ -2269,7 +2284,7 @@ async function recheckSmartJobs(
     // full — or the line reads as though only two drivers were ever considered.
     const rankStr = ranked.map((x, i) => `${i + 1}. ${driverDisplayName(x.name)} ${x.etaMin}min (${x.distLabel})`).join(" | ");
     const detail = `${driverDisplayName(holder.name)} ${holder.etaMin}min → ${
-      driverDisplayName(winner.name)} ${winner.etaMin}min, sớm hơn ${gain} phút${p.pool.fullTag} | ${rankStr}`;
+      driverDisplayName(winner.name)} ${winner.etaMin}min, ${draining ? "để tài xế nghỉ trưa" : `sớm hơn ${gain} phút`}${p.pool.fullTag} | ${rankStr}`;
     if (mode === "log") {
       log(`Job ${jobId} - RECHECK (chỉ ghi log, chưa chuyển): ${detail} | ${route}`, "INFO");
       await logRecheck(env, today, `${vnTimestamp()} job ${jobId} would move: ${detail} | ${route}`);
@@ -2684,8 +2699,16 @@ export async function autoAssignCycle(
   // exit, which most cycles take. Shares the cycle's smart prep with the assign loop.
   let smartPrepP: Promise<SmartPrep> | null = null;
   const getSmartPrep = () => (smartPrepP ??= prepareSmart(config, env, leaveEntries, timelineRoutesForSmart, log));
+  // Lunch breaks (lib/lunch-break.ts): who is called or eating stays out of smart
+  // ranking; who was called 30+ min ago has their uncollected smart picks moved.
+  const lunch = !onlyJobIds && timelineRoutesForSmart
+    ? await lunchCycle(env, today, vnMinutesSinceMidnight(), vnIsSunday(), timelineRoutesForSmart, leaveEntries, log).catch((e) => {
+        log(`Lunch step failed: ${String(e).slice(0, 120)}`, "WARN");
+        return NO_LUNCH;
+      })
+    : NO_LUNCH;
   if (!onlyJobIds && !skipSmart && assignedJobsToday && timelineRoutesForSmart) {
-    await recheckSmartJobs(assignedJobsToday, config, env, today, leaveEntries, kqvt, getSmartPrep, log).catch((e) =>
+    await recheckSmartJobs(assignedJobsToday, config, env, today, leaveEntries, kqvt, getSmartPrep, log, lunch).catch((e) =>
       log(`Smart re-check failed: ${String(e).slice(0, 120)}`, "WARN"),
     );
   }
@@ -3081,7 +3104,7 @@ export async function autoAssignCycle(
         // their sub can't be ranked (clash / no cover / sub has no coords); the
         // assign loop below resolves those the legacy way (swap at assign time).
         const { driverById, subForByDriverId, candidates, tplCovered, onLeaveNoSub, fullTag } =
-          buildSmartPool(smartMapping.smart_driver_id, allGpsDrivers, phase1Coords, leaveEntries, smartOpenTasks);
+          buildSmartPool(smartMapping.smart_driver_id, allGpsDrivers, phase1Coords, leaveEntries, smartOpenTasks, undefined, lunch.away);
         if (candidates.length === 0) {
           if (tplCovered.length > 0) {
             // Not a staffing gap: the lane is on 3PL express today and the branch
