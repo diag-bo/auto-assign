@@ -179,17 +179,25 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
     setQ(""); setHits([]);
   };
 
+  // A PSC must attach a photo for every client (supervisor, 2026-12-03); /sales need not.
+  const needsPhoto = (r: Row) => !sales && r.files.length === 0;
+  // True while a PSC booking's photos are still going up: it is not booked until they land.
+  const [sending, setSending] = useState(false);
+
   /**
-   * "Đã gửi" at once; everything after runs in the background (supervisor, 2026-10-25:
-   * the PSC should neither wait nor hear about photos). Photos are best effort: shrunk,
-   * dropped if they cannot be made small, and dropped altogether when sending them is
-   * slow. Only a booking that could not be sent at all brings the form back.
+   * The form clears at once and the send runs in the background (supervisor,
+   * 2026-10-25). Photos are shrunk; one that cannot be made small is left off. For a
+   * PSC the photos are required, so the booking waits for them ("Đang gửi") and fails
+   * back to the form rather than going without. /sales keeps the old best effort: slow
+   * photos are dropped and the booking goes again without them.
    */
   const submit = () => {
+    if (rows.some(needsPhoto)) { setError("Cần ít nhất 1 ảnh cho mỗi khách hàng."); return; }
     const snapshot = rows;
     setError("");
     setSent(rows.map((r) => placeLabel(r.c.customer_name)));
     setRows([]);
+    if (!sales) setSending(true);
     void (async () => {
       let why = "Không gửi được yêu cầu. Kiểm tra mạng rồi thử lại.";
       try {
@@ -203,15 +211,23 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
           files: (await Promise.all(r.files.map((f) => fit(f, budget).catch(() => null))))
             .filter((f): f is { name: string; dataUrl: string } => !!f && bytesOf(f.dataUrl) <= budget),
         })));
+        // Every photo of a client left off (unreadable, too big): that client has none.
+        const lost = sales ? -1 : deliveries.findIndex((d) => d.files.length === 0);
+        if (lost >= 0) {
+          why = `Ảnh cho ${placeLabel(snapshot[lost].c.customer_name)} không đọc được — chụp hoặc chọn ảnh khác.`;
+          throw new Error(why);
+        }
         const post = (body: unknown, signal?: AbortSignal) => fetch("/api/psc-delivery", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
         });
         // The upload link can be very slow (2026-10-25: 160 KB took 17 s to 8 min).
-        // Past PHOTO_WAIT_MS the booking goes again WITHOUT photos. If the first got
-        // through after all, the double-booking lock answers 409: already booked.
+        // /sales: past PHOTO_WAIT_MS the booking goes again WITHOUT photos; if the first
+        // got through after all, the double-booking lock answers 409: already booked.
+        // A PSC waits as long as it takes — its photos are not optional.
         const photos = deliveries.some((d) => d.files.length);
         let res: Response | null = null;
-        if (photos) {
+        if (!sales) res = await post({ pickup, deliveries });
+        else if (photos) {
           const ac = new AbortController();
           const t = setTimeout(() => ac.abort(), PHOTO_WAIT_MS);
           res = await post({ pickup, deliveries, ...(sales ? { sales: 1 } : {}) }, ac.signal).catch(() => null);
@@ -227,10 +243,12 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
         }
         // The trips are made in the background; give them a moment before reading back.
         setTimeout(() => void loadBooked(), 5000);
+        setSending(false);
       } catch {
         // The booking itself did not go: put it back so nothing is lost without a word.
         setRows((cur) => [...snapshot, ...cur]);
         setSent([]);
+        setSending(false);
         setOpen(true);
         setError(why);
       }
@@ -257,11 +275,13 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
       </div>
 
       {sent.length > 0 ? (<>
-        <div role="status" className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl p-3 space-y-1">
-          <p className="font-bold flex items-center gap-1.5"><Check aria-hidden className="w-4 h-4" />Đã gửi {sent.length} yêu cầu</p>
+        <div role="status" className={`text-sm border rounded-xl p-3 space-y-1 ${sending ? "text-blue-800 bg-blue-50 border-blue-200" : "text-green-800 bg-green-50 border-green-200"}`}>
+          {sending
+            ? <p className="font-bold flex items-center gap-1.5"><Loader2 aria-hidden className="w-4 h-4 animate-spin" />Đang gửi ảnh — đừng đóng trang</p>
+            : <p className="font-bold flex items-center gap-1.5"><Check aria-hidden className="w-4 h-4" />Đã gửi {sent.length} yêu cầu</p>}
           {sent.map((n, i) => <p key={i} className="pl-5.5">{n}</p>)}
         </div>
-        <button onClick={() => setSent([])}
+        <button onClick={() => setSent([])} disabled={sending}
           className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white font-bold inline-flex items-center justify-center gap-2">
           <Plus aria-hidden className="w-4 h-4" />Đề nghị chuyến khác
         </button>
@@ -315,7 +335,7 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
           ))}
           {r.files.length < MAX_PROOF_FILES && (
             <label className="flex items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold text-blue-700 border border-dashed border-blue-300 rounded-lg cursor-pointer">
-              <Paperclip aria-hidden className="w-3.5 h-3.5" /> Chụp / chọn ảnh hoặc tệp
+              <Paperclip aria-hidden className="w-3.5 h-3.5" /> Chụp / chọn ảnh hoặc tệp{needsPhoto(r) && " (bắt buộc)"}
               <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
                 onChange={(e) => { set(i, { files: [...r.files, ...Array.from(e.target.files ?? [])].slice(0, MAX_PROOF_FILES) }); e.target.value = ""; }} />
             </label>
@@ -326,7 +346,7 @@ export function DeliveryBooking({ pickup, date, sales = false }: { pickup: strin
 
       {error && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{error}</p>}
       {rows.length > 0 && (
-        <button onClick={submit}
+        <button onClick={submit} disabled={rows.some(needsPhoto)}
           className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60">
           <Send aria-hidden className="w-4 h-4" />
           Gửi {rows.length} chuyến

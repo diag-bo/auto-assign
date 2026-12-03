@@ -191,6 +191,11 @@ export async function POST(req: NextRequest) {
   }
   const rep = salesMode(req, body?.sales);
   if (rep === "denied") return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+  // A PSC's booking carries a photo of what it hands over, every client (supervisor,
+  // 2026-12-03). /sales is exempt: the rep books from the office, not holding the items.
+  if (!rep && deliveries.some((d) => d.files.length === 0)) {
+    return NextResponse.json({ error: "Cần ít nhất 1 ảnh cho mỗi khách hàng." }, { status: 400 });
+  }
   // Only the PSC's own clients (supervisor, 2026-11-03); the search shows no others.
   // From /sales: the rep's own clients for whom this PSC is allowed (salesCustomers).
   const mine = rep
