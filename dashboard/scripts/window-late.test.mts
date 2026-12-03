@@ -73,7 +73,7 @@ try {
   await alert([job]);
   assert.equal(messages.length, 1, "subsequent cycles do not repeat the alert");
   assert.match(messages[0], /Trễ lấy mẫu ~30 phút/);
-  assert.match(messages[0], /khung giờ 09:00–09:30/);
+  assert.match(messages[0], /\(Giờ Hẹn 09:30\)/);
 
   // ── The test is ARRIVAL: on the way is still late, arrived is not ──
   assert.equal(computeLateAlerts([withPickup({ activity_started_ts: `${today} 09:20:00` })], today, {}).length, 1);

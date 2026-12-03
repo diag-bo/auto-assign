@@ -666,10 +666,10 @@ export function computeLateAlerts(
       const end = parsePickupWindowTime(window.time_to || window.time_from, today);
       if (!end || isNaN(end.getTime())) continue;
       promisedMs = Math.max(end.getTime(), clockStartMs);
-      const to = window.time_to ? `–${window.time_to.slice(0, 5)}` : "";
+      // The promise is "arrive by the window's end", so say that, not the range.
       ref = end.getTime() < clockStartMs
         ? `tính từ ${CLOCK_START_HHMM}`
-        : `khung giờ ${window.time_from.slice(0, 5)}${to}`;
+        : `Giờ Hẹn ${(window.time_to || window.time_from).slice(0, 5)}`;
     } else {
       if (!etaMins) continue;
       const booked = parseVnTimestamp(job.scheduled_delivery_ts).getTime();
