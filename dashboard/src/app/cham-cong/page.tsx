@@ -1,18 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { Calendar, Clock, ClipboardCheck, FileText, NotepadText, CalendarDays, Search, Truck, MapPin, ArrowLeftRight, CheckCircle2, LogOut, RefreshCw, AlertCircle, LogIn, Loader2, ChevronRight, ChevronLeft, Wallet, ParkingSquare } from "lucide-react";
+import { Calendar, Clock, ClipboardCheck, FileText, NotepadText, CalendarDays, Eye, EyeOff, Search, Truck, MapPin, ArrowLeftRight, CheckCircle2, LogOut, RefreshCw, AlertCircle, LogIn, Loader2, ChevronRight, ChevronLeft, Wallet, ParkingSquare } from "lucide-react";
+import Image from "next/image";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { pscAddresses } from "@/lib/sunday-roster-post";
 import { driverDisplayName, placeName } from "@/lib/display-names";
 import { employmentOf } from "@/lib/driver-label";
 import { CorrectionForm, CorrectionChip } from "@/components/correction-form";
 import { ParkingFeeTab } from "@/components/parking-fee-tab";
-
-interface Driver {
-  driver_id: string;
-  driver_name: string;
-}
 
 interface Location {
   customer_id: string;
@@ -70,7 +66,7 @@ interface ShiftState {
 
 type ActionType = "check-in" | "check-out";
 type Status = "idle" | "loading" | "success" | "error";
-type Tab = "cham-cong" | "nghi-phep" | "lich-cn" | "nhan-viec" | "hieu-suat" | "thu-nhap" | "gui-xe";
+type Tab = "cham-cong" | "nghi-phep" | "nhan-viec" | "hieu-suat" | "thu-nhap" | "gui-xe";
 type LeaveType = "" | "nguyen_buoi" | "nua_buoi" | "nghi_viec";
 
 // ── Hiệu Suất (driver TAT report) ───────────────────────────────────────────
@@ -223,10 +219,7 @@ function ShiftSection({ title, accent, rows, offBusy, onOff }: {
   );
 }
 
-const LS_DRIVER_ID   = "cc_driver_id";
-const LS_DRIVER_NAME = "cc_driver_name";
 const SHIFT_STATE_TTL_MS = 2 * 60 * 1000;
-const SS_DRIVERS_KEY = "cc_drivers_cache";
 const LS_NV_PHONE   = "cc_nv_phone";   // Nhận Việc: remembered phone (never the PIN)
 const LS_NV_SESSION = "cc_nv_session"; // Nhận Việc: authenticated {driver_id, driver_name}
 
@@ -654,20 +647,6 @@ const TIME_SLOTS: string[] = (() => {
   return slots;
 })();
 
-async function fetchDriversCached(): Promise<unknown> {
-  if (typeof window !== "undefined") {
-    try {
-      const raw = sessionStorage.getItem(SS_DRIVERS_KEY);
-      if (raw) return JSON.parse(raw);
-    } catch { /* ignore */ }
-  }
-  const data = await fetch("/api/drivers").then((r) => r.json());
-  try {
-    sessionStorage.setItem(SS_DRIVERS_KEY, JSON.stringify(data));
-  } catch { /* ignore */ }
-  return data;
-}
-
 function todayVnStr(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
 }
@@ -746,18 +725,12 @@ function DateField(
 export default function ChamCongPage() {
   // ── Shared ────────────────────────────────────────────────────────────────
   const [tab, setTab] = useState<Tab>("cham-cong");
-  const [drivers, setDrivers] = useState<Driver[]>([]);
   // Seeded from the compiled-in constant rather than fetched. GET /api/cham-cong with no
   // driver_id did nothing but JSON-serialise DIAG_LOCATIONS — a serverless invocation, on
   // every page open, to hand back a list that already ships in the bundle. The API branch
   // stays for any other caller; this screen just stops asking.
   const [locations] = useState<Location[]>(DIAG_LOCATIONS);
-  const [initialLoading, setInitialLoading] = useState(true);
 
-  const [driverId,       setDriverId]      = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_DRIVER_ID)   ?? "" : "");
-  const [driverName,     setDriverName]    = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_DRIVER_NAME) ?? "" : "");
-  const [driverSearch,   setDriverSearch]  = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_DRIVER_NAME) ?? "" : "");
-  const [showDriverList, setShowDriverList] = useState(false);
 
   // ── Chấm Công tab ─────────────────────────────────────────────────────────
   const [locationId,       setLocationId]      = useState("");
@@ -799,6 +772,7 @@ export default function ChamCongPage() {
   // ── Nhận Việc tab ─────────────────────────────────────────────────────────
   const [nvPhone,     setNvPhone]     = useState(() => typeof window !== "undefined" ? localStorage.getItem(LS_NV_PHONE) ?? "" : "");
   const [nvPin,       setNvPin]       = useState("");
+  const [nvPinShown,  setNvPinShown]  = useState(false);
   const [nvSession,   setNvSession]   = useState<NvSession | null>(() => {
     if (typeof window === "undefined") return null;
     try { const raw = localStorage.getItem(LS_NV_SESSION); return raw ? JSON.parse(raw) : null; } catch { return null; }
@@ -842,29 +816,9 @@ export default function ChamCongPage() {
 
   // ── Init ──────────────────────────────────────────────────────────────────
   useEffect(() => {
-    const savedId = typeof window !== "undefined" ? localStorage.getItem(LS_DRIVER_ID) : null;
-
-    // The Sunday roster is NOT fetched here — it lives behind the Lịch CN tab and loads
-    // when that tab is opened. It used to ride along on every clock-in, so every driver
-    // downloaded a rota most of them never look at, on a page they open to press one
-    // button. The route's cache is per serverless instance, so a share of those went out
-    // to Google Sheets for real.
-    fetchDriversCached().then((driversData) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sorted = ((driversData as any).data ?? [])
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .filter((d: any) => d.is_active !== false)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .map((d: any): Driver => ({
-          driver_id: d.delivery_driver_id,
-          driver_name: `${d.first_name ?? ""} ${d.last_name ?? ""}`.trim(),
-        }))
-        .filter((d: Driver) => d.driver_id && d.driver_name && d.driver_name.startsWith("P - "))
-        .sort((a: Driver, b: Driver) => a.driver_name.localeCompare(b.driver_name, "vi"));
-      setDrivers(sorted);
-    }).finally(() => setInitialLoading(false));
-
-    if (savedId) fetchShiftState(savedId);
+    // Chấm công acts as the signed-in driver (phone + PIN); a remembered session
+    // loads today's tasks at once. An expired cookie answers 401 → login form.
+    if (nvSession?.driver_name.startsWith("P - ")) fetchShiftState();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -872,6 +826,11 @@ export default function ChamCongPage() {
   // phone+PIN login itself (bridged to the fleet driver_id) — no name-picker gate.
   const nvLoggedIn = !!nvSession;
   const nvDisplayName = driverDisplayName(nvSession?.driver_name);
+  // Chấm Công and Đơn Nghỉ act as the signed-in driver, never a picked name: the
+  // server takes the driver from the session cookie. Part-time accounts only, as the
+  // old name picker was (it listed "P - " accounts) — payroll reads the PT punches.
+  const driverName = nvSession?.driver_name ?? "";
+  const ccAllowed = driverName.startsWith("P - ");
 
   // The earnings tab exists only for part-time accounts: the rates are the
   // part-time contract, and a full-time driver shown a figure computed from them
@@ -923,11 +882,11 @@ export default function ChamCongPage() {
       })
       .catch(() => setScheduleStatus("error"));
   }, []);
-  useEffect(() => {
-    if (tab !== "lich-cn" || scheduleLoadedRef.current) return;
+  const openSchedule = () => {
+    if (scheduleLoadedRef.current) return;
     scheduleLoadedRef.current = true;
     void loadSchedule();
-  }, [tab, loadSchedule]);
+  };
 
   // "Nhận ca": the signed-in driver takes an open line. First one in wins on the
   // server; either way the list is re-read so it shows who has it now.
@@ -995,10 +954,11 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
   }, [tab, nvSession]);
 
   // ── Shift state ───────────────────────────────────────────────────────────
-  async function fetchShiftState(id: string): Promise<ShiftState | null> {
+  async function fetchShiftState(): Promise<ShiftState | null> {
     setShiftFetching(true);
     try {
-      const res = await fetch(`/api/cham-cong?driver_id=${id}`);
+      const res = await fetch("/api/cham-cong?me=1");
+      if (res.status === 401) { nvHandleExpired(); return null; }
       if (res.ok) {
         const data = await res.json();
         const state: ShiftState = { ...data, fetchedAt: Date.now() };
@@ -1016,11 +976,11 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     }
   }
 
-  async function getShiftState(id: string = driverId): Promise<ShiftState | null> {
+  async function getShiftState(): Promise<ShiftState | null> {
     const cached = shiftStateRef.current;
     if (cached && (Date.now() - cached.fetchedAt < SHIFT_STATE_TTL_MS || shiftFetching)) return cached;
     try {
-      const res = await fetch(`/api/cham-cong?driver_id=${id}`);
+      const res = await fetch("/api/cham-cong?me=1");
       if (!res.ok) return null;
       const data = await res.json();
       const state: ShiftState = { ...data, fetchedAt: Date.now() };
@@ -1031,22 +991,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       return null;
     }
   }
-
-  // Strip leading payroll prefix e.g. "P - P - PT101639 " → "Đặng Thanh Duy"
-  const driverCleanName = useMemo(
-    () => driverName.replace(/^.*?(?:PT|DC)\d+\s+/i, "").trim(),
-    [driverName]
-  );
-
-  // Count of schedule rows matching the selected driver (0 when schedule not loaded yet).
-  const driverShiftCount = useMemo(() => {
-    if (!schedule || !driverCleanName) return 0;
-    const q = driverCleanName.toLowerCase();
-    return (
-      schedule.morning.filter((e) => e.name.toLowerCase().includes(q)).length +
-      schedule.afternoon.filter((e) => e.name.toLowerCase().includes(q)).length
-    );
-  }, [schedule, driverCleanName]);
 
   const filteredSchedule = useMemo(() => {
     if (!schedule) return { morning: [], afternoon: [], emptySlots: [] };
@@ -1062,47 +1006,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     ];
     return { morning, afternoon, emptySlots };
   }, [schedule, scheduleSearch]);
-
-  // ── Driver dropdown ───────────────────────────────────────────────────────
-  const filteredDrivers = useMemo(() =>
-    driverSearch.trim() && !driverId
-      ? drivers.filter((d) => d.driver_name.toLowerCase().includes(driverSearch.toLowerCase()))
-      : drivers,
-    [drivers, driverSearch, driverId]
-  );
-
-  function selectDriver(d: Driver) {
-    setDriverId(d.driver_id);
-    setDriverName(d.driver_name);
-    setDriverSearch(d.driver_name);
-    setShowDriverList(false);
-    localStorage.setItem(LS_DRIVER_ID, d.driver_id);
-    localStorage.setItem(LS_DRIVER_NAME, d.driver_name);
-    shiftStateRef.current = null;
-    fetchShiftState(d.driver_id);
-  }
-
-  // Resolve free-typed text to a driver so a typed-but-not-clicked entry still counts:
-  // exact name match first, then a unique substring match. Ambiguous / no match → null.
-  function resolveDriverFromText(text: string): Driver | null {
-    const q = text.trim().toLowerCase();
-    if (!q) return null;
-    const exact = drivers.find((d) => d.driver_name.toLowerCase() === q);
-    if (exact) return exact;
-    const matches = drivers.filter((d) => d.driver_name.toLowerCase().includes(q));
-    return matches.length === 1 ? matches[0] : null;
-  }
-
-  function clearDriver() {
-    setDriverId("");
-    setDriverName("");
-    setDriverSearch("");
-    shiftStateRef.current = null;
-    setTasks([]);
-    setSwitchingJobId(null);
-    localStorage.removeItem(LS_DRIVER_ID);
-    localStorage.removeItem(LS_DRIVER_NAME);
-  }
 
   // ── Nhận Việc ─────────────────────────────────────────────────────────────
   // The session cookie expired (or was cleared) server-side → drop back to login.
@@ -1154,6 +1057,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         localStorage.setItem(LS_NV_PHONE, nvPhone.trim());
       } catch { /* ignore */ }
       nvLoadJobs();
+      if (String(data.driver_name ?? "").startsWith("P - ")) { shiftStateRef.current = null; fetchShiftState(); }
     } catch {
       setNvLoginError("Không kết nối được máy chủ. Vui lòng thử lại.");
     } finally {
@@ -1168,6 +1072,9 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
     setNvToast(null);
     setNvJobsError(null);
     setTatReport(null); // shares the same session — must not survive a logout
+    shiftStateRef.current = null;
+    setTasks([]);
+    setSwitchingJobId(null);
     try { localStorage.removeItem(LS_NV_SESSION); } catch { /* ignore */ }
     // Keep the remembered phone so they don't retype it.
   }
@@ -1348,16 +1255,17 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       const res = await fetch("/api/cham-cong", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ driver_id: driverId, job_id: task.job_id, psc_customer_id: target.customer_id }),
+        body: JSON.stringify({ job_id: task.job_id, psc_customer_id: target.customer_id }),
       });
       const data = await res.json();
+      if (res.status === 401) nvHandleExpired();
       if (!res.ok) {
         setCcStatus("error");
         setCcMessage(data.error ?? "Đổi địa điểm thất bại.");
         // A rejection usually means the task moved on (started/finished) — resync so the
         // list reflects what Cartrack actually has.
         shiftStateRef.current = null;
-        fetchShiftState(driverId);
+        fetchShiftState();
         return;
       }
       setCcStatus("success");
@@ -1365,7 +1273,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       setSwitchingJobId(null);
       setSwitchSearch("");
       shiftStateRef.current = null;
-      fetchShiftState(driverId);
+      fetchShiftState();
     } catch {
       setCcStatus("error");
       setCcMessage("Không thể kết nối. Vui lòng thử lại.");
@@ -1389,16 +1297,9 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
   // ── Chấm Công submit ──────────────────────────────────────────────────────
   async function submitChamCong(type: ActionType) {
     // Safety net: clicking a button blurs the input, but the button's onClick fires
-    // before the input's (debounced) blur-resolve runs — so a value the driver typed
-    // but never clicked in the list can still be unresolved here. Resolve it now, and
-    // thread the resolved values through directly (state updates aren't visible until
-    // the next render, so we can't read driverId/locationId back this tick).
-    let did = driverId;
-    let dname = driverName;
-    if (!did) {
-      const d = resolveDriverFromText(driverSearch);
-      if (d) { selectDriver(d); did = d.driver_id; dname = d.driver_name; }
-    }
+    // before the input's (debounced) blur-resolve runs — so a location the driver typed
+    // but never clicked in the list can still be unresolved here. Resolve it now and
+    // thread it through directly (state updates aren't visible until the next render).
     let lid = locationId;
     let lname = locationName;
     if (!lid) {
@@ -1406,30 +1307,20 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       if (l) { selectLocation(l); lid = l.customer_id; lname = l.name; }
     }
 
-    if (!did || !lid) {
+    if (!lid) {
       setCcStatus("error");
-      if (!did && !lid) {
-        setCcMessage("Vui lòng chọn tên nhân viên và địa điểm từ danh sách gợi ý.");
-      } else if (!did) {
-        setCcMessage(
-          driverSearch.trim()
-            ? `Không tìm thấy nhân viên “${driverSearch.trim()}”. Vui lòng chọn tên từ danh sách gợi ý.`
-            : "Vui lòng chọn tên nhân viên từ danh sách gợi ý."
-        );
-      } else {
-        setCcMessage(
-          locationSearch.trim()
-            ? `Không tìm thấy địa điểm “${locationSearch.trim()}”. Vui lòng chọn địa điểm từ danh sách gợi ý.`
-            : "Vui lòng chọn địa điểm từ danh sách gợi ý."
-        );
-      }
+      setCcMessage(
+        locationSearch.trim()
+          ? `Không tìm thấy địa điểm “${locationSearch.trim()}”. Vui lòng chọn địa điểm từ danh sách gợi ý.`
+          : "Vui lòng chọn địa điểm từ danh sách gợi ý."
+      );
       return;
     }
     setCcStatus("loading");
     setCcMessage("");
     setPendingNames([]);
 
-    const shift = await getShiftState(did);
+    const shift = await getShiftState();
     if (shift) {
       const hasOpenShift = shift.checkInCount > shift.completedCheckOuts;
       if (type === "check-in" && hasOpenShift) {
@@ -1448,9 +1339,10 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
       const res = await fetch("/api/cham-cong", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ driver_id: did, driver_name: dname, psc_customer_id: lid, psc_name: lname, type }),
+        body: JSON.stringify({ psc_customer_id: lid, psc_name: lname, type }),
       });
       const data = await res.json();
+      if (res.status === 401) nvHandleExpired();
       if (!res.ok) {
         setCcStatus("error");
         setCcMessage(data.error ?? "Có lỗi xảy ra.");
@@ -1471,7 +1363,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
             ].sort((a, b) => a.job_id - b.job_id)
       );
       shiftStateRef.current = null;
-      fetchShiftState(did);
+      fetchShiftState();
       // The picked location was input to an action that's now done — leaving it filled
       // would contradict the địa điểm the switch panel reports as authoritative.
       clearLocation();
@@ -1491,12 +1383,12 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
   // ── Leave form ────────────────────────────────────────────────────────────
   const canSubmitLeave = useMemo(() => {
-    if (!driverId || !leaveType) return false;
+    if (!ccAllowed || !leaveType) return false;
     if (leaveType === "nguyen_buoi") return !!(leaveFromDate && leaveToDate);
     if (leaveType === "nua_buoi")    return !!(leaveDate && leaveStartTime && leaveEndTime);
     if (leaveType === "nghi_viec")   return !!leaveDate;
     return false;
-  }, [driverId, leaveType, leaveFromDate, leaveToDate, leaveDate, leaveStartTime, leaveEndTime]);
+  }, [ccAllowed, leaveType, leaveFromDate, leaveToDate, leaveDate, leaveStartTime, leaveEndTime]);
 
   const endTimeSlots = useMemo(() => {
     if (!leaveStartTime) return TIME_SLOTS;
@@ -1522,7 +1414,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
   async function submitLeave() {
     setLeaveError("");
-    if (!driverId) { setLeaveError("Vui lòng chọn tên nhân viên"); return; }
+    if (!ccAllowed) { setLeaveError("Vui lòng đăng nhập bằng tài khoản PT"); return; }
     if (!leaveType) { setLeaveError("Vui lòng chọn loại nghỉ"); return; }
     if (leaveType === "nguyen_buoi") {
       if (!leaveFromDate || !leaveToDate) { setLeaveError("Vui lòng chọn đầy đủ ngày nghỉ từ và đến"); return; }
@@ -1549,9 +1441,8 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
     setLeaveStatus("loading");
 
+    // No driver on the body: the server files it for the signed-in session.
     const payload = {
-      driver_id: driverId,
-      driver_name: driverName,
       loai_nghi: leaveType,
       ngay_bat_dau: leaveType === "nguyen_buoi" ? leaveFromDate : leaveDate,
       ngay_ket_thuc: leaveType === "nguyen_buoi" ? leaveToDate : undefined,
@@ -1567,6 +1458,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
         body: JSON.stringify(payload),
       });
 
+      if (res.status === 401) nvHandleExpired();
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         setLeaveError(errData.error ?? "Đơn bị lỗi, vui lòng gửi lại hoặc chụp màn hình gửi vào nhóm Zalo công việc để được hỗ trợ!");
@@ -1594,11 +1486,72 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
-  if (initialLoading) {
+  // Before sign-in there is nothing to show: every tab acts as the driver. So the
+  // login is the whole page, laid out like the Cartrack driver app's own login
+  // (same phone + PIN), which drivers already know.
+  if (!nvLoggedIn) {
     return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center gap-3">
-        <div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
-        <p className="text-sm text-gray-400">Đang tải...</p>
+      <div className="min-h-screen bg-white flex justify-center">
+        <form onSubmit={nvLogin} className="w-full max-w-md min-h-screen flex flex-col px-6 pt-16 pb-10">
+          {/* Diag's page, Cartrack's login: Diag leads, the Cartrack mark says whose
+              phone + PIN to use. */}
+          <div className="flex items-center gap-3">
+            <Image src="/diag-logo.png" alt="Diag" width={120} height={53} priority />
+            <span className="text-2xl font-light text-gray-400" aria-hidden="true">×</span>
+            <Image src="/cartrack-mark.png" alt="Cartrack" width={42} height={44} priority />
+          </div>
+          <h1 className="mt-8 text-3xl font-bold text-gray-900">Đăng nhập</h1>
+          <p className="mt-2 text-gray-500">Nhập thông tin đăng nhập Cartrack của bạn</p>
+
+          <div className="mt-16 space-y-10">
+            <label className="block">
+              <span className="text-sm text-gray-500">Số điện thoại</span>
+              <span className="mt-1 flex items-center gap-3 border-b border-gray-400 focus-within:border-orange-500">
+                <svg viewBox="0 0 30 20" className="h-5 w-[30px] shrink-0 rounded-sm" aria-hidden="true">
+                  <rect width="30" height="20" fill="#DA251D" />
+                  <polygon fill="#FF0" points="15,4 16.43,8.03 20.71,8.15 17.31,10.75 18.53,14.85 15,12.43 11.47,14.85 12.69,10.75 9.29,8.15 13.57,8.03" />
+                </svg>
+                <input
+                  type="tel" inputMode="tel" autoComplete="off" value={nvPhone} required
+                  onChange={(e) => setNvPhone(e.target.value)}
+                  className="w-full bg-transparent py-2 text-lg text-gray-900 outline-none"
+                />
+              </span>
+            </label>
+            <label className="block">
+              <span className="text-sm text-gray-500">Mã PIN</span>
+              <span className="mt-1 flex items-center border-b border-gray-400 focus-within:border-orange-500">
+                <input
+                  type={nvPinShown ? "text" : "password"} inputMode="numeric" autoComplete="off" value={nvPin} required
+                  onChange={(e) => setNvPin(e.target.value)}
+                  className="w-full bg-transparent py-2 text-lg tracking-widest text-gray-900 outline-none"
+                />
+                <button
+                  type="button" onClick={() => setNvPinShown((v) => !v)}
+                  aria-label={nvPinShown ? "Ẩn mã PIN" : "Hiện mã PIN"}
+                  className="size-11 grid place-items-center text-gray-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded"
+                >
+                  {nvPinShown ? <Eye size={20} /> : <EyeOff size={20} />}
+                </button>
+              </span>
+            </label>
+          </div>
+
+          {nvLoginError && (
+            <div className="mt-6 flex items-start gap-2 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
+              <AlertCircle size={16} className="mt-0.5 shrink-0" />
+              <span>{nvLoginError}</span>
+            </div>
+          )}
+
+          <button
+            type="submit" disabled={nvLoginBusy}
+            className="mt-auto w-full flex items-center justify-center gap-2 rounded-lg bg-orange-500 py-3.5 text-base font-semibold uppercase tracking-wide text-white hover:bg-orange-600 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2"
+          >
+            {nvLoginBusy && <Loader2 size={18} className="animate-spin" />}
+            Đăng nhập
+          </button>
+        </form>
       </div>
     );
   }
@@ -1638,25 +1591,6 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
           >
             <FileText size={14} />
             Đơn Nghỉ
-          </button>
-          <button
-            onClick={() => {
-              setTab("lich-cn");
-              if (driverCleanName) setScheduleSearch(driverCleanName);
-            }}
-            className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap relative ${
-              tab === "lich-cn"
-                ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
-                : "text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            <CalendarDays size={14} />
-            Lịch CN
-            {driverShiftCount > 0 && tab !== "lich-cn" && (
-              <span className="absolute top-1 right-1 min-w-[16px] h-4 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center px-1 leading-none">
-                {driverShiftCount}
-              </span>
-            )}
           </button>
           <button
             onClick={() => setTab("nhan-viec")}
@@ -1702,68 +1636,31 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
 
         <div className="p-6 space-y-5">
 
-          {/* ── Shared: Driver dropdown (hidden wherever identity is not a picker:
-                 the schedule tab needs none, and the self-claim, performance and
-                 earnings tabs take their driver from the authenticated session
-                 instead — on the earnings tab a picker would be worse than
-                 useless, since it would suggest you can look up someone's pay) ── */}
-          {tab !== "lich-cn" && tab !== "nhan-viec" && tab !== "hieu-suat" && tab !== "thu-nhap" && tab !== "gui-xe" && (
-          <div className="space-y-1 relative">
-            <label className="text-sm font-medium text-gray-700">
-              Nhân Viên Giao Nhận
-              {shiftFetching && tab === "cham-cong" && (
-                <span className="ml-2 text-xs text-gray-400">Đang kiểm tra ca...</span>
-              )}
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                className={`w-full border rounded-lg px-3 py-2 pr-8 text-sm focus:outline-none focus:ring-2 ${
-                  !driverId && driverSearch.trim()
-                    ? "border-amber-400 focus:ring-amber-500"
-                    : "border-gray-300 focus:ring-blue-500"
-                }`}
-                placeholder={drivers.length ? "Chọn tên..." : "Đang tải..."}
-                value={driverSearch}
-                onChange={(e) => { setDriverSearch(e.target.value); setDriverId(""); setShowDriverList(true); }}
-                onFocus={() => setShowDriverList(true)}
-                onBlur={() => setTimeout(() => {
-                  setShowDriverList(false);
-                  // Commit a typed-but-not-clicked name if it resolves unambiguously.
-                  if (!driverId) { const d = resolveDriverFromText(driverSearch); if (d) selectDriver(d); }
-                }, 150)}
-              />
-              {driverSearch && (
-                <button
-                  aria-label="Xoá tên tài xế"
-                  className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-gray-400 hover:text-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                  onMouseDown={(e) => { e.preventDefault(); clearDriver(); }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            {!driverId && driverSearch.trim() && !showDriverList && (
-              <p className="text-xs text-amber-600">Chưa chọn tên. Vui lòng chọn từ danh sách gợi ý.</p>
-            )}
-            {showDriverList && !driverId && filteredDrivers.length > 0 && (
-              <ul className="absolute z-10 w-full bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto mt-1">
-                {filteredDrivers.map((d) => (
-                  <li
-                    key={d.driver_id}
-                    className="px-3 py-2 text-sm hover:bg-blue-50 cursor-pointer"
-                    onMouseDown={() => selectDriver(d)}
-                  >
-                    {d.driver_name}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {/* ── Who this is: the signed-in driver (phone + PIN), never a picked name.
+                 Chấm Công and Đơn Nghỉ act as the session on the server. ── */}
+          {(tab === "cham-cong" || tab === "nghi-phep") && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-gray-500">
+                      Đã đăng nhập{shiftFetching && tab === "cham-cong" ? " · đang kiểm tra ca..." : ""}
+                    </p>
+                    <p className="text-sm font-semibold text-gray-800 truncate">{nvDisplayName}</p>
+                  </div>
+                  <button onClick={nvLogout} className="size-11 grid place-items-center rounded-lg text-gray-500 hover:bg-gray-100" title="Đăng xuất" aria-label="Đăng xuất">
+                    <LogOut size={16} />
+                  </button>
+                </div>
+                {!ccAllowed && (
+                  <p className="rounded-lg px-4 py-3 text-sm bg-amber-50 border border-amber-200 text-amber-800">
+                    {tab === "cham-cong" ? "Chấm công" : "Đơn nghỉ"} dùng tài khoản part-time (PT). Đăng xuất rồi đăng nhập bằng số điện thoại của tài khoản PT.
+                  </p>
+                )}
+              </div>
           )}
 
           {/* ── Chấm Công tab ───────────────────────────────────────────── */}
-          {tab === "cham-cong" && (
+          {tab === "cham-cong" && ccAllowed && (
             <>
               {/* Location dropdown for creating a new Vào Ca / Ra Ca. The per-task
                   change-location pickers live inline in the task list below and carry
@@ -1842,7 +1739,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
               {/* Today's chấm-công tasks — the full record of the day. Un-started tasks
                   ("pending") carry an inline change-location control; "started"/"done"
                   ones are locked (Cartrack won't move a real record, PATCH rejects it). */}
-              {driverId && (
+              {ccAllowed && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-gray-800">Chấm công hôm nay</h3>
@@ -1969,7 +1866,7 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
           )}
 
           {/* ── Nộp Đơn Nghỉ tab ────────────────────────────────────────── */}
-          {tab === "nghi-phep" && (
+          {tab === "nghi-phep" && ccAllowed && (
             <>
               {leaveStatus === "success" ? (
                 /* Minimal success view — the điều phối notification is sent by a
@@ -2112,9 +2009,14 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
             </>
           )}
 
-          {/* ── Lịch CN tab ─────────────────────────────────────────────── */}
-          {tab === "lich-cn" && (
-            <>
+          {/* ── Lịch Chủ Nhật, inside Chấm Công. Native <details>: loads only when a
+                 driver opens it, so a check-in does not download the whole roster. ── */}
+          {tab === "cham-cong" && nvLoggedIn && (
+            <details className="rounded-xl border border-gray-200 px-4" onToggle={(e) => { if (e.currentTarget.open) openSchedule(); }}>
+              <summary className="cursor-pointer min-h-11 flex items-center gap-2 text-sm font-semibold text-gray-800">
+                <CalendarDays size={16} className="text-blue-600" /> Lịch Chủ Nhật
+              </summary>
+              <div className="pb-4 pt-1 space-y-4">
               {scheduleStatus === "loading" && (
                 <div className="flex flex-col items-center justify-center py-10 gap-3">
                   <div className="w-7 h-7 border-4 border-blue-500 border-t-transparent rounded-full animate-spin" />
@@ -2192,21 +2094,14 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                                 {r.away && <span className="inline-block text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5">Cần người thay</span>}
                               </div>
                             </div>
-                            {r.claimable && (nvLoggedIn ? (
+                            {r.claimable && (
                               <button
                                 type="button" disabled={claimingSlot !== null} onClick={() => void claimSlot(r)}
                                 className="shrink-0 min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                               >
                                 {claimingSlot === r.id ? <Loader2 size={16} className="animate-spin" /> : "Nhận ca"}
                               </button>
-                            ) : (
-                              <button
-                                type="button" onClick={() => setTab("nhan-viec")}
-                                className="shrink-0 min-h-11 rounded-lg border border-blue-300 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                              >
-                                Đăng nhập để nhận ca
-                              </button>
-                            ))}
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -2219,51 +2114,14 @@ Ca của bạn sẽ mở cho tài xế khác nhận.`)) return;
                   )}
                 </>
               )}
-            </>
+              </div>
+            </details>
           )}
 
           {/* ── Nhận Việc tab ───────────────────────────────────────────── */}
           {tab === "nhan-viec" && (
             <>
-              {!nvLoggedIn ? (
-                /* Login */
-                <form onSubmit={nvLogin} className="space-y-4">
-                  <p className="text-sm text-gray-500">
-                    Đăng nhập bằng số điện thoại và mã PIN Cartrack của bạn để nhận việc.
-                  </p>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">Tài Khoản Đăng Nhập Cartrack</label>
-                    <input
-                      type="tel" inputMode="tel" autoComplete="off" value={nvPhone}
-                      onChange={(e) => setNvPhone(e.target.value)}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">Mã PIN</label>
-                    <input
-                      type="password" inputMode="numeric" autoComplete="off" value={nvPin}
-                      onChange={(e) => setNvPin(e.target.value)} placeholder="••••••"
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required
-                    />
-                  </div>
-                  {nvLoginError && (
-                    <div className="flex items-start gap-2 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
-                      <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                      <span>{nvLoginError}</span>
-                    </div>
-                  )}
-                  <button
-                    type="submit" disabled={nvLoginBusy}
-                    className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white rounded-xl py-2.5 text-sm font-semibold hover:bg-blue-700 disabled:opacity-60 transition-colors"
-                  >
-                    {nvLoginBusy ? <Loader2 size={16} className="animate-spin" /> : <LogIn size={16} />}
-                    Đăng nhập
-                  </button>
-                </form>
-              ) : (
+              {(
                 /* Job list */
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">

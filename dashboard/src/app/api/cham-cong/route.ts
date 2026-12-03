@@ -5,6 +5,19 @@ import { vnDate } from "@/lib/time";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { isStopStarted, CHAM_CONG_PREFIX } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, getChamCongIds, addChamCongId, setChamCongIds } from "@/lib/smart-log-kv";
+import { verifySession, NV_COOKIE } from "@/lib/driver-session";
+
+/** The driver is the signed-in session (phone + PIN), never a name picked on the page:
+ *  the picker let anyone punch for anyone. Part-time ("P - ") accounts only, as the
+ *  picker was — payroll reads the PT account's punches. */
+function sessionDriver(req: NextRequest): { driver_id: string } | NextResponse {
+  const s = verifySession(req.cookies.get(NV_COOKIE)?.value);
+  if (!s) return NextResponse.json({ error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", expired: true }, { status: 401 });
+  if (!s.driver_name.startsWith("P - ")) {
+    return NextResponse.json({ error: "Chấm công dùng tài khoản part-time (PT). Đăng xuất rồi đăng nhập bằng số điện thoại của tài khoản PT." }, { status: 403 });
+  }
+  return s;
+}
 
 interface OngoingChamCong {
   job_id: number;
@@ -176,10 +189,11 @@ function findSwitchableChamCong(chamCongJobs: any[]): OngoingChamCong | null {
 
 export async function GET(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
-  const driverId = req.nextUrl.searchParams.get("driver_id");
-
-  // ── Shift state for a specific driver ────────────────────────────────────
-  if (driverId) {
+  // ── Shift state for the signed-in driver ─────────────────────────────────
+  if (req.nextUrl.searchParams.has("me")) {
+    const s = sessionDriver(req);
+    if (s instanceof NextResponse) return s;
+    const driverId = s.driver_id;
     try {
       // Cartrack filters use GMT+7 (VN time) — pass VN date strings directly
       const today = vnDate();
@@ -238,9 +252,12 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
+  const s = sessionDriver(req);
+  if (s instanceof NextResponse) return s;
+  const driver_id = s.driver_id;
 
   try {
-    const { driver_id, job_id, psc_customer_id } = await req.json();
+    const { job_id, psc_customer_id } = await req.json();
 
     const jobId = Number(job_id);
     if (!driver_id || !Number.isInteger(jobId) || jobId <= 0 || !psc_customer_id) {
@@ -328,9 +345,12 @@ export async function PATCH(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
   let lockKey: string | null = null;
+  const s = sessionDriver(req);
+  if (s instanceof NextResponse) return s;
+  const driver_id = s.driver_id;
 
   try {
-    const { driver_id, psc_customer_id, type } = await req.json();
+    const { psc_customer_id, type } = await req.json();
 
     if (!driver_id || !psc_customer_id || (type !== "check-in" && type !== "check-out")) {
       return NextResponse.json({ error: "Missing or invalid fields" }, { status: 400 });

@@ -15,6 +15,7 @@ import { loadLeaveSuppressions, findSuppression } from "@/lib/leave-suppression"
 import { mappingsForDate } from "@/lib/day-config";
 import { configDutyBlocks, companionNeeded } from "@/lib/pt-companion";
 import { THAY_CA_LABEL } from "@/lib/thay-ca";
+import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 
 /** Short human label for a clashing existing leave, for the reject message. */
 function describeLeave(e: LeaveEntry): string {
@@ -45,6 +46,15 @@ function datesBetween(from: string, to: string): string[] {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    // The driver's own form names no driver: it is the signed-in session (the name
+    // picker it replaced let anyone file for anyone). The panel and the MISA sync
+    // name one, as before.
+    if (!body.driver_id) {
+      const s = verifySession(req.cookies.get(NV_COOKIE)?.value);
+      if (!s) return NextResponse.json({ error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", expired: true }, { status: 401 });
+      body.driver_id = s.driver_id;
+      body.driver_name = s.driver_name;
+    }
     const {
       driver_id, driver_name, ngay_bat_dau, notify_message, note, automated, pt_companion,
     } = body;
