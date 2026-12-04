@@ -9,6 +9,7 @@ import { sendZaloMessage } from "./zalo";
 import { lunchCycle, NO_LUNCH, type LunchNow } from "./lunch-break";
 import { PSC_TINH_LABEL } from "./psc-config";
 import { DIAG_LOCATION_CUSTOMER_IDS } from "./psc-routes-data";
+import { NDTP_PICKUP } from "./ndtp";
 import { detectAndCreateReturnTrips, PSC_RETURN_LABEL, PSC_OUTBOUND_LABEL } from "./return-trips";
 import { detectAndCreateViaLegs, PSC_VIA_LABEL } from "./via-legs";
 import { cleanupStaleTrips } from "./cleanup-trips";
@@ -235,8 +236,11 @@ export function isDuplicateExemptJob(job: any): boolean {
  *     by the multi-leg route;
  *   - picking up AT a Diag location — internal transport (bag or consumable
  *     run, e.g. manually-created "Vận chuyển túi" jobs with no engine label)
- *     and PSC tỉnh legs, never a client sample request.
- * Used by the late-pickup warning.
+ *     and PSC tỉnh legs, never a client sample request;
+ *   - BV Nhi Đồng Thành Phố's runs out to its "NDTP - …" partner sites — the
+ *     hospital's own outsourcing, not a promise Diag made (supervisor, 2026-12-04).
+ *     Its samples to Diag still count.
+ * Used by the late-pickup warning (dashboard mark + Zalo alarm).
  */
 // Exported for scripts/late-check-cost-live.mts, so the measurement counts the
 // same jobs production does rather than re-deriving the exemptions.
@@ -250,8 +254,11 @@ export function isInternalOrPlanJob(job: any): boolean {
     labels.includes(PSC_RETURN_LABEL)
   ) return true;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const pickup = ((job.stops ?? []) as any[]).find((s: any) => s.stop_type_id === 1);
-  return !!(pickup?.customer_id && DIAG_LOCATION_CUSTOMER_IDS.has(pickup.customer_id));
+  const stops = (job.stops ?? []) as any[];
+  const pickup = stops.find((s) => s.stop_type_id === 1);
+  if (pickup?.customer_id && DIAG_LOCATION_CUSTOMER_IDS.has(pickup.customer_id)) return true;
+  return pickup?.customer_id === NDTP_PICKUP.customer_id
+    && stops.some((s) => s.stop_type_id === 2 && /^\s*NDTP\b/.test(s.customer_name ?? ""));
 }
 
 
