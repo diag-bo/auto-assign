@@ -463,8 +463,14 @@ export function legsForRoute(
     // leaves a handful of "arrived before the window opened" legs still reading as
     // waits, which is the conservative error to make — the flag explains them, and
     // no driver is credited for a ride the data cannot vouch for.
-    const avail = to.available;
-    const startMs = avail != null && avail > departedMs && avail < reachedMs ? avail : departedMs;
+    //
+    // When it is the WINDOW that lands past the arrival, the release/assignment
+    // time (`ready`, never later than `available`) still counts: a booking handed
+    // over at 11:01 whose window opens at 12:00 was not rideable at 10:10 just
+    // because the window was discarded. Before this, ~5 legs a day were clocked
+    // from before the job was theirs (2026-12-04).
+    const inRide = (ms: number | null): ms is number => ms != null && ms > departedMs && ms < reachedMs;
+    const startMs = inRide(to.available) ? to.available : inRide(to.ready) ? to.ready : departedMs;
     const deducts = startMs !== departedMs;
 
     const byArrival = minsFrom(startMs, to.arrived);

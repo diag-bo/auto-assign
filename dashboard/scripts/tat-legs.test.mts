@@ -352,5 +352,22 @@ check("the 1.8 km case loosens from 8 to 14", benchmarkMinsFor(targetMinsFor(1.8
   check("assignment after reaching the stop is capped at the arrival", after?.to_ready_at?.startsWith(`${DATE}T02:10:00`) === true, String(after?.to_ready_at));
 }
 
+// ── Window past the arrival must not erase the assignment ───────────────────
+// Driver left Clinic A at 10:10; the booking was handed to them at 11:01; they
+// reached it at 11:17; its window opens at 12:00. The window is discarded (it
+// post-dates the arrival) but the clock still starts at 11:01, not 10:10.
+{
+  const stops = [
+    stop({ id: 1, cust: "CLINIC", name: "Clinic A", lat: 10.78, lng: 106.68, arrived: "10:00:00", completed: "10:10:00" }),
+    stop({ id: 2, cust: "CL2", name: "Client B", lat: 10.80, lng: 106.70, arrived: "11:17:00", completed: "11:25:00", sched: "08:00:00", window: "12:00:00" }),
+  ];
+  const leg = legsForRoute(route(stops), DATE, new Map([[20, `${DATE} 11:01:00`]]))[0];
+  check("window past arrival still clocks from the assignment", leg?.tat_mins === 16 && leg?.idle_mins === 51,
+    `tat ${leg?.tat_mins} idle ${leg?.idle_mins}`);
+  const noAssign = legsForRoute(route(stops), DATE)[0];
+  check("…and with no later release, from the departure", noAssign?.tat_mins === 67 && noAssign?.idle_mins === 0,
+    `tat ${noAssign?.tat_mins} idle ${noAssign?.idle_mins}`);
+}
+
 console.log(failures === 0 ? "\nAll TAT leg checks passed." : `\n${failures} check(s) FAILED.`);
 process.exitCode = failures === 0 ? 0 : 1;
