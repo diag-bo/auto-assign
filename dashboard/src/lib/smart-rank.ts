@@ -325,23 +325,28 @@ export const MAX_OPEN_TASKS = 3;
  * every plan driver full from the morning on. Finished and rejected jobs never count.
  */
 export function openTasks(stops: TimelineStop[], nowMinutes: number): number {
+  return openJobs(stops, nowMinutes).length;
+}
+
+/** The jobs openTasks counts, each as its stops in route order. */
+export function openJobs(stops: TimelineStop[], nowMinutes: number): TimelineStop[][] {
   const byJob = new Map<number, TimelineStop[]>();
   for (const s of stops) if (s.jobId) byJob.set(s.jobId, [...(byJob.get(s.jobId) ?? []), s]);
-  let n = 0;
+  const open: TimelineStop[][] = [];
   for (const js of byJob.values()) {
     const first = js.find((s) => s.stopTypeId === 1) ?? js[0];
     if (first.stopStatusId === 5) continue;
     if (first.stopStatusId === 4) {
-      if (js.some((s) => s !== first && s.stopStatusId !== 4 && s.stopStatusId !== 5)) n++;
+      if (js.some((s) => s !== first && s.stopStatusId !== 4 && s.stopStatusId !== 5)) open.push(js);
       continue;
     }
     if (first.stopStatusId === 1) {
       if (js.some(isPlanStop)) continue;
       if (isFarWindowPickup({ delivery_windows: [{ time_from: first.deliveryWindows?.[0]?.timeFrom }] }, nowMinutes)) continue;
     }
-    n++;
+    open.push(js);
   }
-  return n;
+  return open;
 }
 
 /**
