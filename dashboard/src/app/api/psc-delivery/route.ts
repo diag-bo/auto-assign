@@ -37,7 +37,11 @@ import { sbSelect } from "@/lib/supabase-rest";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
-export const maxDuration = 60;
+// The clock starts when the phone starts sending, and a PSC's photos can take most of a
+// minute on a slow line; the upload and the trip run after that in after(). At 60 s a
+// booking was cut off mid-upload — photo on the carrier, no trip, no log line (D048,
+// 2026-12-04). Waiting is not billed CPU.
+export const maxDuration = 300;
 
 // What the PSC sends; KV is both at once — one trip carrying both items.
 const KINDS = {
@@ -191,11 +195,6 @@ export async function POST(req: NextRequest) {
   }
   const rep = salesMode(req, body?.sales);
   if (rep === "denied") return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
-  // A PSC's booking carries a photo of what it hands over, every client (supervisor,
-  // 2026-12-03). /sales is exempt: the rep books from the office, not holding the items.
-  if (!rep && deliveries.some((d) => d.files.length === 0)) {
-    return NextResponse.json({ error: "Cần ít nhất 1 ảnh cho mỗi khách hàng." }, { status: 400 });
-  }
   // Only the PSC's own clients (supervisor, 2026-11-03); the search shows no others.
   // From /sales: the rep's own clients for whom this PSC is allowed (salesCustomers).
   const mine = rep

@@ -35,6 +35,8 @@ import { vnDate, addDays } from "./time";
 const PUBLIC_BASE = "https://fleetweb-vn.cartrack.com/jsonrpc/todoImage/image?img=";
 // Where Cartrack stores the carrier's files: every fileUrl it ever returned was here.
 const STORE_DIR = "/fleet/VN/1516/";
+// One stuck Cartrack call must fail, not eat the caller's whole time budget.
+const CALL_TIMEOUT_MS = 20_000;
 const LOCK_KEY ="cartrack:proof-upload:lock";
 
 export interface UploadFile { name: string; dataUrl: string }
@@ -69,8 +71,9 @@ async function proofSession(): Promise<{ jsonRpc: Rpc; download: (params: unknow
       },
     }),
     cache: "no-store",
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
   });
-  const body = (await res.json().catch(() => null)) as { result?: { access_token?: string; status?: string } } | null;
+  const body =(await res.json().catch(() => null)) as { result?: { access_token?: string; status?: string } } | null;
   const token = body?.result?.access_token;
   if (!res.ok || !token) throw new Error(`proof account login refused (${body?.result?.status ?? `HTTP ${res.status}`})`);
   const set = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [res.headers.get("set-cookie") ?? ""];
@@ -85,6 +88,7 @@ async function proofSession(): Promise<{ jsonRpc: Rpc; download: (params: unknow
     headers: { "Content-Type": "text/plain", Authorization: `Bearer ${token}`, Cookie: cookie },
     body: JSON.stringify({ version: "2.0", method, id: 10, params }),
     cache: "no-store",
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
   });
   const jsonRpc: Rpc = async <T,>(method: string, params: unknown) => {
     const r = await post(method, params);
@@ -175,7 +179,7 @@ export async function uploadToCartrack(files: UploadFile[]): Promise<string[]> {
         if (!r.ok || !name) throw new Error(`Cartrack không trả tên tệp ${f.appointmentFileId} (HTTP ${r.status}).`);
         const link = PUBLIC_BASE + encodeURIComponent(STORE_DIR + name);
         // The folder is inferred from every link the old fileUrl gave; prove it holds.
-        const check = await fetch(link, { cache: "no-store" });
+        const check = await fetch(link, { cache: "no-store", signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
         await check.body?.cancel().catch(() => {});
         if (!check.ok) throw new Error(`Liên kết ảnh không mở được (HTTP ${check.status}).`);
         links.push(link);
