@@ -34,7 +34,10 @@ import { BO_RUNNERS } from "@/lib/pay";
  */
 
 // ponytail: hard-coded pilot list; delete the gate when the tab moves to this route.
-const PILOT_DRIVERS = new Set(["8094d712-0f78-11f0-b96d-506b8d982279"]); // prod test driver
+const PILOT_DRIVERS = new Set([
+  "8094d712-0f78-11f0-b96d-506b8d982279", // prod test driver
+  "75d09538-c1ab-4aae-a547-bf61070ba06a", // F - C Nguyễn Thành Long (2026-12-07)
+]);
 
 // The depot (BRA - D000) is a Diag place drivers start from, but not a dropdown
 // branch, so it is not in DIAG_LOCATIONS.
