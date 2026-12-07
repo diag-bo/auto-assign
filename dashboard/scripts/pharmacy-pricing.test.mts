@@ -1,0 +1,74 @@
+/**
+ * Product code and selling price on /pharmacy — lib/pharmacy-pricing.ts.
+ * Run: npx tsx scripts/pharmacy-pricing.test.mts
+ */
+import assert from "node:assert/strict";
+import { codePrefix, isCleanCode, markupFor, nextDrugCode, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
+
+// The sheet's own codes, where the first word was already plain.
+assert.equal(codePrefix("Lipanthyl NT 145"), "LIPAN");
+assert.equal(codePrefix("Zinc 10"), "ZINC0");                 // short word: padded with 0
+assert.equal(codePrefix("Oxy già 3% 60ml"), "OXY00");
+assert.equal(codePrefix("Bong Bạch Tuyết 25g"), "BONG0");
+assert.equal(codePrefix("Modom-S"), "MODOM");
+
+// The ones the sheet got wrong: accents, Greek letters and signs never reach a code.
+assert.equal(codePrefix("Oral-B Pro 100"), "ORALB");          // was ORAL--001
+assert.equal(codePrefix("Gạc Y tế Đông Pha 5x6.5"), "GAC00");  // was GẠC00-001
+assert.equal(codePrefix("β-sol 5mg/10g"), "BSOL0");            // was Β-SOL-001
+assert.equal(codePrefix("NO-SPA 40"), "NOSPA");                // was NO-SP-001
+assert.equal(codePrefix("Neo-Penotran"), "NEOPE");             // was NEO-P-001
+assert.equal(codePrefix("Đông dược"), "DONG0");
+assert.equal(codePrefix("Ưu-tiên"), "UUTIE");
+assert.equal(codePrefix("Gạc".normalize("NFD")), "GAC00");     // accents typed as separate marks
+assert.equal(codePrefix("Yasmin Plus"), "YASMI");         // pasted non-breaking space still splits
+assert.equal(codePrefix("  (Mới) Dầu gió"), "MOI00");
+assert.equal(codePrefix("---"), "");
+assert.equal(codePrefix(""), "");
+
+// The number follows the highest code in use — never a count of rows, so nothing renumbers.
+const inUse = ["LIPAN-001", "LIPAN-003", "LIPIS-001", "ORAL--001", "GẠC00-001"];
+assert.equal(nextDrugCode("Lipanthyl Supra 160", inUse), "LIPAN-004");
+assert.equal(nextDrugCode("Lipistad 20", inUse), "LIPIS-002");
+assert.equal(nextDrugCode("Oral-B", inUse), "ORALB-001");
+assert.equal(nextDrugCode("Gạc vô trùng", inUse), "GAC00-001");
+assert.equal(nextDrugCode("lipanthyl", ["lipan-009"]), "LIPAN-010");
+assert.equal(nextDrugCode("???", inUse), "");
+assert.ok(isCleanCode("LIPAN-001") && isCleanCode("ZINC0-012"));
+for (const c of ["ORAL--001", "GẠC00-001", "Β-SOL-001", "NO-SP-001"]) assert.ok(!isCleanCode(c), c);
+
+// Markup tiers on the unit cost.
+assert.equal(markupFor(1000), 0.15);
+assert.equal(markupFor(1000.01), 0.10);
+assert.equal(markupFor(5000), 0.10);
+assert.equal(markupFor(100_000), 0.07);
+assert.equal(markupFor(1_000_000), 0.05);
+assert.equal(markupFor(1_000_001), 0.025);
+
+// Real rows of Finance's "Giá thuốc.xlsx" (Detail data): cost, VAT → walk-in, before tax.
+// All 290 rows were checked equal when this was written.
+const rows: [string, number, number, number, number][] = [
+  ["AMLOD-001", 1195.985, 0.05, 1316, 1253],
+  ["ASPIR-001", 349.59375, 0.05, 402, 383],
+  ["RUTIN-001", 639.9864, 0.08, 736, 681],
+  ["DAVIT-001", 1193.4, 0.08, 1313, 1216],
+  ["EZECE-001", 5979.995, 0.05, 6399, 6094],
+  ["VEMLI-001", 44114.98035, 0.05, 47203, 44955],
+  ["ORAL--001", 54000, 0.08, 57780, 53500],
+];
+for (const [code, cost, vat, walkin, beforeTax] of rows) {
+  const p = sellingPrice(cost, vat)!;
+  assert.equal(p.walkin, walkin, `${code} walk-in`);
+  assert.equal(p.beforeTax, beforeTax, `${code} before tax`);
+  assert.equal(p.tax, walkin - beforeTax, `${code} tax`);
+}
+assert.equal(sellingPrice(0), null);       // FLUNA-001 / PREGA-001: no cost yet → no price
+assert.equal(sellingPrice(NaN), null);
+
+// The margin Finance's own GM column reads: thin, and gone on dear units.
+assert.ok(Math.abs(sellingPrice(349.59375)!.margin - 0.0872) < 0.001);
+assert.ok(Math.abs(sellingPrice(5979.995)!.margin - 0.0187) < 0.001);
+assert.ok(Math.abs(sellingPrice(500_000)!.margin) < 0.001);      // 5% markup − 5% VAT = nothing
+assert.ok(sellingPrice(2_000_000)!.margin < 0);                   // 2.5% markup: a loss
+
+console.log("pharmacy-pricing: ok");

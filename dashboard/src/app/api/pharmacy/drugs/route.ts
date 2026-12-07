@@ -4,7 +4,8 @@ import { drugKey, pgInList, sameDrug, STOCK_POLICIES, type DrugRow, type StockPo
 
 // ── /api/pharmacy/drugs — the /pharmacy page ─────────────────────────────────
 // GET: every drug, the forms in use, and what still points at no drug: prescribed
-//   names in 'review' (with how often they were prescribed) and active KiotViet SKUs.
+//   names in 'review' (with how often they were prescribed) and active KiotViet SKUs;
+//   plus every KiotViet code, for the next product code (lib/pharmacy-pricing.ts).
 // POST: add a drug, then link the names / SKUs it was opened from. Refused (409,
 //   with the drug) when the same ingredient + strength + form already exists.
 // Admin-gated (src/proxy.ts); the service key never leaves the server.
@@ -14,14 +15,17 @@ const str = (v: unknown, max = 300) => String(v ?? "").trim().slice(0, max);
 
 export interface UnmappedName { written_key: string; name: string; ingredient: string; dosage: string; lines: number; qty: number; last_at: string | null }
 export interface UnmappedSku { kiotviet_id: number; code: string; name: string; unit: string; active_element: string; content: string; on_hand: number }
+/** Every KiotViet code, active or not: the next product code must not reuse one. */
+export interface SkuCode { code: string; name: string }
 
 export async function GET() {
   if (missingPharmacySupabaseEnv().length) return err(`Chưa cấu hình ${missingPharmacySupabaseEnv().join(", ")}`, 503);
   try {
-    const [drugs, names, skus] = await Promise.all([
+    const [drugs, names, skus, skuCodes] = await Promise.all([
       sbSelectAll<DrugRow>("pharmacy_drugs", "select=id,drug_key,ingredient,strength,form,stock_policy,proposed_product", "id"),
       sbSelectAll<Omit<UnmappedName, "lines" | "qty" | "last_at">>("pharmacy_rx_map", "select=written_key,name,ingredient,dosage&status=eq.review", "written_key"),
       sbSelectAll<UnmappedSku>("pharmacy_skus", "select=kiotviet_id,code,name,unit,active_element,content,on_hand&drug_id=is.null&is_active=is.true", "kiotviet_id"),
+      sbSelectAll<SkuCode>("pharmacy_skus", "select=code,name", "code"),
     ]);
     // How often each name was prescribed, so the list starts with the ones that matter.
     const usage = new Map<string, { lines: number; qty: number; last_at: string | null }>();
@@ -46,6 +50,7 @@ export async function GET() {
       forms,
       unmappedNames,
       unmappedSkus: skus.sort((a, b) => a.name.localeCompare(b.name, "vi")),
+      skuCodes,
     });
   } catch (e) {
     return err(String(e instanceof Error ? e.message : e), 500);
