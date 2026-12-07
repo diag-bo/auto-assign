@@ -34,7 +34,7 @@ import {
 } from "./time";
 import { haversineKm } from "./distance";
 import { roadDistancesToPoint, roadDistancesFromPoint, roadDistancesForPairs } from "./distance-cache";
-import { blockingNotes, isChamCong, isCompletedOrRejectedStop, isNoteApproved, DAYTIME_NON_BLOCKING, PSC_DELIVERY_LABEL } from "./job-filters";
+import { blockingNotes, isChamCong, isCompletedOrRejectedStop, isNoteApproved, isHandDispatchedBooking, DAYTIME_NON_BLOCKING, PSC_DELIVERY_LABEL } from "./job-filters";
 import { kqvtCycle, rankWithHolderFirst, type KqvtCycle } from "./kqvt";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
@@ -2888,9 +2888,10 @@ export async function autoAssignCycle(
     // A PSC's Kết Quả / Vật Tư run waits for the dispatcher. Silent: it would reprint
     // every cycle until someone assigns it, and its note would list it as held.
     if ((job.labels ?? []).includes(PSC_DELIVERY_LABEL)) { clog(`[job] Job ${jobId} - left for dispatcher (KQ/VT PSC label) | ${route}`); continue; }
-    // Same for any "Booking" label (e.g. "📦 Booking - Vật tư") — hand-dispatched
-    // (supervisor, 2026-10-15). Silent for the same reason.
-    if ((job.labels ?? []).some((l) => l.includes("Booking"))) { clog(`[job] Job ${jobId} - left for dispatcher (Booking label) | ${route}`); continue; }
+    // Same for "Booking" labels (e.g. "📦 Booking - Vật tư") — hand-dispatched
+    // (supervisor, 2026-10-15). Silent for the same reason. "🩸 Booking - Lấy mẫu"
+    // is the exception since 2026-12-07: assigned like any pickup (isHandDispatchedBooking).
+    if (isHandDispatchedBooking(job.labels)) { clog(`[job] Job ${jobId} - left for dispatcher (Booking label) | ${route}`); continue; }
 
     // Did the measured whitelist clear this job's notes? True only when the job
     // carries notes that WOULD have held it under the old rule and every one of

@@ -217,6 +217,23 @@ export const PSC_RETURN_LABEL = "🛵 Vận chuyển mẫu PSC (về)";
  *  otherwise hand every one to the sample driver. A real Cartrack label. */
 export const PSC_DELIVERY_LABEL = "📄 Giao KQ/VT PSC";
 
+/** Booking labels the engine assigns like any client pickup (supervisor, 2026-12-07).
+ *  Compared without the leading emoji ("🩸 Booking - Lấy mẫu"), so a re-picked emoji
+ *  in Cartrack does not silently send these back to the dispatcher. */
+const AUTO_ASSIGN_BOOKING_LABELS = new Set(["Booking - Lấy mẫu"]);
+
+/** True when a "Booking" label holds the job for the dispatcher (supervisor,
+ *  2026-10-15: "📦 Booking - Vật tư", Kết quả, Trả mẫu). A sample-pickup booking
+ *  ("🩸 Booking - Lấy mẫu") is NOT held: it goes through the normal fixed / smart
+ *  path by its pickup's config rule. Any other Booking label on the same job still holds. */
+export function isHandDispatchedBooking(labels: readonly string[] | undefined): boolean {
+  return (labels ?? []).some((l) => {
+    if (!l.includes("Booking")) return false;
+    const bare = l.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+    return !AUTO_ASSIGN_BOOKING_LABELS.has(bare);
+  });
+}
+
 /** The ONE photo a driver takes on any trip we create, at the pickup (supervisor,
  *  2026-10-14). Drop-off stops carry one photo too (below); PSC trips also scan the batch
  *  at the PICKUP only (pay and the batch lookup read it; the drop-off scan was dropped
