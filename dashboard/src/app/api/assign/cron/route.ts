@@ -17,6 +17,7 @@ import { createMorningReads } from "@/lib/morning-reads";
 import { recoverMorning } from "@/lib/morning-recovery";
 import { maybeAutoUpdatePickupEtas } from "@/lib/pickup-setup-auto";
 import { maybeSundayRosterPost } from "@/lib/sunday-roster-zalo";
+import { maybePharmacySync } from "@/lib/pharmacy-sync";
 import { PRIMARY_HOST } from "@/lib/self-url";
 import { maybeClientBotGuides } from "@/lib/client-bot-actions";
 
@@ -72,6 +73,8 @@ export async function GET(req: NextRequest) {
   after(() => maybeAutoUpdatePickupEtas().catch(e => console.error("[cron] pickup ETA update:", e)));
   // Sunday roster, all 13:00: Mon auto-save, Tue admin open-slots alert, Wed draft to drivers, Thu admin alert, Fri final.
   after(() => maybeSundayRosterPost().catch(e => console.error("[cron] sunday roster post:", e)));
+  // Diag Pharmacy: opening stock + yesterday's prescriptions, once a day 05:00–05:30.
+  after(() => maybePharmacySync().catch(e => console.error("[cron] pharmacy sync:", e)));
   // Client bots' daily "how to use" message, Mon–Sat at each group's own time.
   after(() => maybeClientBotGuides().catch(e => console.error("[cron] client bot guide:", e)));
 
