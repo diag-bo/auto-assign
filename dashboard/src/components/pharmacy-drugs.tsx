@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
-import type { UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
+import { codePrefix, isCleanCode, nextDrugCode, sellingPrice, VAT_RATES } from "@/lib/pharmacy-pricing";
+import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy — add a drug (prefilled from DAV when it answers) and point the
 // prescribed names and KiotViet products nobody has matched yet at a drug.
@@ -15,19 +16,23 @@ const POLICY_LABEL: Record<StockPolicy, string> = {
   stock: "Giữ trong kho", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới", not_stocking: "Không kinh doanh",
 };
 
-type Data = { drugs: DrugRow[]; forms: string[]; unmappedNames: UnmappedName[]; unmappedSkus: UnmappedSku[] };
+type Data = { drugs: DrugRow[]; forms: string[]; unmappedNames: UnmappedName[]; unmappedSkus: UnmappedSku[]; skuCodes: SkuCode[] };
 type Draft = {
   ingredient: string; strength: string; form: string; stock_policy: StockPolicy;
   proposed_product: string; proposed_unit_price: string; price_source: string; note: string;
   link_names: UnmappedName[]; link_skus: UnmappedSku[]; dav_form: string;
+  cost: string; vat: string;   // for the KiotViet price only: never sent, never stored
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
-  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "",
+  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", vat: "0.05",
 };
 
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
 const input = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
+const vnd = (n: number) => `${n.toLocaleString("vi-VN")}đ`;
+const pct = (n: number) => `${(n * 100).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
+const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast.success(`Đã chép ${text}`), () => toast.error("Không chép được"));
 const fmtDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "—";
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
@@ -93,6 +98,18 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
     if (!data || draft.ingredient.trim().length < 3) return [];
     return data.drugs.filter((d) => matchesDrug(d, draft.ingredient.split(/[\s,(+]/)[0])).slice(0, 6);
   }, [data, draft.ingredient]);
+
+  // What KiotViet needs when this product is created there: its code and price.
+  const kv = useMemo(() => {
+    const codes = data?.skuCodes ?? [];
+    const prefix = codePrefix(draft.proposed_product);
+    return {
+      code: nextDrugCode(draft.proposed_product, codes.map((c) => c.code)),
+      samePrefix: prefix ? codes.filter((c) => c.code.toUpperCase().startsWith(`${prefix}-`)) : [],
+      price: sellingPrice(Number(draft.cost), Number(draft.vat)),
+    };
+  }, [data, draft.proposed_product, draft.cost, draft.vat]);
+  const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
 
   const searchDav = async (q = davQ) => {
     if (q.trim().length < 3) { setDavError("Nhập ít nhất 3 ký tự"); return; }
@@ -264,6 +281,19 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 {catalog.length > 200 && <p className="mt-1 text-xs text-slate-500">Hiện 200 / {catalog.length} — gõ để lọc.</p>}
               </div>
             </details>
+
+            {/* 4. KiotViet codes made before the rule stripped accents and signs. */}
+            {badCodes.length > 0 && (
+              <details className="rounded-lg border border-amber-200 bg-white">
+                <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Mã KiotViet sai chuẩn <span className="text-slate-500">({badCodes.length})</span></summary>
+                <div className="border-t border-amber-200 p-3 text-sm">
+                  <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Muốn đổi thì đổi cả trên KiotViet và mã sản phẩm bên Labcenter cùng lúc, nếu không đơn kê sẽ mất liên kết với tồn kho.</p>
+                  <ul className="mt-2 divide-y divide-slate-100">
+                    {badCodes.map((c) => <li key={c.code} className="py-1"><span className="font-mono">{c.code}</span> {c.name} <span className="text-xs text-slate-500">→ đầu mã đúng: {codePrefix(c.name) || "—"}</span></li>)}
+                  </ul>
+                </div>
+              </details>
+            )}
           </div>
 
           {/* The add form: sticky beside the lists on a wide screen. */}
@@ -347,6 +377,52 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   <datalist id="price-sources">{["Buymed", "DAV declared", "DAV median", "KiotViet"].map((s) => <option key={s} value={s} />)}</datalist>
                 </label>
               </div>
+              <fieldset className="rounded-md border border-slate-200 p-2.5">
+                <legend className="px-1 text-xs font-semibold text-slate-700">Khi tạo sản phẩm trên KiotViet</legend>
+                <p className="text-xs text-slate-600">Mã đề xuất (từ “Sản phẩm dự kiến nhập”)</p>
+                {kv.code ? (
+                  <p className="mt-0.5 flex items-center gap-2">
+                    <span className="font-mono text-base font-semibold">{kv.code}</span>
+                    <Button type="button" size="xs" variant="outline" onClick={() => void copy(kv.code)}><Copy aria-hidden="true" /> Chép</Button>
+                  </p>
+                ) : <p className="mt-0.5 text-xs text-slate-500">Nhập tên sản phẩm để có mã.</p>}
+                {kv.samePrefix.length > 0 && (
+                  <div className="mt-1 text-xs text-slate-600">
+                    Đã có cùng đầu mã — kiểm tra có trùng sản phẩm không:
+                    <ul className="mt-0.5">{kv.samePrefix.slice(0, 6).map((c) => <li key={c.code}>· <span className="font-mono">{c.code}</span> {c.name}</li>)}</ul>
+                    {kv.samePrefix.length > 6 && <p>… và {kv.samePrefix.length - 6} mã nữa</p>}
+                  </div>
+                )}
+                <div className="mt-2.5 grid grid-cols-[1fr_6rem] gap-2">
+                  <label className="text-xs font-medium text-slate-600">Giá nhập / đơn vị bán (đ, chưa VAT)
+                    <input className={`${input} mt-1`} inputMode="decimal" value={draft.cost} onChange={(e) => set("cost", e.target.value.replace(/[^\d.]/g, ""))} />
+                  </label>
+                  <label className="text-xs font-medium text-slate-600">VAT
+                    <select className={`${input} mt-1`} value={draft.vat} onChange={(e) => set("vat", e.target.value)}>
+                      {VAT_RATES.map((v) => <option key={v} value={String(v)}>{pct(v)}</option>)}
+                    </select>
+                  </label>
+                </div>
+                {kv.price && (
+                  <div className="mt-2 text-xs text-slate-700">
+                    <p className="flex items-center gap-2">
+                      <span>Giá bán lẻ (có VAT):</span>
+                      <span className="text-base font-semibold text-slate-900">{vnd(kv.price.walkin)}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => void copy(String(kv.price!.walkin))}><Copy aria-hidden="true" /> Chép</Button>
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Cộng {pct(kv.price.markup)} trên giá nhập · chưa VAT {vnd(kv.price.beforeTax)} · VAT {vnd(kv.price.tax)} · lãi gộp {pct(kv.price.margin)}
+                    </p>
+                    {kv.price.margin <= 0.005 && (
+                      <p role="alert" className="mt-1 flex items-start gap-1 rounded bg-red-50 px-2 py-1 text-red-800">
+                        <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+                        {kv.price.margin < 0 ? "Bán theo quy tắc này là lỗ" : "Bán theo quy tắc này gần như không lãi"}: VAT lấy hết phần cộng thêm. Hỏi Tài chính trước khi nhập giá.
+                      </p>
+                    )}
+                  </div>
+                )}
+                <p className="mt-2 text-[11px] text-slate-500">Quy tắc của Tài chính: cộng 15% (giá nhập ≤ 1.000đ), 10% (≤ 5.000đ), 7% (≤ 100.000đ), 5% (≤ 1 triệu), 2,5% (trên 1 triệu), làm tròn đến đồng; giá đó đã gồm VAT. Mã và giá không được lưu ở đây — nhập vào KiotViet.</p>
+              </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
                 <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />
               </label>
