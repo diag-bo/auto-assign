@@ -68,6 +68,12 @@ const STEPS = ["Lấy mẫu", "Đã giao"] as const;
 // throttle that matters, and it guards an invocation rather than a day rebuild.
 const MIN_REFRESH_MS = 60_000;
 
+// How long a driver change made on this page outranks the feed. The feed may serve a day
+// up to FEED_MAX_AGE_MS (300s) old, so a reload right after a change can still carry the
+// previous driver — and used to put that name straight back on the card. Past this, any
+// day the feed serves was fetched after the change. Raising FEED_MAX_AGE_MS means raising this.
+const DRIVER_OVERRIDE_MS = 360_000;
+
 function todayVN(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
 }
@@ -703,6 +709,17 @@ export default function QrPage() {
   // is guaranteed unchanged. A ref, not state: reading it must not re-render the feed.
   const lastLoadRef = useRef(0);
 
+  // Driver changes made here, laid over whatever the feed returns until the feed can be
+  // trusted to know about them (DRIVER_OVERRIDE_MS).
+  const driverOverrideRef = useRef(new Map<number, { name: string; at: number }>());
+  const withOverride = useCallback((j: Job): Job => {
+    const o = driverOverrideRef.current.get(j.job_id);
+    if (!o) return j;
+    if (Date.now() - o.at > DRIVER_OVERRIDE_MS) { driverOverrideRef.current.delete(j.job_id); return j; }
+    // An unassigned trip that now has a driver is assigned; any later status stands.
+    return { ...j, driver: { last_name: o.name }, job_status_id: j.job_status_id === 2 ? 4 : j.job_status_id };
+  }, []);
+
   // Never asks for fresh=1. Every read this page makes is happy with the day the assign
   // cycle publishes each time it runs — and the moments that genuinely need to reflect a
   // change (booking, cancelling, handing to a 3PL) are now served from that action's own
@@ -727,7 +744,7 @@ export default function QrPage() {
         const t = (j: Job) => j.stops.map((s) => s.activity_completed_ts ?? s.activity_arrived_ts ?? s.activity_started_ts).filter(Boolean).sort().at(-1) ?? "";
         return t(b).localeCompare(t(a));
       });
-      setJobs(list);
+      setJobs(list.map(withOverride));
       // After the feed, never blocking it: a missing note is a smaller loss than a feed
       // that waits ~6s on Cartrack's day listing to render trips it already has.
       if (list.length) {
@@ -742,7 +759,7 @@ export default function QrPage() {
       setLoading(false);
       setLoaded(true);
     }
-  }, [date, code]);
+  }, [date, code, withOverride]);
 
   // No fetch on mount. Opening /qr is not by itself a request to read the day — most
   // visits are a branch scanning the QR to CALL a pickup, and every one of those was
@@ -920,10 +937,11 @@ export default function QrPage() {
       const jobId = changeTarget.job_id;
       const newName = data.driver_name ?? name;
       setPending((ps) => ps.map((x) => (x.job_id === jobId ? { ...x, driver_name: newName } : x)));
+      // Patched from the response, not reloaded: the feed can be minutes behind, and a
+      // reload here brought the OLD driver's name straight back onto the card.
+      driverOverrideRef.current.set(jobId, { name: newName, at: Date.now() });
+      setJobs((js) => js.map(withOverride));
       showToast("Đã giao chuyến cho " + newName + ".", true);
-      // The feed is the authority on who holds a trip. Reload rather than patch the row
-      // locally: this name is the one the branch will go and physically hand a box to.
-      loadJobs();
     } catch {
       setChangeError("Không thể kết nối. Vui lòng thử lại.");
     } finally {
@@ -987,7 +1005,10 @@ export default function QrPage() {
     );
   }
 
-  const active = jobs.filter((j) => stateOf(j) !== 3);
+  // Newest request first, so a trip just booked sits at the top rather than below every
+  // trip that has already moved. The completed list keeps the feed's latest-activity order.
+  const active = jobs.filter((j) => stateOf(j) !== 3)
+    .sort((a, b) => (requestedAt(b) ?? "").localeCompare(requestedAt(a) ?? ""));
   const done = jobs.filter((j) => stateOf(j) === 3);
   const q = norm(doneQuery);
   const doneShown = q

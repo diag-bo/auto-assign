@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BASE_URL, getHeaders, assignJob, type Env } from "@/lib/cartrack";
+import { BASE_URL, getHeaders, assignJob, type Env, type LiveDriver } from "@/lib/cartrack";
 import { isCompletedOrRejectedStop } from "@/lib/job-filters";
 import { driverChoices, loadChoiceInputs, type PickerResult } from "@/lib/psc-driver-choices";
 import { pushRunLog } from "@/lib/smart-log-kv";
 import { parseVnTimestamp, vnDate, vnTimestamp } from "@/lib/time";
-import type { Stop } from "@/lib/types";
+import type { Driver, Stop } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
@@ -47,7 +47,7 @@ function blockingReason(status: number | null, pickup: Stop | null): string | nu
 }
 
 /** Loads the job, applies the guards, and resolves today's roster for its route. */
-async function choicesForJob(jobId: number, env: Env): Promise<NextResponse | { job: NonNullable<Awaited<ReturnType<typeof loadJob>>>; choices: PickerResult }> {
+async function choicesForJob(jobId: number, env: Env): Promise<NextResponse | { job: NonNullable<Awaited<ReturnType<typeof loadJob>>>; choices: PickerResult; live: LiveDriver[] | null }> {
   // Started first: the roster reads do not need the trip, so they overlap its fetch.
   const inputs = loadChoiceInputs(env);
   const job = await loadJob(jobId, env);
@@ -59,12 +59,13 @@ async function choicesForJob(jobId: number, env: Env): Promise<NextResponse | { 
   }
   // The request time, not now: a trip booked at 12:00 belongs to the 11:50–12:10 roster.
   const requested = parseVnTimestamp(job.data.create_ts?.slice(0, 19));
+  const resolved = await inputs;
   const choices = driverChoices(
-    await inputs, job.pickup.customer_id, job.dropoff.customer_id,
+    resolved, job.pickup.customer_id, job.dropoff.customer_id,
     Number.isNaN(requested.getTime()) ? new Date() : requested,
     job.data.delivery_driver_id ?? null,
   );
-  return { job, choices };
+  return { job, choices, live: resolved[2] };
 }
 
 const badId = (v: number) => !Number.isInteger(v) || v <= 0;
@@ -118,7 +119,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const res = await assignJob(driverId, jobId, env);
+    // The pick is already confirmed against the live list of ACTIVE accounts, so hand the
+    // assign that record. Without one it downloads the whole REST driver list (~3s) just to
+    // re-learn that this driver is active — most of what made the change feel slow.
+    // Status 1 is only "assignable"; a driver on break still maps to 5 and is refused.
+    const liveRec = out.live?.find((d) => d.deliveryDriverId === driverId);
+    const driverRec: Driver | undefined = liveRec && {
+      delivery_driver_id: driverId,
+      first_name: liveRec.firstName ?? "",
+      last_name: liveRec.lastName ?? "",
+      is_online: !!liveRec.isLoggedIn,
+      is_active: true,
+      latitude: liveRec.latitude ?? null,
+      longitude: liveRec.longitude ?? null,
+      driver_status_id: liveRec.onBreakSinceTs ? 5 : 1,
+    };
+    const res = await assignJob(driverId, jobId, env, driverRec);
     if (res.status !== 200) {
       // Cartrack refused. The trip keeps whoever it had, so a failed change costs nothing
       // but the tap — say so plainly and let the branch pick somebody else.
