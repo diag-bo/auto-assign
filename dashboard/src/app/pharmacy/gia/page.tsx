@@ -1,15 +1,9 @@
-"use client";
-
-import { LabcenterGate } from "@/components/labcenter-gate";
 import { PharmacyPriceCalc } from "@/components/pharmacy-price-calc";
 
-// /pharmacy/gia — Procurement's selling-price calculator. Any Labcenter account
-// may open it (the /sales login, so no new role): it reads and writes nothing,
-// every number is worked out in the browser, so it costs no function call.
+// /pharmacy/gia — Procurement's selling-price calculator. Open without a login
+// for now (supervisor, 2026-12-08): it reads and writes nothing — no API call,
+// no database — every number is worked out in the browser from the rule in
+// lib/pharmacy-pricing.ts. The rest of /pharmacy stays behind the dashboard login.
 export default function PharmacyPricePage() {
-  return (
-    <LabcenterGate endpoint="/api/sales/login" label="Nhà thuốc Diag · Tính giá bán">
-      {(user, logout) => <PharmacyPriceCalc user={user} onLogout={logout} />}
-    </LabcenterGate>
-  );
+  return <PharmacyPriceCalc />;
 }

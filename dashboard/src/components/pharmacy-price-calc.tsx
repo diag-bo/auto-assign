@@ -2,9 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Calculator, Copy, LogOut, TriangleAlert } from "lucide-react";
+import { Calculator, Copy, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { LabcenterUser } from "@/components/labcenter-gate";
 import { BUY_VAT_RATES, MARKUP_TIERS, priceFromQuote } from "@/lib/pharmacy-pricing";
 
 // /pharmacy/gia — buying price of ONE selling unit + VAT in (supervisor 2026-12-08: suppliers quote per selling unit), Finance's selling price out. Nothing is
@@ -32,7 +31,7 @@ function Choice<T extends string | number>({ name, value, options, onChange }: {
   );
 }
 
-export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
+export function PharmacyPriceCalc() {
   const [price, setPrice] = useState("");
   const [includesVat, setIncludesVat] = useState<"no" | "yes" | "">("");
   const [vat, setVat] = useState(0.05);
@@ -44,9 +43,6 @@ export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onL
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="flex items-center justify-between gap-3 bg-slate-900 px-3 py-2 text-white sm:px-4">
         <h1 className="flex items-center gap-2 text-base font-semibold"><Calculator aria-hidden="true" className="size-5" /> Nhà thuốc Diag · Tính giá bán</h1>
-        <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`} className="h-9 border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800 hover:text-white">
-          <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span><LogOut aria-hidden="true" /><span className="sr-only">Đăng xuất</span>
-        </Button>
       </header>
 
       <main className="mx-auto grid max-w-4xl gap-4 p-3 sm:p-4 md:grid-cols-2 md:items-start">
