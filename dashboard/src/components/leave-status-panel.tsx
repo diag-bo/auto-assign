@@ -17,6 +17,7 @@ import {
 import { normalizeDriverName } from "@/lib/driver-match";
 import { DriverName } from "./driver-name";
 import { DriverCombobox } from "./driver-combobox";
+import { THAY_CA_LABEL } from "@/lib/thay-ca";
 
 const TYPE_LABEL: Record<string, string> = {
   "Nghỉ nguyên buổi": "Cả ngày",
@@ -83,7 +84,10 @@ function groupByDriver(drivers: LeaveOnDate[]): DriverGroup[] {
       });
     } else {
       // "Nghỉ việc" outranks day-leave labels for the card chip.
-      if (d.loai_nghi === "Nghỉ việc") g.loai_nghi = d.loai_nghi;
+      if (d.loai_nghi === "Nghỉ việc") {
+        g.loai_nghi = d.loai_nghi;
+        g.leave_from = d.leave_from;
+      }
       g.rows.push(row);
     }
   }
@@ -458,6 +462,14 @@ export function buildLeaveSubmission(
   return { payloads: [...built.payloads, ...companions], subWrites };
 }
 
+/** Resume by request, since one date can be saved for FT but still missing for PT. */
+export function pendingLeaveSubmission(
+  submission: { payloads: LeavePayload[]; subWrites: SubWrite[] },
+  failedIndex: number,
+) {
+  return { ...submission, payloads: submission.payloads.slice(failedIndex) };
+}
+
 /** The rows for the account actually picked, before any twin is considered. */
 function buildOwnSubmission(
   f: NewLeaveForm,
@@ -561,6 +573,7 @@ function twinEffect(f: NewLeaveForm): { copies: boolean; text: string } {
 function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: RefreshFn }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<NewLeaveForm>(EMPTY_LEAVE_FORM);
+  const [retry, setRetry] = useState<{ payloads: LeavePayload[]; subWrites: SubWrite[] } | null>(null);
   /** The two inputs that ADD to the set — not the set itself. */
   const [pickFrom, setPickFrom] = useState("");
   const [pickTo, setPickTo] = useState("");
@@ -575,6 +588,7 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
   const twinWill = twinEffect(form);
   const reset = () => {
     setForm(EMPTY_LEAVE_FORM);
+    setRetry(null);
     setPickFrom(""); setPickTo(""); setError(""); setBusy("");
   };
   const close = () => { setOpen(false); reset(); };
@@ -588,13 +602,14 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
 
   async function save() {
     setError("");
-    const built = buildLeaveSubmission(form, drivers);
+    const built = retry ?? buildLeaveSubmission(form, drivers);
     if ("error" in built) { setError(built.error); return; }
     const { payloads, subWrites } = built;
 
     let written = 0;
     let skippedPt = 0;
     let failure = "";
+    let failedIndex = -1;
     // Both phases counted in one progress line: from where the button is
     // pressed they are one action, and a bar that reaches the end and then
     // keeps working is worse than no bar.
@@ -612,6 +627,7 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
           // The route's own messages name the clashing row / the unreadable
           // sheet, so they are shown as-is rather than flattened into "lỗi".
           failure = `${submissionLabel(payload)}: ${data.error ?? `Lỗi ${res.status}`}`;
+          failedIndex = i;
           break;
         }
         // A companion the config said was unnecessary. Counted apart from the
@@ -622,6 +638,7 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
         else written++;
       } catch (e) {
         failure = `${submissionLabel(payload)}: ${e instanceof Error ? e.message : String(e)}`;
+        failedIndex = i;
         break;
       }
     }
@@ -684,14 +701,10 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
         close();
         return;
       }
-      setError(written > 0 ? `Đã ghi ${written} đợt, dừng ở — ${failure}` : failure);
-      // Whatever landed is gone from the set, so a retry re-sends only the rest.
-      if (written > 0) {
-        const done = new Set(
-          payloads.slice(0, written).flatMap((p) => expandRange(p.ngay_bat_dau, p.ngay_ket_thuc ?? p.ngay_bat_dau)),
-        );
-        set("days", form.days.filter((d) => !done.has(d)));
-      }
+      setError(`${written > 0 ? `Đã ghi ${written} đợt, ` : ""}dừng ở — ${failure}. Thử lại chỉ gửi các đợt chưa ghi.`);
+      // A day can be saved for FT but still missing for PT. Keep the exact
+      // remaining requests, not just dates, so retry never re-sends FT first.
+      setRetry(pendingLeaveSubmission({ payloads, subWrites }, failedIndex));
       return;
     }
     close();
@@ -722,6 +735,7 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
         Thêm ngày nghỉ — ghi thẳng vào sheet, engine thấy ở chu kỳ kế tiếp
       </div>
 
+      <fieldset disabled={!!retry}>
       <div className="flex flex-wrap items-center gap-1.5">
         <DriverCombobox
           names={form.name ? [form.name] : []}
@@ -875,10 +889,11 @@ function AddLeaveForm({ drivers, onSaved }: { drivers: ConfigDriver[]; onSaved: 
           <DriverName tooltip={false} full={twinInfo.twin.name} className="font-semibold" />: {twinWill.text}
         </p>
       )}
+      </fieldset>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <Button size="sm" className="h-6 px-2 text-[11px]" disabled={!!busy} onClick={() => void save()}>
-          {busy || "Lưu"}
+          {busy || (retry ? "Thử lại phần chưa ghi" : "Lưu")}
         </Button>
         <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" disabled={!!busy} onClick={close}>
           Hủy
@@ -945,7 +960,7 @@ function makeFillSubs(onRefresh: RefreshFn): FillSubsFn {
 }
 
 export type FillSubsFn = (
-  identity: { driver_id: string; leave_from: string; timeLabel: string | null },
+  identity: LeaveRowIdentity,
   subs: { name: string; from: string | null; to: string | null }[],
   options?: {
     /** EDIT one existing row. */
@@ -1077,17 +1092,21 @@ function DeleteRowButton({
  */
 function SubEditor({
   row,
+  driverId,
   drivers,
   initial,
+  allowSplit = true,
   onSave,
   onCancel,
 }: {
   row: LeaveRowView;
+  driverId: string;
   drivers: ConfigDriver[];
   /** Prefills the blocks with what the row already carries — the EDIT case
    *  (change a name or a window on a row that's already covered). Omitted for
    *  the original "+ Thêm" case, which starts from one empty block. */
   initial?: SubBlock[];
+  allowSplit?: boolean;
   onSave: (
     subs: { name: string; from: string | null; to: string | null }[],
     split: boolean,
@@ -1100,7 +1119,10 @@ function SubEditor({
     initial && initial.length > 0 ? initial : [{ name: "", from: "", to: "" }],
   );
   const [busy, setBusy] = useState(false);
-  const isSplit = blocks.length > 1;
+  const isSplit = allowSplit && blocks.length > 1;
+  const self = row.loai_nghi === THAY_CA_LABEL
+    ? drivers.find((d) => d.driver_id === driverId)
+    : undefined;
 
   const patch = (i: number, p: Partial<SubBlock>) =>
     setBlocks((prev) => prev.map((b, j) => (j === i ? { ...b, ...p } : b)));
@@ -1166,8 +1188,14 @@ function SubEditor({
           )}
         </div>
       ))}
-      <div className="flex items-center gap-1">
-        {blocks.length < 3 && (
+      <div className="flex flex-wrap items-center gap-1">
+        {self && blocks.length === 1 && blocks[0].name !== self.name && (
+          <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={busy}
+            onClick={() => patch(0, { name: self.name })}>
+            Giữ tài xế này — phụ trách cả 2 khu vực
+          </Button>
+        )}
+        {allowSplit && blocks.length < 3 && (
           <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={addBlock} disabled={busy}>
             + Chia ca
           </Button>
@@ -1274,8 +1302,8 @@ function makeRestoreRow(onRefresh: RefreshFn): DeleteRowFn {
  * Severity signalling: an on-leave driver with NO substitute is the actionable
  * case (the engine will fail their jobs with "Nghỉ, không người thay"), so the
  * card goes amber, says so, and offers to fill the sub in place. Covered
- * drivers stay quiet with a green check. Resigned drivers (permanent — routing
- * needs a re-plan, not a sub) get a red chip plus their first day off.
+ * drivers stay quiet with a green check. Resigned drivers get a red chip plus
+ * their first day off; a substitute on that row covers them from then onward.
  */
 
 
@@ -1308,13 +1336,12 @@ function DriverCard({
       </div>
       {/* Coverage rows: window → sub (sub shown by name only; the full sheet
           label is in the title attr). Wraps on mobile — nothing truncates. */}
-      {!resigned &&
-        g.rows.map((r, i) => (
+      {g.rows.map((r, i) => (
           // Stable, not the array index: a delete or an edit can shift what
           // sits at position i, and an index key would hand that row's local
           // state (SubEditor open, DeleteRowButton armed) to whatever row
           // lands there next.
-          <div key={`${r.leave_from}-${r.timeLabel ?? "full"}`}>
+          <div key={`${r.leave_from}-${r.timeLabel ?? "full"}-${r.loai_nghi ?? ""}`}>
             <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs">
               {/* The header already carries the mark when Thay ca is all that is open. */}
               {status !== "thayca" && r.loai_nghi === "Thay ca" && r.subs.length === 0 && <ThayCaMark />}
@@ -1322,6 +1349,7 @@ function DriverCard({
                 <span className="font-semibold text-orange-700">{typeLabel(r.loai_nghi)}</span>
               )}
               {r.timeLabel && <span className="font-mono text-slate-500">{r.timeLabel}</span>}
+              {r.loai_nghi === "Nghỉ việc" && <span className="text-slate-500">người thay từ {ddmm(r.leave_from)} trở đi</span>}
               {r.subs.length > 0 ? (
                 <>
                   <span
@@ -1376,7 +1404,9 @@ function DriverCard({
             {editRow === i && (
               <SubEditor
                 row={r}
+                driverId={g.driver_id}
                 drivers={drivers}
+                allowSplit={r.loai_nghi !== "Nghỉ việc"}
                 initial={
                   r.subs.length > 0
                     ? r.subs.map((s) => ({ name: s.name, from: s.from ?? "", to: s.to ?? "" }))
@@ -1385,7 +1415,7 @@ function DriverCard({
                 onCancel={() => setEditRow(null)}
                 onSave={(subs, split) =>
                   onFill(
-                    { driver_id: g.driver_id, leave_from: r.leave_from, timeLabel: r.timeLabel },
+                    { driver_id: g.driver_id, leave_from: r.leave_from, timeLabel: r.timeLabel, loai_nghi: r.loai_nghi },
                     subs,
                     {
                       split,
@@ -1501,10 +1531,14 @@ function UncoveredRowItem({
       {editing && (
         <SubEditor
           row={item.row}
+          driverId={item.driver_id}
           drivers={drivers}
           onSave={(subs, split) =>
             onFill(
-              { driver_id: item.driver_id, leave_from: item.row.leave_from, timeLabel: item.row.timeLabel },
+              {
+                driver_id: item.driver_id, leave_from: item.row.leave_from,
+                timeLabel: item.row.timeLabel, loai_nghi: item.row.loai_nghi ?? item.loai_nghi,
+              },
               subs,
               { split, expectedSubs: [] },
             )

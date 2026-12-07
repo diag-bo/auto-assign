@@ -119,12 +119,12 @@ export interface Config {
   /** Hours a job needed and no rule covered, still uncovered as of this parse. */
   gaps: CoverageGap[];
   /**
-   * Pairs of fixed rules covering one branch at the same minute.
+   * Pairs of rules covering one branch at the same minute.
    *
    * The other half of the same fault as a gap, and it was reported for a long
    * time only as a sentence in the sheet-alarm banner — while a gap got a row
-   * with a one-click fix. Both end the same way at assign time: a gap fails the
-   * job as NO_DRIVER, an overlap as CLASH, and neither gets assigned.
+   * with a one-click fix. Two fixed rules cause CLASH; an overlapping smart
+   * rule shadows the later row, so its intended driver pool is ignored.
    *
    * Unlike a gap this needs no runtime record: an overlap is fully visible in
    * the sheet, so it is derived on every parse rather than learned from a job
@@ -356,8 +356,13 @@ export interface PickupWarning {
   dropoff_customer_name: string | null;
   driver_id: string;
   driver_name: string | null;
-  reason: "overdue" | "window_expiring";
-  minutes_late?: number;    // overdue: minutes past 90
+  // "overdue"          — the pickup has not been started (sample not collected)
+  // "delivery_overdue" — collected, but still not delivered (sample in the car)
+  reason: "overdue" | "window_expiring" | "delivery_overdue";
+  minutes_late?: number;    // past grace: 90 min ASAP/delivery, 5 min after window end
+  // delivery_overdue: when the sample was collected — the clock the delay above
+  // is measured from. Raw Cartrack activity stamp.
+  pickup_completed_ts?: string | null;
   window_time_to?: string;  // windowed pickup: raw window end "HH:mm:ss+07:00"
   window_time_from?: string; // windowed pickup: raw window start "HH:mm:ss+07:00"
   create_ts?: string | null; // ASAP pickup (no window): job creation time, raw Cartrack ts

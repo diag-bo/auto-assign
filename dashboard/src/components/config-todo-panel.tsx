@@ -10,12 +10,13 @@ import type { CoverageGap, UnfinishedConfigRow, ConfigDriver, BranchRule, ShiftO
 import { DRIVER_SEP, resolveDriverCell, splitDriverNames } from "@/lib/driver-cell";
 import { displayDriverCell } from "@/lib/driver-label";
 import { coverageLostWithout, overlapKey } from "@/lib/config-shift";
+import type { ConfigRowSnapshot } from "@/lib/config-row-match";
 import { searchConfigRows } from "./config-browser-panel";
 import type { ConfigRowView } from "@/app/api/config/rows/route";
 import { DriverCombobox } from "./driver-combobox";
 import {
   type Line, type CopiedLine, toMin, newLineKey, asLine, sig, findClash, servesDropoff,
-  applyCopiedLines, copyKey, availableTime,
+  applyCopiedLines, availableTime,
 } from "@/lib/config-shift";
 
 /**
@@ -134,14 +135,23 @@ function OverlapRow({
     setErr(null);
     setBusy(`clear${row}`);
     try {
+      const rule = rules.find((r) => r.row === row);
       const res = await fetch("/api/config/delete-row", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ row, pickup_name: o.pickup_name }),
+        body: JSON.stringify({
+          row, pickup_name: o.pickup_name,
+          expected_row: rule && { driver: rule.driver, start: rule.start, end: rule.end, dropoff: rule.dropoff },
+        }),
       });
       const j = await res.json().catch(() => ({}));
+      if (j.code === "CONFIG_ROW_CHANGED") {
+        toast.warning(j.error || "Config đã thay đổi — đang làm mới danh sách");
+        onSaved();
+        return;
+      }
       if (!res.ok || !j.ok) throw new Error(j.error || `Lỗi ${res.status}`);
-      toast.success(`Đã xoá dòng #${row} — ${o.pickup_name}`);
+      toast.success(`Đã xoá dòng #${j.row ?? row} — ${o.pickup_name}`);
       onSaved(key);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -157,6 +167,11 @@ function OverlapRow({
         <span className="shrink-0 rounded border border-rose-300 bg-rose-50 px-1.5 py-0.5 font-mono text-[11px] text-rose-800">
           {o.window}
         </span>
+        {o.kind === "smart" && (
+          <span className="shrink-0 rounded border border-sky-200 bg-sky-50 px-1.5 text-[10px] text-sky-800" title="Trong giờ trùng, hệ thống chỉ dùng một quy tắc smart; quy tắc còn lại bị bỏ qua">
+            smart · một ca bị bỏ qua
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-800" title={o.pickup_name}>
           {o.pickup_name}
         </span>
@@ -171,9 +186,8 @@ function OverlapRow({
         )}
       </div>
       <div className="mt-0.5 text-[11px] text-slate-600">
-        {/* Both sides named, with their hours: the supervisor is deciding which
-            of two real people keeps the stretch, and cannot do that from the
-            branch and the window alone. */}
+        {/* Both rules named with their hours, so the supervisor can identify the
+            exact rows even when each smart rule contains several candidates. */}
         {displayDriverCell(o.drivers[0])}
         {o.rules && <span className="tabular-nums"> {o.rules[0].window}</span>}
         {" · "}
@@ -258,6 +272,7 @@ function OverlapRow({
           onCancel={() => setOpen(false)}
           onDone={() => { setOpen(false); onSaved(key); }}
           onRemoved={() => { setOpen(false); onSaved(); }}
+          onStale={() => { setOpen(false); onSaved(); }}
         />
       )}
     </div>
@@ -325,8 +340,6 @@ type CopySource = {
   pickup: string;
   customer_id: string;
   rules: ConfigRowView[];
-  /** Rules not already sitting in the editor — what pressing Copy actually adds. */
-  fresh: ConfigRowView[];
 };
 
 /**
@@ -355,25 +368,18 @@ type CopySource = {
  * to widen a flex row and push Hủy/Lưu onto a second line, so the two buttons
  * that matter moved under the cursor at the moment the picker appeared.
  *
- * The count on each row is the count that will ARRIVE, not the count the source
- * happens to have. The caller drops lines the editor already holds, so a branch
- * whose three shifts are all present offers nothing — and now says so, instead
- * of promising three and adding none.
+ * Copy replaces the shifts currently in the editor. The picker shows the full
+ * source pattern so the supervisor can review it before saving.
  */
 function CopyFromBranch({
   open,
   onClose,
   onCopy,
-  existingKeys,
-  targetDropoff,
   panelId,
 }: {
   open: boolean;
   onClose: () => void;
   onCopy: (lines: CopiedLine[]) => void;
-  /** `copyKey` of every line already in the editor. */
-  existingKeys: readonly string[];
-  targetDropoff: string;
   panelId: string;
 }) {
   const [q, setQ] = useState("");
@@ -411,30 +417,29 @@ function CopyFromBranch({
     if (open) inputRef.current?.focus();
   }, [open]);
 
-  const existing = useMemo(() => new Set(existingKeys), [existingKeys]);
-
   // Grouped by branch, because a branch's DAY is the useful unit — copying one
   // of its three shifts would leave the other two to be typed by hand, which is
   // the work this exists to remove.
   const all = useMemo<CopySource[]>(() => {
     if (!rows || !q.trim()) return [];
+    const branchKey = (r: ConfigRowView) => `${r.customer_id || r.pickup}|${r.dropoff.trim()}`;
     const hit = searchConfigRows(rows, q).filter((r) => r.driver.trim() && r.pickup.trim());
+    const matchingBranches = new Set(hit.map(branchKey));
     const byBranch = new Map<string, { pickup: string; customer_id: string; rules: ConfigRowView[] }>();
-    for (const r of hit) {
-      const key = `${r.customer_id || r.pickup}|${r.dropoff.trim()}`;
+    // A driver search may match only one shift. Copy the whole branch pattern.
+    for (const r of rows) {
+      if (!r.driver.trim() || !r.pickup.trim()) continue;
+      const key = branchKey(r);
+      if (!matchingBranches.has(key)) continue;
       const g = byBranch.get(key);
       if (g) g.rules.push(r);
       else byBranch.set(key, { pickup: r.pickup, customer_id: r.customer_id, rules: [r] });
     }
-    return [...byBranch.values()].map((g) => {
-      const rules = [...g.rules].sort((a, b) => toMin(a.start) - toMin(b.start));
-      return {
-        ...g,
-        rules,
-        fresh: rules.filter((r) => !existing.has(copyKey(r.driver, r.start, r.end, targetDropoff))),
-      };
-    });
-  }, [rows, q, existing, targetDropoff]);
+    return [...byBranch.values()].map((g) => ({
+      ...g,
+      rules: [...g.rules].sort((a, b) => toMin(a.start) - toMin(b.start)),
+    }));
+  }, [rows, q]);
 
   const branches = all.slice(0, 8);
   const hidden = all.length - branches.length;
@@ -444,8 +449,7 @@ function CopyFromBranch({
   useEffect(() => { setActive(0); }, [q]);
 
   const take = (b: CopySource) => {
-    if (b.fresh.length === 0) return;
-    onCopy(b.fresh.map((r) => ({ driver: r.driver, start: r.start, end: r.end, sourceRow: r.row })));
+    onCopy(b.rules.map((r) => ({ driver: r.driver, start: r.start, end: r.end, sourceRow: r.row })));
     setQ("");
     onClose();
   };
@@ -502,7 +506,7 @@ function CopyFromBranch({
       </div>
 
       <p id={hintId} className="mt-1 text-[11px] text-slate-600">
-        Copy cả ngày của một điểm khác vào form này. Chưa ghi vào sheet — vẫn phải bấm Lưu.
+        Copy cả ngày của một điểm khác sẽ thay ca hiện có trong form. Chưa ghi vào sheet — vẫn phải bấm Lưu.
       </p>
 
       {err && (
@@ -548,7 +552,6 @@ function CopyFromBranch({
       {branches.length > 0 && (
         <ul id={listId} role="listbox" aria-label="Điểm để copy ca" className="mt-1.5 space-y-1">
           {branches.map((b, i) => {
-            const none = b.fresh.length === 0;
             const isActive = i === activeIndex;
             return (
               <li key={`${b.customer_id || b.pickup}|${b.rules[0]?.dropoff}`}>
@@ -557,16 +560,11 @@ function CopyFromBranch({
                   id={optionId(i)}
                   role="option"
                   aria-selected={isActive}
-                  aria-disabled={none}
                   tabIndex={-1}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => take(b)}
                   className={`w-full rounded border p-1.5 text-left transition-colors duration-150 ${
-                    none
-                      ? "cursor-not-allowed border-slate-200 bg-white opacity-70"
-                      : isActive
-                        ? "border-indigo-400 bg-indigo-50"
-                        : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/60"
+                    isActive ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/60"
                   }`}
                 >
                   <span className="flex flex-wrap items-center gap-x-1.5">
@@ -574,19 +572,13 @@ function CopyFromBranch({
                     {b.customer_id && (
                       <span className="font-mono text-[10px] text-slate-500">{b.customer_id}</span>
                     )}
-                    <span
-                      className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                        none ? "bg-slate-100 text-slate-700" : "bg-indigo-600 text-white"
-                      }`}
-                    >
-                      {none ? "Đã có đủ" : `Copy ${b.fresh.length} ca`}
+                    <span className="ml-auto shrink-0 rounded bg-indigo-600 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                      Thay bằng {b.rules.length} ca
                     </span>
                   </span>
                   <span className="mt-0.5 block space-y-0.5">
-                    {b.rules.map((r) => {
-                      const dup = existing.has(copyKey(r.driver, r.start, r.end, targetDropoff));
-                      return (
-                        <span key={r.row} className={`block text-[11px] ${dup ? "text-slate-500" : "text-slate-700"}`}>
+                    {b.rules.map((r) => (
+                        <span key={r.row} className="block text-[11px] text-slate-700">
                           <span className="tabular-nums">
                             {r.start && r.end ? `${r.start}–${r.end}` : "cả ngày"}
                           </span>
@@ -598,10 +590,8 @@ function CopyFromBranch({
                               difference is visible before the copy, rather than
                               discovered by a job that assigns somewhere else. */}
                           {r.dropoff && <span className="text-slate-500"> → chỉ {r.dropoff}</span>}
-                          {dup && <span className="text-slate-500"> · đã có</span>}
                         </span>
-                      );
-                    })}
+                    ))}
                   </span>
                 </button>
               </li>
@@ -629,7 +619,7 @@ function CopyFromBranch({
  * way in" would be a second set of those, and they would drift.
  */
 export function BranchEditor({
-  pickupName, dropoffName, rules, extraLines = [], drivers, onDone, onRemoved, onCancel,
+  pickupName, dropoffName, rules, extraLines = [], drivers, onDone, onRemoved, onStale, onCancel,
 }: {
   pickupName: string;
   dropoffName: string;
@@ -650,6 +640,7 @@ export function BranchEditor({
    * the config browser, which dismisses nothing.
    */
   onRemoved?: () => void;
+  onStale: () => void;
   onCancel: () => void;
 }) {
   /**
@@ -665,6 +656,10 @@ export function BranchEditor({
       .sort((x, y) => (toMin(x.start) - toMin(y.start)) || x.row! - y.row!)
   );
   const [lines, setLines] = useState<Line[]>(initial);
+  const snapshot = (line: Line): ConfigRowSnapshot => ({
+    driver: line.driver, start: line.start, end: line.end, dropoff: line.dropoff,
+  });
+  const expectedRows = useRef(new Map(initial.map((line) => [line.key, snapshot(line)])));
   const [pendingDeletes, setPendingDeletes] = useState<Line[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -702,9 +697,7 @@ export function BranchEditor({
 
   const patch = (i: number, v: Partial<Line>) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...v } : l)));
-  // A line added by hand inherits the BRANCH's destination — which is what every
-  // added line used to get, so this is the unchanged path. Only a copied line
-  // brings a scope of its own.
+  // New lines inherit the destination of the branch being edited.
   const addLine = () =>
     setLines((ls) => [...ls, { key: newLineKey(), driver: "", start: "", end: "", dropoff: dropoffName }]);
   const dropLine = (key: string) => {
@@ -773,13 +766,18 @@ export function BranchEditor({
 
     setBusy(true);
     let written = 0;
+    let relocated = 0;
     try {
       const post = async (url: string, body: unknown) => {
         const res = await fetch(url, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         const j = await res.json().catch(() => ({}));
-        if (!res.ok || !j.ok) throw new Error(j.error || `Lỗi ${res.status}`);
+        if (!res.ok || !j.ok) {
+          const error = new Error(j.error || `Lỗi ${res.status}`) as Error & { code?: string };
+          error.code = j.code;
+          throw error;
+        }
         return j;
       };
       // Sequential: a failure part way then leaves a clear picture rather than an
@@ -788,11 +786,14 @@ export function BranchEditor({
       for (const l of resolved) {
         if (!changed(l)) continue;
         if (l.row) {
-          await post("/api/config/complete-row", {
+          const res = await post("/api/config/complete-row", {
             row: l.row, pickup_name: pickupName, driver_name: l.driver,
             shift_start: l.start, shift_end: l.end, dropoff_name: l.dropoff,
             copy_from_row: l.copyFromRow,
+            expected_row: expectedRows.current.get(l.key),
           });
+          if (typeof res.row === "number") l.row = res.row;
+          if (res.moved) relocated++;
         } else {
           const res = await post("/api/config/add-rule", {
             pickup_name: pickupName, dropoff_name: l.dropoff,
@@ -808,6 +809,7 @@ export function BranchEditor({
         // signature still matches on a later pass — otherwise a name typed as
         // "nam" and saved as "D001 - Nguyễn Văn Nam" reads as changed again.
         const done = { ...l };
+        expectedRows.current.set(done.key, snapshot(done));
         setLines((ls) => ls.map((x) => (x.key === done.key ? { ...x, row: done.row, driver: done.driver } : x)));
         setCommitted((c) => ({ ...c, [done.key]: sig(done) }));
         written++;
@@ -815,16 +817,28 @@ export function BranchEditor({
       // Finish updates first; descending deletes preserve pending row addresses.
       const removed = [...pendingDeletes].sort((a, b) => b.row! - a.row!);
       for (const l of removed) {
-        await post("/api/config/delete-row", { row: l.row, pickup_name: pickupName });
-        setPendingDeletes((prev) => prev.filter((x) => x.key !== l.key).map((x) => x.row! > l.row! ? { ...x, row: x.row! - 1 } : x));
-        setLines((prev) => prev.map((x) => x.row && x.row > l.row! ? { ...x, row: x.row - 1 } : x));
+        const res = await post("/api/config/delete-row", {
+          row: l.row, pickup_name: pickupName, expected_row: expectedRows.current.get(l.key),
+        });
+        const removedRow = typeof res.row === "number" ? res.row : l.row!;
+        if (res.moved) relocated++;
+        expectedRows.current.delete(l.key);
+        setPendingDeletes((prev) => prev.filter((x) => x.key !== l.key).map((x) => x.row! > removedRow ? { ...x, row: x.row! - 1 } : x));
+        setLines((prev) => prev.map((x) => x.row && x.row > removedRow ? { ...x, row: x.row - 1 } : x));
         written++;
       }
-      toast.success(written ? `Đã lưu ${written} dòng — ${pickupName}` : "Không có thay đổi nào");
+      toast.success(written
+        ? `Đã lưu ${written} dòng — ${pickupName}${relocated ? ` (đã tìm lại ${relocated} dòng bị dời)` : ""}`
+        : "Không có thay đổi nào");
       if (removed.length) (onRemoved ?? onDone)();
       else onDone();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      if ((e as Error & { code?: string }).code === "CONFIG_ROW_CHANGED") {
+        toast.warning(written ? `Đã lưu ${written} dòng. ${msg}` : msg);
+        onStale();
+        return;
+      }
       // Say what landed. Without it the supervisor cannot tell a total failure
       // from a partial one, and the obvious recovery — press Lưu again — was the
       // move that used to duplicate rules.
@@ -854,22 +868,13 @@ export function BranchEditor({
       <CopyFromBranch
         open={copyOpen}
         panelId={copyPanelId}
-        existingKeys={lines.map((l) => copyKey(l.driver, l.start, l.end, l.dropoff))}
-        targetDropoff={dropoffName}
         onClose={() => { setCopyOpen(false); copyBtnRef.current?.focus(); }}
         onCopy={(copied) => {
-          let touched: string[] = [];
-          setLines((ls) => {
-            const next = applyCopiedLines(ls, copied, dropoffName);
-            touched = next.touched;
-            return next.lines;
-          });
-          setJustAdded(new Set(touched));
-          toast.success(
-            touched.length
-              ? `Đã copy ${touched.length} ca vào form — bấm Lưu để ghi`
-              : "Các ca này đã có trong form",
-          );
+          const next = applyCopiedLines(lines, copied, dropoffName);
+          setLines(next.lines);
+          setPendingDeletes((prev) => [...prev, ...next.removed]);
+          setJustAdded(new Set(next.touched));
+          toast.success(`Đã thay ca trong form bằng ${copied.length} ca — bấm Lưu để ghi`);
         }}
       />
       {pendingDeletes.length > 0 && <div className="text-xs text-slate-600">Sẽ xoá {pendingDeletes.length} dòng khi bấm Lưu.</div>}
@@ -994,6 +999,7 @@ function UnfinishedRow({
           onCancel={() => setOpen(false)}
           onDone={() => { setOpen(false); onSaved(); }}
           onRemoved={() => { setOpen(false); onSaved(); }}
+          onStale={() => { setOpen(false); onSaved(); }}
         />
       )}
     </div>
@@ -1135,6 +1141,7 @@ function GapRow({
           onCancel={() => setOpen(false)}
           onDone={() => { setOpen(false); onSaved(`g:${g.customer_id}|${g.dropoff_name ?? ""}|${g.at}`); }}
           onRemoved={() => { setOpen(false); onSaved(); }}
+          onStale={() => { setOpen(false); onSaved(); }}
         />
       )}
     </div>

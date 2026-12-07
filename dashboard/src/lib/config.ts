@@ -36,18 +36,11 @@ const readGen = readConfigGen;
 // the engine from two Vercel projects makes cold starts more frequent, so that download
 // is the cost this closes. Mirrors the two-tier cache leave-config.ts already has.
 //
-// Keyed by gen AND date — both in the key, not compared after the read:
-//   gen  — a Refresh moves every instance to a NEW key, so the old blob is orphaned
-//          rather than overwritten. There is no window where the stamp reads "new" but
-//          the payload is still the old one.
-//   date — vnIsSunday() selects a different tab, so a Saturday blob served on Sunday
-//          would assign every job from the wrong sheet, silently, all day.
-//
-// The TTL only reaps orphans (each Refresh strands the previous key). It is never the
-// freshness mechanism — that is the gen stamp, deliberately, after a clock-based cache
-// was measured at an 87% miss rate.
+// One shared payload, replaced on refresh instead of retaining every generation.
+// Metadata inside the value prevents a new generation, day or parser from accepting
+// the previous payload. The TTL is only cleanup; metadata decides freshness.
 const L2_TTL_S = 48 * 60 * 60;
-//   version — the `v11` below is NOT decoration. This blob is PARSED config, so a change to
+//   version — the version below is NOT decoration. This blob is PARSED config, so a change to
 //          how it is parsed (a renamed column, a new field) leaves every server reading a
 //          blob built by the old code until someone presses Refresh. That is exactly how
 //          the "Driver" column fix shipped and did nothing: correct code, stale parse.
@@ -59,7 +52,13 @@ const L2_TTL_S = 48 * 60 * 60;
 //          exactly what happened on 2026-08-31: two fixes to this wording shipped
 //          and neither reached the screen. Hence the audit inputs now ride the blob
 //          and the sentences are rebuilt on every load, cached or not.
-const l2Key = (gen: string, date: string) => `config:v11:${gen}:${date}`;
+const L2_KEY = "config:parsed";
+const L2_VERSION = 12;
+// A parse started before Refresh must not overwrite the refreshed shared payload.
+export const CONFIG_CACHE_WRITE_SCRIPT = `-- config-cache-write-v1
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("SET", KEYS[2], ARGV[2], "EX", ARGV[3])
+return 1`;
 
 
 let cachedConfig: Config | null = null;
@@ -281,10 +280,10 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
     const redis = getRedis();
     if (redis) {
       try {
-        const hit = await redis.get<{ mappings: Mapping[]; unfinished?: UnfinishedConfigRow[]; gaps?: CoverageGap[]; overlaps?: ShiftOverlap[]; branchRules?: Record<string, BranchRule[]>; parsedAt?: string; unresolved?: UnresolvedRows; names?: [string, string][] }>(l2Key(gen, today));
+        const hit = await redis.get<{ version: number; gen: string; day: string; mappings: Mapping[]; unfinished?: UnfinishedConfigRow[]; gaps?: CoverageGap[]; overlaps?: ShiftOverlap[]; branchRules?: Record<string, BranchRule[]>; parsedAt?: string; unresolved?: UnresolvedRows; names?: [string, string][] }>(L2_KEY);
         // Same zero-length suspicion as the sheet path below: never adopt an empty
         // mapping, whatever it came from.
-        if (hit && Array.isArray(hit.mappings) && hit.mappings.length > 0) {
+        if (hit?.version === L2_VERSION && hit.gen === gen && hit.day === today && Array.isArray(hit.mappings) && hit.mappings.length > 0) {
           // Overlaps are READ from the blob, never recomputed here: deriving them
           // needs the sheet rows, which the cached mappings deliberately do not
           // carry. A blob written before this feature simply has none, and the
@@ -405,6 +404,7 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
       auditRows.push({
         customer_id,
         driver_id,
+        smart_driver_id,
         first_name_last_name: driverName,
         shift_start: thisRule.start,
         shift_end: thisRule.end,
@@ -483,7 +483,7 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
       console.error("Coverage-gap resolve skipped:", e);
     }
 
-    // Two fixed rules live at the same minute for one branch. Derived on every
+    // Two routing rules live at the same minute for one branch. Derived on every
     // parse rather than recorded at runtime the way a gap is: unlike a hole, an
     // overlap is fully visible in the sheet, so nothing has to fall into it
     // first. It used to be reported only as a sentence in the sheet-alarm
@@ -521,11 +521,11 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
     // Write-behind, strictly AFTER the zero-mappings guard above. That ordering is the
     // whole safety story: a bad or partial parse cached here would poison every instance
     // on both deployments, where today it only poisons the one that fetched it.
-    if (gen !== null) {
+    if (gen !== null && today === vnDate()) {
       const redis = getRedis();
       if (redis) {
         try {
-          await redis.set(l2Key(gen, today), { mappings, unfinished: isWeekday ? stillNeeded : [], gaps: isWeekday ? gaps : [], overlaps, branchRules, parsedAt, unresolved, names: [...nameByCustomer] }, { ex: L2_TTL_S });
+          await redis.eval(CONFIG_CACHE_WRITE_SCRIPT, [GEN_KEY, L2_KEY], [gen, JSON.stringify({ version: L2_VERSION, gen, day: today, mappings, unfinished: isWeekday ? stillNeeded : [], gaps: isWeekday ? gaps : [], overlaps, branchRules, parsedAt, unresolved, names: [...nameByCustomer] }), String(L2_TTL_S)]);
         } catch { /* best-effort; the sheet is always the fallback */ }
       }
     }

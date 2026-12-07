@@ -2,6 +2,7 @@ import type { Config, Driver, FailedJob, Job, LogEntry, LogLevel, Mapping, Picku
 import { getDrivers, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
 import { publishSnapshot } from "./day-snapshot";
 import { getDueTomorrowJobs } from "./scheduled-dispatch";
+import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL } from "./schedule-job";
 import { sendZaloMessage } from "./zalo";
 import { PSC_TINH_LABEL } from "./psc-config";
@@ -43,13 +44,23 @@ const DUPLICATE_REJECT_REASON =
 const DUPLICATE_EXEMPT_LABELS = [PSC_TINH_LABEL, PSC_RETURN_LABEL];
 
 // Grace before a still-unstarted pickup is flagged overdue on the dashboard —
-// measured from scheduled_delivery_ts (ASAP) or the window start (windowed).
+// measured from scheduled_delivery_ts for ASAP pickups.
 // The dashboard "Cần xử lý" panel surfaces everything past this mark.
 const PICKUP_OVERDUE_MIN = 90;
+// Windowed pickups warn and notify five minutes after the window ends.
+const WINDOW_LATE_MIN = 5;
+// The other half of the same clock: once the sample IS collected, how long it may
+// ride before the delivery is flagged. Measured from the pickup's own completion
+// stamp — the moment the sample went into the car — not from the job's schedule,
+// because that is the number a lab actually cares about.
+//
+// The pickup gate stops watching a job the instant collection opens, so until this
+// existed a sample collected at 09:00 and still undelivered at 14:00 appeared
+// nowhere: the pickup was no longer late and the job was not yet finished.
+const DELIVERY_OVERDUE_MIN = 90;
 // Higher escalation mark: once a pickup is this many minutes past its expected
 // start and STILL unstarted, a one-time Zalo alert is pushed to the supervisor
-// group (see alertLateJobs). Kept well above PICKUP_OVERDUE_MIN so the push is a
-// real "this is badly stuck" signal, not a duplicate of the dashboard warning.
+// group (see alertLateJobs). Windowed pickups use WINDOW_LATE_MIN instead.
 const LATE_ALERT_MIN = 120;
 // Hour after which the Zalo escalation stops for the day. The dashboard warning is
 // NOT affected — a supervisor still looking at the screen should still see the row;
@@ -58,7 +69,7 @@ const LATE_ALERT_MIN = 120;
 // 21:30, the same shape of rule as NOTE_RELEASE_CUTOFF_MIN (19:30) in job-filters:
 // the engine runs until 22:00, but nobody is going to dispatch a driver in the last
 // half hour, so a ping then is a notification with no action behind it. Combined
-// with the 07:00 clock floor and the two-hour mark, escalations live in 09:00-21:30.
+// with the 07:00 clock floor, ASAP escalations live in 09:00-21:30.
 const LATE_ALERT_CUTOFF_MIN = 21 * 60 + 30;
 
 /** True while a late pickup may still raise a Zalo push. Exported for
@@ -76,9 +87,8 @@ const ROLLOVER_BUDGET_MS = 25_000;
 // yesterday's leftovers, which rolloverUnfinishedJobs re-dates to 00:00:00) would
 // otherwise arrive at dawn already hours past the mark and alert on a driver who
 // has not started work yet — a warning nobody can act on, which trains staff to
-// ignore the panel. Both clocks (ASAP anchor and window start) are floored here,
-// so the earliest a pickup can be flagged is 07:00 + PICKUP_OVERDUE_MIN (08:30),
-// and the earliest Zalo escalation is 07:00 + LATE_ALERT_MIN (09:00).
+// ignore the panel. Pickup anchors are floored here; ASAP warnings start at
+// 08:30 and pushes at 09:00, while windowed pickups can notify from 07:05.
 const PICKUP_CLOCK_START = "07:00:00";
 // The same moment as it is shown to staff, on the dashboard badge and in the Zalo
 // alert, whenever a job's clock was floored to it.
@@ -138,7 +148,7 @@ export function invalidateStartLocCache(): void {
 
 // Returns Map<"pickup_id:dropoff_id", blocking_job_id> for assigned jobs today
 // where the pickup stop is not yet completed/rejected and window is not >1h away.
-function buildActiveRouteMap(jobs: any[]): Map<string, number> {
+export function buildActiveRouteMap(jobs: any[]): Map<string, number> {
   const result = new Map<string, number>();
 
   // Current VN time in minutes-since-midnight
@@ -154,6 +164,7 @@ function buildActiveRouteMap(jobs: any[]): Map<string, number> {
   for (const job of jobs) {
     if (job.job_status_id === 7 || job.job_status_id === 3) continue;
     if (rejectProxyId && job.delivery_driver_id === rejectProxyId) continue;
+    if (isDuplicateExemptJob(job)) continue;
     // Via-legs are supplementary pickups (intentional double-coverage) — they must not
     // block a location's own request, so keep them out of the active-route map.
     if ((job.labels ?? []).includes(PSC_VIA_LABEL)) continue;
@@ -198,6 +209,13 @@ function hasPlanAttached(job: any): boolean {
   return job.last_assigned_plan_id != null || (Array.isArray(job.plans) && job.plans.length > 0);
 }
 
+// Fixed-schedule jobs from /api/schedule-job may intentionally share a route.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function isDuplicateExemptJob(job: any): boolean {
+  return (job.labels ?? []).some((label: string) =>
+    label === SCHEDULE_JOB_LABEL || DUPLICATE_EXEMPT_LABELS.includes(label));
+}
+
 /**
  * True for jobs the engine treats as internal transport or plan-generated work
  * rather than an ad-hoc client request:
@@ -226,6 +244,68 @@ export function isInternalOrPlanJob(job: any): boolean {
 }
 
 
+/** Driver name straight off the job's embedded `driver` object — Cartrack returns
+ *  it fully populated on every assigned job (incl. offline / no-GPS drivers), so no
+ *  driver-list fetch is needed to resolve it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function driverNameOf(job: any): string | null {
+  const d = job.driver;
+  return d ? `${d.first_name ?? ""} ${d.last_name ?? ""}`.trim() || null : null;
+}
+
+/**
+ * The delivery half of the late clock: a sample that was collected DELIVERY_OVERDUE_MIN
+ * ago and is still not delivered. Called for every job whose pickup has been touched,
+ * so it owns those jobs entirely — the pickup rules never see them again.
+ *
+ * NONE of the pickup suppressions apply here, deliberately. Those exist to avoid
+ * crying wolf about a driver who has not REACHED a pickup yet — still finishing
+ * another job, still in transit. A collected sample is late whatever else the driver
+ * is doing: collecting at four more clinics before the lab run is precisely the
+ * pattern that leaves a sample riding around for three hours, so suppressing on
+ * "driver is busy" would mute the case worth reporting.
+ *
+ * The two things that DO stop it: the driver has reached the dropoff (arrival or
+ * unloading stamped — they are there, the rest is queueing at the lab counter), and
+ * the dropoff being finished or rejected. `now` is passed in so one cycle's warnings
+ * all share a clock.
+ */
+function deliveryWarning(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  job: any, pickup: any, stops: any[], driverId: string, now: number,
+): PickupWarning | null {
+  const dropoff = stops.find((s: any) => s.stop_type_id === 2 || s.stop_type_id === 3);
+  if (!dropoff) return null;
+  if (dropoff.activity_arrived_ts || dropoff.activity_started_ts || dropoff.activity_completed_ts) return null;
+  if (isCompletedOrRejectedStop(dropoff.stop_status_id ?? 0)) return null;
+
+  // Completion is the honest anchor — that is when the sample went into the car.
+  // The fallback covers a driver who opens the collection and never closes it: the
+  // pickup gate has already let that job go, so without it the job would fall
+  // between the two clocks and be watched by neither.
+  const collectedTs: string | null =
+    pickup.activity_completed_ts ?? pickup.activity_arrived_ts ?? pickup.activity_started_ts ?? null;
+  const collected = parseVnActivityTs(collectedTs);
+  if (!collected) return null;
+
+  const elapsedMin = Math.floor((now - collected.getTime()) / 60000);
+  if (elapsedMin < DELIVERY_OVERDUE_MIN) return null;
+
+  return {
+    job_id: job.job_id,
+    reference_number: job.reference_number ?? null,
+    pickup_customer_name: pickup.customer_name ?? null,
+    dropoff_customer_name: dropoff.customer_name ?? null,
+    driver_id: driverId,
+    driver_name: driverNameOf(job),
+    reason: "delivery_overdue",
+    // Past the grace, matching what minutes_late means on a late pickup — the two
+    // are shown in the same badge and must not be measured differently.
+    minutes_late: elapsedMin - DELIVERY_OVERDUE_MIN,
+    pickup_completed_ts: collectedTs,
+  };
+}
+
 /**
  * `dayJobs` must carry BOTH today's open (status 4) and COMPLETED (status 5) jobs.
  * Only the open ones can produce a warning — the loop below skips anything that
@@ -242,8 +322,7 @@ export function computePickupWarnings(
   const THIRTY_MIN_MS  = 30 * 60 * 1000;
   const FIFTEEN_MIN_MS = 15 * 60 * 1000;
   // Overdue grace before a still-unstarted pickup is flagged late — measured from
-  // scheduled_delivery_ts for ASAP pickups, or from the window start (time_from)
-  // for windowed pickups, either one floored at PICKUP_CLOCK_START. Module const
+  // scheduled_delivery_ts for ASAP pickups, floored at PICKUP_CLOCK_START. Module const
   // so alertLateJobs can reconstruct the true
   // elapsed minutes from a warning's minutes_late (which is measured past this mark).
   const OVERDUE_MIN = PICKUP_OVERDUE_MIN;
@@ -339,9 +418,19 @@ export function computePickupWarnings(
     // status 2 IS driver-initiated (all 11 status-2 stops in that payload carry
     // activity_started_ts), so widening would be safe on this evidence. It buys
     // nothing over the stamps, and a status is the field that lags.
-    if (pickup.activity_started_ts || pickup.activity_arrived_ts || pickup.activity_completed_ts) continue;
-    // Guard: skip if stop is already completed or rejected
-    if (isCompletedOrRejectedStop(pickup.stop_status_id ?? 0)) continue;
+    //
+    // A TOUCHED pickup is not the end of the job's story, it is the handover: the
+    // sample is now in the driver's hands and the delivery clock takes over. That
+    // branch owns every remaining check for these jobs, so the pickup rules below
+    // never see them.
+    if (
+      pickup.activity_started_ts || pickup.activity_arrived_ts || pickup.activity_completed_ts ||
+      isCompletedOrRejectedStop(pickup.stop_status_id ?? 0)
+    ) {
+      const late = deliveryWarning(job, pickup, stops, driverId, now);
+      if (late) warnings.push(late);
+      continue;
+    }
 
     const hasWindow =
       Array.isArray(pickup.delivery_windows) && pickup.delivery_windows.length > 0;
@@ -371,21 +460,21 @@ export function computePickupWarnings(
         };
       }
     } else {
-      // Case 2 (delivery window): warn once the pickup is OVERDUE_MIN past the
-      // window START (time_from) and still hasn't started — mirrors the ASAP
-      // clock, which starts at the earliest expected pickup time.
+      // Case 2: the promised pickup window has ended. Use its start only when
+      // Cartrack supplies no end time.
       const timeFrom: string | undefined = pickup.delivery_windows[0]?.time_from;
       if (!timeFrom) continue;
-      const windowStart = parsePickupWindowTime(timeFrom, today);
-      if (!windowStart || isNaN(windowStart.getTime())) continue;
-      const elapsed = now - Math.max(windowStart.getTime(), clockStartMs);
-      if (elapsed < OVERDUE_MS) continue;
+      const timeTo: string | undefined = pickup.delivery_windows[0]?.time_to;
+      const windowEnd = parsePickupWindowTime(timeTo || timeFrom, today);
+      if (!windowEnd || isNaN(windowEnd.getTime())) continue;
+      const elapsed = now - Math.max(windowEnd.getTime(), clockStartMs);
+      if (elapsed < WINDOW_LATE_MIN * 60_000) continue;
       reason = "overdue";
       extra = {
-        minutes_late: Math.floor(elapsed / 60000) - OVERDUE_MIN,
+        minutes_late: Math.floor(elapsed / 60000) - WINDOW_LATE_MIN,
         window_time_from: timeFrom,
-        window_time_to: pickup.delivery_windows[0]?.time_to,
-        ...(windowStart.getTime() < clockStartMs ? { clock_from: CLOCK_START_HHMM } : {}),
+        window_time_to: timeTo,
+        ...(windowEnd.getTime() < clockStartMs ? { clock_from: CLOCK_START_HHMM } : {}),
       };
     }
 
@@ -395,21 +484,15 @@ export function computePickupWarnings(
     const inProgressIds = driverInProgressStopIds.get(driverId);
     const busyElsewhere =
       inProgressIds && [...inProgressIds].some((id) => id !== pickup.stop_id);
-    if (busyElsewhere) continue;
+    if (!hasWindow && busyElsewhere) continue;
 
     // Skip if driver completed any stop within the last 30 min — they may
     // still be in transit to this pickup after finishing their previous job.
     // Depends on `dayJobs` including status-5 jobs; see the lookup build above.
     const lastCompleted = driverLastCompletedMs.get(driverId) ?? 0;
-    if (lastCompleted && now - lastCompleted < THIRTY_MIN_MS) continue;
+    if (!hasWindow && lastCompleted && now - lastCompleted < THIRTY_MIN_MS) continue;
 
-    // Driver name straight off the job's embedded `driver` object — Cartrack returns
-    // it fully populated on every assigned job (incl. offline / no-GPS drivers), so no
-    // driver-list fetch is needed to resolve the name here.
-    const driver = job.driver;
-    const driverName = driver
-      ? `${driver.first_name ?? ""} ${driver.last_name ?? ""}`.trim() || null
-      : null;
+    const driverName = driverNameOf(job);
 
     const dropoff = stops.find((s: any) => s.stop_type_id === 2);
 
@@ -463,9 +546,7 @@ export function isStaleWindow(
  * scheduledDeliveryTs (midnight), kept that way because the via-leg and return
  * dedup indexes are built on it. So we ask Cartrack for the real one.
  *
- * Gated to warnings that have already crossed LATE_ALERT_MIN — the only ones
- * that can cost a Zalo push, and the band a mis-dated window lands in
- * immediately. Genuine warnings below that mark never pay for a fetch. Anything
+ * Every windowed warning can now cost a Zalo push, so check it immediately. Anything
  * that fails to resolve is KEPT: a missed suppression is a noisy alert, a wrong
  * one is a pickup nobody is told about.
  */
@@ -475,7 +556,7 @@ async function dropStaleWindowWarnings(
   env: Env,
 ): Promise<PickupWarning[]> {
   const suspects = warnings.filter(
-    (w) => w.window_time_from && (w.minutes_late ?? 0) + PICKUP_OVERDUE_MIN >= LATE_ALERT_MIN,
+    (w) => w.window_time_from,
   );
   if (suspects.length === 0) return warnings;
 
@@ -522,22 +603,20 @@ async function dropStaleWindowWarnings(
 
 /**
  * Push a one-time Zalo alert to the supervisor group for any pickup that is now
- * LATE_ALERT_MIN (2 hours) past its expected start and still hasn't been picked
- * up. Piggybacks on the same admin group bot that receives leave submissions
+ * LATE_ALERT_MIN (2 hours) past its expected start, or WINDOW_LATE_MIN past its
+ * window end, and still hasn't been picked up. Uses the admin group bot
  * (ZALO_ADMIN_BOT_TOKEN / ZALO_ADMIN_CHAT_ID — see /api/nghi-phep).
  *
  * Reuses the already-computed overdue warnings, so every suppression there
- * (driver busy elsewhere, just finished a nearby stop, internal/plan/Diag-location
- * jobs excluded) applies to the alert too — we only escalate genuinely stuck
- * customer pickups. A warning's minutes_late is measured PAST PICKUP_OVERDUE_MIN,
- * so true elapsed = minutes_late + PICKUP_OVERDUE_MIN.
+ * (internal/plan/Diag-location jobs excluded) applies to the alert too. ASAP
+ * pickups also retain the busy-driver and recent-completion suppressions.
  *
  * "Once per job" is enforced by an NX Redis claim (claimLateAlert, 24h TTL): the
  * first cycle to see a job cross the mark sends and claims; later cycles skip it,
  * so a job that stays stuck never re-pings. Prod-only — a UAT cycle must never
  * spam the real supervisor group.
  */
-async function alertLateJobs(
+export async function alertLateJobs(
   warnings: PickupWarning[],
   env: Env,
   log: (msg: string, level?: LogLevel) => void,
@@ -554,25 +633,34 @@ async function alertLateJobs(
   if (!botToken || !chatId) return;
 
   for (const w of warnings) {
-    if (w.reason !== "overdue") continue;
-    const elapsedMin = (w.minutes_late ?? 0) + PICKUP_OVERDUE_MIN;
-    if (elapsedMin < LATE_ALERT_MIN) continue;
+    const isDelivery = w.reason === "delivery_overdue";
+    if (w.reason !== "overdue" && !isDelivery) continue;
+    const isWindow = !isDelivery && !!w.window_time_from;
+    const graceMin = isDelivery ? DELIVERY_OVERDUE_MIN : isWindow ? WINDOW_LATE_MIN : PICKUP_OVERDUE_MIN;
+    const elapsedMin = (w.minutes_late ?? 0) + graceMin;
+    if (elapsedMin < (isWindow ? WINDOW_LATE_MIN : LATE_ALERT_MIN)) continue;
 
     // Claim before sending: guarantees a single ping even if two cycles overlap.
     // A transient send failure forfeits this job's alert (it still shows on the
     // dashboard) — acceptable to keep the "exactly once" guarantee simple.
-    if (!(await claimLateAlert(w.job_id, env))) continue;
+    //
+    // The two clocks claim SEPARATELY: one job can be late to collect and then,
+    // once collected, late to deliver, and a shared key would let the first ping
+    // swallow the second. Pickup keeps the bare key it has always used, so claims
+    // already sitting in Redis still mean what they meant.
+    if (!(await claimLateAlert(w.job_id, env, undefined, isDelivery ? "delivery" : ""))) continue;
 
-    // Only the pickup matters here — the alert is about a sample that hasn't been
-    // collected, so the dropoff is noise. placeLabel drops the account/district
-    // codes Cartrack prefixes onto client rows ("21362 - CChi - QL22 - PS315 QL22"
-    // → "PS315 QL22"), which is the part staff actually recognise.
-    const place = w.pickup_customer_name ? placeLabel(w.pickup_customer_name) : "N/A";
+    // The place the supervisor needs to picture: where the sample is stuck WAITING
+    // for a pickup, where it is HEADED for a delivery. placeLabel drops the
+    // account/district codes Cartrack prefixes onto client rows ("21362 - CChi -
+    // QL22 - PS315 QL22" → "PS315 QL22"), which is the part staff recognise.
+    const placeName = isDelivery ? w.dropoff_customer_name : w.pickup_customer_name;
+    const place = placeName ? placeLabel(placeName) : "N/A";
     // Precise elapsed, promoted to the header so severity reads at a glance:
     // "2h30" / "2h" (clock form, no "phút" suffix — texty in a scan-first alert).
     const h = Math.floor(elapsedMin / 60);
     const m = elapsedMin % 60;
-    const dur = `${h}h${m ? String(m).padStart(2, "0") : ""}`;
+    const dur = h ? `${h}h${m ? String(m).padStart(2, "0") : ""}` : `${m} phút`;
     // Reference time rides in the header parenthetical rather than its own line, so
     // the supervisor sees the lateness AND what it's measured against in one glance:
     // a delivery window ("khung giờ") for windowed pickups, else the job's creation
@@ -580,7 +668,10 @@ async function alertLateJobs(
     // front (hhmmVn needs a date prefix these lack).
     const win5 = (s?: string) => (s ? s.slice(0, 5) : null);
     let ref: string | null = null;
-    if (w.clock_from) {
+    if (isDelivery) {
+      const at = hhmmVn(w.pickup_completed_ts ?? null);
+      if (at) ref = `lấy lúc ${at}`;
+    } else if (w.clock_from) {
       // Clock was floored to the start of the working day — say so, rather than
       // naming a window or creation time the elapsed figure is NOT measured from.
       ref = `tính từ ${w.clock_from}`;
@@ -595,8 +686,8 @@ async function alertLateJobs(
     // job chips use. Zalo auto-links a bare URL, so no parse_mode is needed, and
     // the supervisor taps straight through instead of copying the id into a search.
     const text = [
-      `⚠️ Trễ lấy mẫu ~${dur}${ref ? ` (${ref})` : ""}`,
-      place,
+      `⚠️ Trễ ${isDelivery ? "giao mẫu" : "lấy mẫu"} ~${dur}${ref ? ` (${ref})` : ""}`,
+      isDelivery ? `→ ${place}` : place,
       `Tài xế ${w.driver_name ? stripDriverCode(w.driver_name) : "chưa rõ tên"}`,
       `https://fleetweb-vn.cartrack.com/delivery/map?job=${w.job_id}`,
     ].join("\n");
@@ -1068,7 +1159,7 @@ async function repairBlankReleaseTimes(
  *
  * Blank release times are repaired first — see repairBlankReleaseTimes.
  */
-async function releaseDueProxyJobs(
+export async function releaseDueProxyJobs(
   dateVn: string,
   env: Env,
   log: (msg: string, level?: LogLevel) => void,
@@ -1097,6 +1188,7 @@ async function releaseDueProxyJobs(
         releasedIds.push(job.job_id);
         const parkedUntil = job.send_to_driver_at ?? vnTimestamp(repaired.get(job.job_id)!);
         log(`Job ${job.job_id} - RELEASED from proxy driver (was parked until ${parkedUntil}) | ${relRoute}`, "INFO");
+        await remindScheduledPickup(job, env, log);
       } else {
         log(`Job ${job.job_id} - Release failed (HTTP ${status}) | ${relRoute}`, "WARN");
       }
@@ -1727,7 +1819,7 @@ export async function autoAssignCycle(
           branchRules: config?.branchRules ?? undefined,
         }),
         // The escalation belongs on this path too, or it stays half-broken in the
-        // same shape: a pickup crossing two hours during a quiet spell would wait
+        // same shape: a pickup crossing its alert threshold during a quiet spell would wait
         // for unrelated work before anyone was told. claimLateAlert still makes it
         // once-per-job, and isLateAlertHour keeps it out of the night.
         alertLateJobs(quietWarnings, env, log).catch((e) =>
@@ -1929,14 +2021,12 @@ export async function autoAssignCycle(
   // a window, the route resolves through the normal positive path.
   for (const hj of jobs) {
     if (onlyJobIds?.has(hj.job_id)) continue;            // override-forced jobs aren't held
+    if (isDuplicateExemptJob(hj)) continue;
     if (!jobHasNotes(hj, new Date(), safeNotes) || isNoteApproved(hj)) continue;
     if (hj.stops?.find((s) => s.stop_type_id === 1)?.delivery_windows?.[0]?.time_from) continue; // windowed → parked, not held
     const pid = getCustomerIdFromJob(hj);
     const did = hj.stops?.find((s) => s.stop_type_id === 2)?.customer_id ?? null;
     if (!pid || !did) continue;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const labels: string[] = (hj as any).labels ?? [];
-    if (labels.some((l) => DUPLICATE_EXEMPT_LABELS.includes(l))) continue;
     const key = `${pid}:${did}`;
     if (!activeRouteMap.has(key)) activeRouteMap.set(key, -hj.job_id);  // negative = held → skip, not reject
   }
@@ -2012,7 +2102,7 @@ export async function autoAssignCycle(
           const preview = previewFixedDriver(config, job, customerId, leaveEntries, dropoffId);
           heldJobs.push({
             job_id: jobId,
-            customer: jobCustomerName ?? customerId ?? "—",
+            customer: route,
             note: getJobNoteText(job),
             ...(preview
               ? {
@@ -2037,10 +2127,7 @@ export async function autoAssignCycle(
     }
 
     // ── Duplicate check: assign to proxy driver then JSONRPC-reject ──────────
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const jobLabels: string[] = (job as any).labels ?? [];
-    const isDuplicateExempt = jobLabels.some((l) => DUPLICATE_EXEMPT_LABELS.includes(l));
-    const routeKey = dropoffId && !isDuplicateExempt ? `${customerId}:${dropoffId}` : null;
+    const routeKey = dropoffId && !isDuplicateExemptJob(job) ? `${customerId}:${dropoffId}` : null;
     const blockingJobId = routeKey ? activeRouteMap.get(routeKey) : undefined;
     if (blockingJobId != null && Math.abs(blockingJobId) !== jobId) {
       if (blockingJobId < 0) {
@@ -2347,7 +2434,7 @@ export async function autoAssignCycle(
 
         const top        = withGoong[0];
         const driverName = `${top.d.first_name} ${top.d.last_name}`.trim();
-        const rankStr    = withGoong.slice(0, 3)
+        const rankStr    = withGoong
           .map((x, i) => `${i + 1}. ${x.d.first_name} ${x.d.last_name} (${x.distLabel})`)
           .join(" | ");
         if (smartMapping.alt_drop_off_id) {
@@ -2412,7 +2499,7 @@ export async function autoAssignCycle(
             }
             if (apiStatus === 200) {
               const tag = attempt > 0 ? `[#${attempt + 1}] ` : "";
-              const who = subFor ? `${ctName || targetId} (sub for ${subFor})` : rankStr;
+              const who = subFor ? `${ctName || targetId} (sub for ${subFor}) | ${rankStr}` : rankStr;
               log(`Job ${jobId} - SMART ${tag}: ${who}${noteTag} | ${route}`, "OK");
               assigned = true;
               break;
@@ -2772,7 +2859,7 @@ export async function autoAssignCycle(
         branchRules: published?.branchRules ?? undefined,
       }),
       // Piggyback a one-time supervisor Zalo alert on the same overdue set for the
-      // worst cases (2h+ unstarted pickups). Never throws the cycle: fire-and-log.
+      // overdue pickups. Never throws the cycle: fire-and-log.
       alertLateJobs(pickupWarnings, env, log).catch((e) =>
         log(`Late-alert push failed: ${e}`, "WARN"),
       ),

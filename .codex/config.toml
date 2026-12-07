@@ -1,0 +1,13 @@
+[mcp_servers.code-review-graph]
+command = 'C:\Users\NguyenThanhLong\AppData\Local\Programs\Python\Python313\python.exe'
+args = [
+    "-m",
+    "code_review_graph",
+    "serve",
+]
+
+[mcp_servers.code-review-graph.tools.semantic_search_nodes_tool]
+approval_mode = "approve"
+
+[mcp_servers.supabase]
+url = "https://mcp.supabase.com/mcp?features=account%2Cdocs%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cstorage"

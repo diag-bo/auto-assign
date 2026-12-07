@@ -129,10 +129,11 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") return bad("Body không hợp lệ");
-    const { driver_id, leave_from, timeLabel, subs, replace, mode, expectedSubs } = body as {
+    const { driver_id, leave_from, timeLabel, loai_nghi, subs, replace, mode, expectedSubs } = body as {
       driver_id?: string;
       leave_from?: string;
       timeLabel?: string | null;
+      loai_nghi?: string | null;
       subs?: { name?: string; from?: string | null; to?: string | null }[];
       replace?: boolean;
       mode?: "split";
@@ -153,7 +154,10 @@ export async function POST(req: NextRequest) {
       if (!name) return bad("Người thay chưa được chọn");
       const subId = idByName.get(name);
       if (!subId) return bad(`"${name}" không có trong tab Driver — chọn từ danh sách`);
-      if (subId === driver_id) return bad("Người thay trùng với tài xế đang nghỉ");
+      // Thay ca can be covered by the same driver: they keep both areas.
+      // The writer also matches loai_nghi against the actual sheet row.
+      if (subId === driver_id && loai_nghi !== THAY_CA_LABEL)
+        return bad("Người thay trùng với tài xế đang nghỉ");
       const from = (s.from ?? "").trim() || null;
       const to = (s.to ?? "").trim() || null;
       if ((from === null) !== (to === null)) return bad("Khung giờ thay phải đủ cả từ và đến");
@@ -175,7 +179,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const identity = { driver_id, leave_from, timeLabel: timeLabel ?? null };
+    const identity = { driver_id, leave_from, timeLabel: timeLabel ?? null, loai_nghi: loai_nghi ?? null };
     const split = mode === "split";
     let result: { row: number; warning?: string; rows?: number[]; created?: number };
     if (split) {

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { foldName, splitDriverNames, DRIVER_SEP } from "@/lib/driver-cell";
 import { displayDriverCell, splitDriverName } from "@/lib/driver-label";
 import { configFilterOptions, EMPTY_CONFIG_FILTERS, filterConfigRows } from "@/lib/config-filters";
+import type { ConfigTextOperator } from "@/lib/config-filters";
 import { BranchEditor, TimeSelect } from "./config-todo-panel";
 import { DriverCombobox } from "./driver-combobox";
 import { FilterMultiSelect } from "./filter-multi-select";
@@ -46,6 +47,40 @@ import type { BranchRule, ConfigDriver } from "@/lib/types";
  *  count below the box always states the true total, so the cap never hides that
  *  there is more. */
 const RENDER_CAP = 150;
+
+function ConfigTextFilter({
+  label, operator, value, onOperatorChange, onValueChange,
+}: {
+  label: string;
+  operator: ConfigTextOperator;
+  value: string;
+  onOperatorChange: (operator: ConfigTextOperator) => void;
+  onValueChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 gap-1.5">
+      <select
+        aria-label={`${label}: phép lọc`}
+        value={operator}
+        onChange={(event) => onOperatorChange(event.target.value as ConfigTextOperator)}
+        className="w-[136px] shrink-0 rounded border border-slate-300 bg-white px-1.5 py-1.5 text-xs text-slate-900 outline-none focus:ring-2 focus:ring-indigo-400/50"
+      >
+        <option value="contains">contains...</option>
+        <option value="not_contains">does not contain...</option>
+        <option value="is">is...</option>
+        <option value="is_not">is not...</option>
+      </select>
+      <input
+        type="text"
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        placeholder={`Nhập ${label.toLowerCase()}…`}
+        aria-label={`${label}: giá trị lọc`}
+        className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-400/50"
+      />
+    </div>
+  );
+}
 
 /** Accent-folded, split on spaces and punctuation. */
 const pieces = (s: string) => foldName(s).split(/[^a-z0-9]+/).filter(Boolean);
@@ -154,6 +189,9 @@ function rulesOf(rows: readonly ConfigRowView[]): BranchRule[] {
  * single-edit only, where a human is looking at the one row they mean.
  */
 const isWritable = (r: ConfigRowView) => r.pickup.trim().length > 0;
+const expectedRow = (r: ConfigRowView) => ({
+  driver: r.driver, start: r.start, end: r.end, dropoff: r.dropoff,
+});
 
 async function postJson(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -269,6 +307,7 @@ function BulkBar({
     return run("Đã đổi tài xế", targets, (r) =>
       postJson("/api/config/complete-row", {
         row: r.row, pickup_name: r.pickup, driver_name: cell,
+        expected_row: expectedRow(r),
       }).then(() => undefined),
     );
   };
@@ -281,6 +320,7 @@ function BulkBar({
       postJson("/api/config/complete-row", {
         row: r.row, pickup_name: r.pickup, driver_name: r.driver,
         shift_start: start, shift_end: end,
+        expected_row: expectedRow(r),
       }).then(() => undefined),
     );
   };
@@ -290,7 +330,7 @@ function BulkBar({
     // so descending order leaves the rows still to go untouched above the
     // cut. Ascending would walk into numbers that had all moved.
     run("Đã xoá", [...targets].sort((a, b) => b.row - a.row), (r) =>
-      postJson("/api/config/delete-row", { row: r.row, pickup_name: r.pickup }).then(() => undefined),
+      postJson("/api/config/delete-row", { row: r.row, pickup_name: r.pickup, expected_row: expectedRow(r) }).then(() => undefined),
     );
 
   return (
@@ -524,7 +564,8 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
   };
   const hasFilters = Boolean(
     filters.query.trim() || filters.drivers.length || filters.pickups.length ||
-    filters.pickupContains.trim() || filters.dropoffs.length || filters.dropoffContains.trim(),
+    filters.driverText.trim() || filters.pickupText.trim() ||
+    filters.dropoffs.length || filters.dropoffText.trim(),
   );
 
   return (
@@ -553,13 +594,22 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
         </div>
 
         <div className="grid grid-cols-1 gap-2 lg:grid-cols-3">
-          <FilterMultiSelect
-            label="Tài xế là một trong"
-            values={[...filters.drivers]}
-            options={driverOptions}
-            onChange={(values) => updateFilters({ ...filters, drivers: values })}
-            placeholder="Chọn tài xế…"
-          />
+          <div className="min-w-0 space-y-1.5">
+            <FilterMultiSelect
+              label="Tài xế là một trong"
+              values={[...filters.drivers]}
+              options={driverOptions}
+              onChange={(values) => updateFilters({ ...filters, drivers: values })}
+              placeholder="Chọn tài xế…"
+            />
+            <ConfigTextFilter
+              label="Tài xế"
+              operator={filters.driverOperator}
+              value={filters.driverText}
+              onOperatorChange={(operator) => updateFilters({ ...filters, driverOperator: operator })}
+              onValueChange={(value) => updateFilters({ ...filters, driverText: value })}
+            />
+          </div>
           <div className="min-w-0 space-y-1.5">
             <FilterMultiSelect
               label="Điểm lấy là một trong"
@@ -568,13 +618,12 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
               onChange={(values) => updateFilters({ ...filters, pickups: values })}
               placeholder="Chọn điểm lấy…"
             />
-            <input
-              type="text"
-              value={filters.pickupContains}
-              onChange={(e) => updateFilters({ ...filters, pickupContains: e.target.value })}
-              placeholder="Điểm lấy chứa chữ…"
-              aria-label="Điểm lấy chứa chữ"
-              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-400/50"
+            <ConfigTextFilter
+              label="Điểm lấy"
+              operator={filters.pickupOperator}
+              value={filters.pickupText}
+              onOperatorChange={(operator) => updateFilters({ ...filters, pickupOperator: operator })}
+              onValueChange={(value) => updateFilters({ ...filters, pickupText: value })}
             />
           </div>
           <div className="min-w-0 space-y-1.5">
@@ -585,13 +634,12 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
               onChange={(values) => updateFilters({ ...filters, dropoffs: values })}
               placeholder="Chọn điểm giao…"
             />
-            <input
-              type="text"
-              value={filters.dropoffContains}
-              onChange={(e) => updateFilters({ ...filters, dropoffContains: e.target.value })}
-              placeholder="Điểm giao chứa chữ…"
-              aria-label="Điểm giao chứa chữ"
-              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-400/50"
+            <ConfigTextFilter
+              label="Điểm giao"
+              operator={filters.dropoffOperator}
+              value={filters.dropoffText}
+              onOperatorChange={(operator) => updateFilters({ ...filters, dropoffOperator: operator })}
+              onValueChange={(value) => updateFilters({ ...filters, dropoffText: value })}
             />
           </div>
         </div>
@@ -743,6 +791,7 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
                           drivers={drivers}
                           onCancel={() => setEditing(null)}
                           onDone={() => { setEditing(null); void load(); }}
+                          onStale={() => { setEditing(null); void load(true); }}
                         />
                       </td>
                     </tr>

@@ -4,11 +4,15 @@
 // Get REST URL + token for BOTH databases from the Upstash console (each DB →
 // "REST API" tab) or the Vercel Storage tab, then run:
 //
+//   Easiest: put the four variables below in dashboard/.env.migrate.local (gitignored —
+//   this repo is public, never commit tokens) and run from dashboard/:
+//     node --env-file=.env.migrate.local scripts/migrate-redis.mjs "*" --exclude "day:*"
+//
 //   PowerShell:
-//     $env:SRC_REDIS_REST_URL="https://....upstash.io"
-//     $env:SRC_REDIS_REST_TOKEN="AX...."
-//     $env:DST_REDIS_REST_URL="https://....upstash.io"
-//     $env:DST_REDIS_REST_TOKEN="AX...."
+//     $env:SRC_REDIS_REST_URL="https://electric-pup-177946.upstash.io"
+//     $env:SRC_REDIS_REST_TOKEN="<token>"
+//     $env:DST_REDIS_REST_URL="https://whole-leech-134012.upstash.io"
+//     $env:DST_REDIS_REST_TOKEN="<token>"
 //     node scripts/migrate-redis.mjs
 //
 //   Optional: pass a key pattern to limit scope (default "*", i.e. everything), e.g.

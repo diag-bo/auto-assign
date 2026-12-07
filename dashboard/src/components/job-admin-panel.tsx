@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "sonner";
 import { JOB_STATUS } from "@/lib/job-filters";
-import { DIAG_LOCATIONS } from "@/lib/diag-locations";
+import { foldName } from "@/lib/driver-cell";
+import type { DropoffLocation } from "@/app/api/admin/change-dropoff/route";
 
 type Env = "prod" | "uat";
 
@@ -56,18 +57,43 @@ export function JobAdminPanel({ env }: { env: Env }) {
   const [completing, setCompleting] = useState(false);
   const [changing, setChanging] = useState(false);
 
-  // Change-dropoff PSC picker (scoped to the active job)
-  const [pscId, setPscId] = useState("");
-  const [pscName, setPscName] = useState("");
-  const [pscSearch, setPscSearch] = useState("");
-  const [showPscList, setShowPscList] = useState(false);
+  // Change-dropoff location picker (scoped to the active job)
+  const [locations, setLocations] = useState<DropoffLocation[]>([]);
+  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [locationsError, setLocationsError] = useState("");
+  const [locationsRetry, setLocationsRetry] = useState(0);
+  const [locationId, setLocationId] = useState("");
+  const [locationName, setLocationName] = useState("");
+  const [locationSearch, setLocationSearch] = useState("");
+  const [showLocationList, setShowLocationList] = useState(false);
 
-  const clearPsc = useCallback(() => {
-    setPscId("");
-    setPscName("");
-    setPscSearch("");
-    setShowPscList(false);
+  const clearLocation = useCallback(() => {
+    setLocationId("");
+    setLocationName("");
+    setLocationSearch("");
+    setShowLocationList(false);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLocations([]);
+    setLocationsLoading(true);
+    setLocationsError("");
+    async function loadLocations() {
+      try {
+        const res = await fetch(`/api/admin/change-dropoff?env=${env}`, { signal: controller.signal });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Không tải được danh sách địa điểm");
+        if (!controller.signal.aborted) setLocations(data.locations);
+      } catch {
+        if (!controller.signal.aborted) setLocationsError("Không tải được địa điểm. Vui lòng thử lại.");
+      } finally {
+        if (!controller.signal.aborted) setLocationsLoading(false);
+      }
+    }
+    loadLocations();
+    return () => controller.abort();
+  }, [env, locationsRetry]);
 
   // A looked-up job belongs to one environment — reset everything on env flip.
   useEffect(() => {
@@ -76,8 +102,8 @@ export function JobAdminPanel({ env }: { env: Env }) {
     setActiveId(null);
     setJob(null);
     setLookupError("");
-    clearPsc();
-  }, [env, clearPsc]);
+    clearLocation();
+  }, [env, clearLocation]);
 
   const setHitStatus = useCallback((id: number, statusId: number | null) => {
     setResults((prev) => prev.map((h) => (h.job_id === id ? { ...h, statusId } : h)));
@@ -110,7 +136,7 @@ export function JobAdminPanel({ env }: { env: Env }) {
   // Open / collapse a result row. Opening fetches its live details + guards.
   const openHit = useCallback(
     (id: number) => {
-      clearPsc();
+      clearLocation();
       if (activeId === id) {
         setActiveId(null);
         setJob(null);
@@ -121,7 +147,7 @@ export function JobAdminPanel({ env }: { env: Env }) {
       setJob(null);
       fetchJob(id);
     },
-    [activeId, clearPsc, fetchJob],
+    [activeId, clearLocation, fetchJob],
   );
 
   const runSearch = useCallback(async () => {
@@ -137,7 +163,7 @@ export function JobAdminPanel({ env }: { env: Env }) {
       if (/^\d+$/.test(q)) {
         const id = Number(q);
         setResults([{ job_id: id, label: `Job ${id}` }]);
-        clearPsc();
+        clearLocation();
         setActiveId(id);
         setJob(null);
         fetchJob(id);
@@ -152,7 +178,7 @@ export function JobAdminPanel({ env }: { env: Env }) {
     } finally {
       setSearching(false);
     }
-    // fetchJob/clearPsc omitted from deps — stable enough for this one-shot.
+    // fetchJob/clearLocation omitted from deps — stable enough for this one-shot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, env]);
 
@@ -182,8 +208,8 @@ export function JobAdminPanel({ env }: { env: Env }) {
   }, [job, env, setHitStatus]);
 
   const doChangeDropoff = useCallback(async () => {
-    if (!job || !pscId) return;
-    if (!window.confirm(`Đổi điểm giao của Job ${job.job_id}\nsang ${pscName}?`)) return;
+    if (!job || !locationId) return;
+    if (!window.confirm(`Đổi điểm giao của Job ${job.job_id}\nsang ${locationName}?`)) return;
     setChanging(true);
     try {
       const res = await fetch(`/api/admin/change-dropoff?env=${env}`, {
@@ -191,7 +217,7 @@ export function JobAdminPanel({ env }: { env: Env }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           job_id: job.job_id,
-          new_dropoff_customer_id: pscId,
+          new_dropoff_customer_id: locationId,
           job_status_id: job.job_status_id,
           pickup_stop_id: job.pickup?.stop_id,
           pickup_customer_id: job.pickup?.customer_id,
@@ -203,12 +229,12 @@ export function JobAdminPanel({ env }: { env: Env }) {
         toast.error(data.error ?? "Đổi điểm giao thất bại");
         return;
       }
-      const newName = data.dropoff_name ?? pscName;
+      const newName = data.dropoff_name ?? locationName;
       toast.success(`Đã đổi điểm giao Job ${job.job_id} → ${newName}`);
-      clearPsc();
+      clearLocation();
       setJob((prev) =>
         prev
-          ? { ...prev, dropoff: { stop_id: prev.dropoff?.stop_id ?? null, customer_id: pscId, customer_name: newName } }
+          ? { ...prev, dropoff: { stop_id: prev.dropoff?.stop_id ?? null, customer_id: locationId, customer_name: newName } }
           : prev,
       );
     } catch {
@@ -216,15 +242,15 @@ export function JobAdminPanel({ env }: { env: Env }) {
     } finally {
       setChanging(false);
     }
-  }, [job, pscId, pscName, env, clearPsc]);
+  }, [job, locationId, locationName, env, clearLocation]);
 
-  const filteredPscs = useMemo(() => {
-    const q = pscSearch.trim().toLowerCase();
-    if (!q || pscId) return DIAG_LOCATIONS;
-    return DIAG_LOCATIONS.filter(
-      (l) => l.name.toLowerCase().includes(q) || l.address.toLowerCase().includes(q),
-    );
-  }, [pscSearch, pscId]);
+  const filteredLocations = useMemo(() => {
+    const words = foldName(locationSearch).trim().split(/\s+/).filter(Boolean);
+    return locations.filter((l) => {
+      const text = foldName(`${l.customer_name} ${l.address_line_1 ?? ""} ${l.customer_id}`);
+      return words.every((word) => text.includes(word));
+    }).slice(0, 100);
+  }, [locationSearch, locations]);
 
   const statusId = job?.job_status_id ?? null;
   const isTerminal = statusId != null && TERMINAL.has(statusId);
@@ -347,51 +373,69 @@ export function JobAdminPanel({ env }: { env: Env }) {
                                     Giao Nhận Mẫu đã bắt đầu — đổi điểm giao sẽ thay đổi lộ trình giữa chuyến.
                                   </p>
                                 )}
-                                <div className="relative">
+                                <div className="relative" onBlur={(e) => {
+                                  if (!e.currentTarget.contains(e.relatedTarget)) setShowLocationList(false);
+                                }}>
                                   <input
                                     type="text"
-                                    value={pscSearch}
-                                    onChange={(e) => { setPscSearch(e.target.value); setPscId(""); setPscName(""); setShowPscList(true); }}
-                                    onFocus={() => setShowPscList(true)}
-                                    onBlur={() => setTimeout(() => setShowPscList(false), 150)}
-                                    placeholder="Đổi điểm giao → tìm PSC (VD: D001)…"
+                                    value={locationSearch}
+                                    onChange={(e) => { setLocationSearch(e.target.value); setLocationId(""); setLocationName(""); setShowLocationList(true); }}
+                                    onFocus={() => setShowLocationList(true)}
+                                    aria-label="Tìm điểm giao theo tên, địa chỉ hoặc mã địa điểm"
+                                    placeholder="Đổi điểm giao → tìm địa điểm…"
                                     className="w-full border border-slate-300 rounded-lg px-3 py-2 pr-8 text-sm focus:outline-none focus:ring-2 focus:ring-slate-400"
                                   />
-                                  {pscSearch && (
+                                  {locationSearch && (
                                     <button
                                       aria-label="Xoá điểm giao đã tìm"
                                       className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
-                                      onMouseDown={(e) => { e.preventDefault(); clearPsc(); }}
+                                      type="button"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={clearLocation}
                                     >
                                       ×
                                     </button>
                                   )}
-                                  {showPscList && !pscId && filteredPscs.length > 0 && (
+                                  {showLocationList && !locationId && filteredLocations.length > 0 && (
                                     <ul className="absolute z-10 w-full bg-white border border-slate-200 rounded-lg shadow-lg max-h-52 overflow-y-auto mt-1">
-                                      {filteredPscs.map((l) => (
-                                        <li
-                                          key={l.customer_id}
-                                          className="px-3 py-2 cursor-pointer hover:bg-indigo-50"
-                                          onMouseDown={() => {
-                                            setPscId(l.customer_id);
-                                            setPscName(l.name);
-                                            setPscSearch(l.name);
-                                            setShowPscList(false);
-                                          }}
-                                        >
-                                          <div className="text-sm font-medium text-slate-800">{l.name}</div>
-                                          <div className="text-xs text-slate-400 truncate">{l.address}</div>
+                                      {filteredLocations.map((l) => (
+                                        <li key={l.customer_id}>
+                                          <button
+                                            type="button"
+                                            className="w-full px-3 py-2 text-left hover:bg-indigo-50 focus-visible:bg-indigo-50"
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => {
+                                              setLocationId(l.customer_id);
+                                              setLocationName(l.customer_name);
+                                              setLocationSearch(l.customer_name);
+                                              setShowLocationList(false);
+                                            }}
+                                          >
+                                            <div className="text-sm font-medium text-slate-800">{l.customer_name}</div>
+                                            <div className="text-xs text-slate-400 truncate">{l.address_line_1}</div>
+                                          </button>
                                         </li>
                                       ))}
                                     </ul>
                                   )}
                                 </div>
+                                {locationsLoading && <p role="status" className="text-xs text-slate-500">Đang tải địa điểm…</p>}
+                                {locationsError && (
+                                  <p role="alert" className="text-xs text-red-600">
+                                    {locationsError} <button type="button" className="underline" onClick={() => setLocationsRetry((n) => n + 1)}>Thử lại</button>
+                                  </p>
+                                )}
+                                {showLocationList && !locationId && !locationsLoading && !locationsError && (
+                                  <p role="status" className="text-xs text-slate-500">
+                                    {filteredLocations.length === 0 ? "Không tìm thấy địa điểm." : filteredLocations.length === 100 ? "Hiển thị tối đa 100 địa điểm — gõ thêm để thu hẹp." : ""}
+                                  </p>
+                                )}
                                 <Button
                                   onClick={doChangeDropoff}
-                                  disabled={!pscId || changing}
+                                  disabled={!locationId || changing}
                                   className="w-full h-8 bg-indigo-600 hover:bg-indigo-700"
                                 >
-                                  {changing ? "Đang đổi…" : pscId ? `Đổi điểm giao → ${pscName}` : "Đổi điểm giao"}
+                                  {changing ? "Đang đổi…" : locationId ? `Đổi điểm giao → ${locationName}` : "Đổi điểm giao"}
                                 </Button>
                               </div>
                             </div>

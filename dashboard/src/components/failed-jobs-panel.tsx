@@ -103,25 +103,75 @@ function hhmmVn(iso: string): string {
 
 /** Reference time the "+N'" delay is counted from: the start of the working day
  *  for pickups whose own anchor fell before it (clock_from), else the
- *  delivery-window start (the "arrive-at" time) for windowed pickups, else the
+ *  delivery-window end for windowed pickups, else the
  *  job's creation time. `time` is
  *  the compact HH:mm shown next to the delay badge; `full` is the labelled form for
  *  the tooltip (carries the window's end time too). Window times are raw
  *  "HH:mm:ss+07:00" (slice HH:mm); create_ts is a Cartrack ts → HH:mm. */
 function refTime(w: PickupWarning): { time: string; full: string } | null {
+  // A late DELIVERY is counted from one thing only — when the sample was collected.
+  if (w.reason === "delivery_overdue") {
+    const m = w.pickup_completed_ts ? /[ T](\d{2}:\d{2})/.exec(w.pickup_completed_ts) : null;
+    return m ? { time: m[1], full: `Lấy mẫu lúc ${m[1]}` } : null;
+  }
   // A floored clock wins: the delay is counted from the start of the working day,
   // not from a window or creation time that fell before it.
   if (w.clock_from) return { time: w.clock_from, full: `Tính từ ${w.clock_from}` };
   if (w.window_time_from) {
     const from = w.window_time_from.slice(0, 5);
     const to = w.window_time_to?.slice(0, 5);
-    return { time: from, full: `Khung giờ ${from}${to ? `–${to}` : ""}` };
+    return { time: to || from, full: `Khung giờ ${from}${to ? `–${to}` : ""}` };
   }
   if (w.create_ts) {
     const m = /[ T](\d{2}:\d{2})/.exec(w.create_ts);
     if (m) return { time: m[1], full: `Tạo lúc ${m[1]}` };
   }
   return null;
+}
+
+/** One late row — the same shape for a late pickup and a late delivery, because
+ *  the reading is the same: which job, which route, since when, how late. Only
+ *  the section it sits under says which clock ran out. */
+function WarningRow({ w }: { w: PickupWarning }) {
+  const ref = refTime(w);
+  return (
+    <div className="px-2 py-1.5 hover:bg-slate-50">
+      <div className="flex items-center gap-2 min-w-0">
+        <a
+          href={`https://fleetweb-vn.cartrack.com/delivery/map?job=${w.job_id}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 font-mono font-semibold text-indigo-600 underline hover:text-indigo-800"
+        >
+          Job {w.job_id}
+        </a>
+        <span
+          className="min-w-0 flex-1 break-words md:truncate text-sm font-medium text-slate-800"
+          title={`${w.pickup_customer_name ?? "—"} → ${w.dropoff_customer_name ?? "—"}`}
+        >
+          {w.pickup_customer_name ?? "—"} <span className="text-slate-400">→</span> {w.dropoff_customer_name ?? "—"}
+        </span>
+        {/* Anchor time + delay read as one unit: "since HH:MM, +N' late". */}
+        {ref && (
+          <span
+            className="shrink-0 flex items-center gap-1 text-xs font-semibold tabular-nums text-slate-700 whitespace-nowrap"
+            title={ref.full}
+          >
+            <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden />
+            {ref.time}
+          </span>
+        )}
+        <span className="shrink-0 font-bold text-red-600 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 leading-none whitespace-nowrap">
+          {fmtLate(w.minutes_late ?? 0)}
+        </span>
+      </div>
+      {w.driver_name && (
+        <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5" title={w.driver_name}>
+          <DriverName full={w.driver_name} className="text-[11px] text-slate-500 break-words" />
+        </p>
+      )}
+    </div>
+  );
 }
 
 function FailedRow({
@@ -359,6 +409,12 @@ export function FailedJobsPanel({
   const uncoveredLeave = uncoveredLeaveCount(leaveToday, leaveTomorrow);
   const total = held.length + failed.length + warnings.length + scheduleErrors.length + uncoveredLeave;
 
+  // Two clocks, two sections. Both arrive in the same `warnings` list, so the
+  // tab's total above counts them together, as it should — each one is a job
+  // running late.
+  const lateDeliveries = warnings.filter((w) => w.reason === "delivery_overdue");
+  const latePickups = warnings.filter((w) => w.reason !== "delivery_overdue");
+
   // Group assign failures by reason in display-priority order.
   const byReason = new Map<FailedReason, FailedJob[]>();
   for (const job of failed) {
@@ -405,7 +461,7 @@ export function FailedJobsPanel({
                 thing on this tab that is getting worse while you read it. All
                 the rest waits on a person; this one waits on a driver who is
                 already late. ─────────────────────────────────────────────── */}
-            {warnings.length > 0 && (
+            {latePickups.length > 0 && (
               <div className="space-y-1.5">
                 {/* The rows below are a SNAPSHOT, recomputed once per cycle and
                     shown for up to 10 minutes (WARNINGS_MAX_AGE_MS). The header
@@ -415,55 +471,30 @@ export function FailedJobsPanel({
                     about a pickup already collected. Date them where they are. */}
                 <SectionHeader
                   label="Lấy mẫu chậm"
-                  count={warnings.length}
+                  count={latePickups.length}
                   tone="amber"
                   note={warningsAt ? `tính đến ${hhmmVn(warningsAt)}` : undefined}
                 />
                 <div className={listBox}>
-                  {warnings.map((w) => {
-                    const ref = refTime(w);
-                    return (
-                    <div
-                      key={w.job_id}
-                      className="px-2 py-1.5 hover:bg-slate-50"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <a
-                          href={`https://fleetweb-vn.cartrack.com/delivery/map?job=${w.job_id}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="shrink-0 font-mono font-semibold text-indigo-600 underline hover:text-indigo-800"
-                        >
-                          Job {w.job_id}
-                        </a>
-                        <span
-                          className="min-w-0 flex-1 break-words md:truncate text-sm font-medium text-slate-800"
-                          title={`${w.pickup_customer_name ?? "—"} → ${w.dropoff_customer_name ?? "—"}`}
-                        >
-                          {w.pickup_customer_name ?? "—"} <span className="text-slate-400">→</span> {w.dropoff_customer_name ?? "—"}
-                        </span>
-                        {/* Anchor time + delay read as one unit: "since HH:MM, +N' late". */}
-                        {ref && (
-                          <span
-                            className="shrink-0 flex items-center gap-1 text-xs font-semibold tabular-nums text-slate-700 whitespace-nowrap"
-                            title={ref.full}
-                          >
-                            <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden />
-                            {ref.time}
-                          </span>
-                        )}
-                        <span className="shrink-0 font-bold text-red-600 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 leading-none whitespace-nowrap">
-                          {fmtLate(w.minutes_late ?? 0)}
-                        </span>
-                      </div>
-                      {w.driver_name && (
-                        <p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5" title={w.driver_name}>
-                          <DriverName full={w.driver_name} className="text-[11px] text-slate-500 break-words" />
-                        </p>
-                      )}
-                    </div>
-                    );
-                  })}
+                  {latePickups.map((w) => <WarningRow key={w.job_id} w={w} />)}
+                </div>
+              </div>
+            )}
+
+            {/* ── Late deliveries ("Giao mẫu chậm") — collected, still riding.
+                A section of its own because it is a different question and a
+                different fix: not "who can go and collect this" but "where has
+                this driver got to". ──────────────────────────────────────── */}
+            {lateDeliveries.length > 0 && (
+              <div className="space-y-1.5">
+                <SectionHeader
+                  label="Giao mẫu chậm"
+                  count={lateDeliveries.length}
+                  tone="amber"
+                  note={warningsAt ? `tính đến ${hhmmVn(warningsAt)}` : undefined}
+                />
+                <div className={listBox}>
+                  {lateDeliveries.map((w) => <WarningRow key={w.job_id} w={w} />)}
                 </div>
               </div>
             )}

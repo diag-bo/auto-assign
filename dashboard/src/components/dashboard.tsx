@@ -9,6 +9,7 @@ import { ActivityLog } from "./activity-log";
 import { ScheduleListPanel } from "./schedule-list-panel";
 import { type HeldJob } from "./note-review-panel";
 import { JobAdminPanel } from "./job-admin-panel";
+import { BatchLookupPanel } from "./batch-lookup-panel";
 import { DistanceTab } from "./distance-tab";
 import { FailedJobsPanel, type ScheduleErrorRow } from "./failed-jobs-panel";
 import { LeaveStatusPanel } from "./leave-status-panel";
@@ -27,7 +28,7 @@ import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave
 import type { LeaveSuppression } from "@/lib/leave-suppression";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "admin" | "config" | "schedule" | "distance" | "tat" | "pay" | "locations";
+type RightTab = "attention" | "live" | "admin" | "batch" | "config" | "schedule" | "distance" | "tat" | "pay" | "locations";
 
 export function Dashboard() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -606,6 +607,9 @@ export function Dashboard() {
             <button onClick={() => setRightTab("admin")} className={tabBtn(rightTab === "admin")}>
               Quản trị công việc
             </button>
+            <button onClick={() => setRightTab("batch")} className={tabBtn(rightTab === "batch")}>
+              Tra cứu VID / Batch
+            </button>
             <button onClick={() => setRightTab("config")} className={tabBtn(rightTab === "config")}>
               Config
             </button>
@@ -707,6 +711,10 @@ export function Dashboard() {
             ) : rightTab === "admin" ? (
               <div className="h-[72vh] lg:h-full">
                 <JobAdminPanel env={env} />
+              </div>
+            ) : rightTab === "batch" ? (
+              <div className="h-[72vh] lg:h-full">
+                <BatchLookupPanel />
               </div>
             ) : rightTab === "tat" ? (
               <div className="h-[72vh] lg:h-full">
