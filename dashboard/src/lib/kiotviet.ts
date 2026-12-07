@@ -297,6 +297,64 @@ export async function getMonthToDateInvoices(
   });
 }
 
+export interface KiotProduct {
+  id: number;
+  code: string;       // LIPAN-001
+  name: string;
+  unit: string;
+  category: string;   // never trust it to mean "drug": real drugs sit under "Dụng cụ y tế"
+  activeElement: string;
+  content: string;     // strength as KiotViet records it: "50mg, 500mg"
+  packaging: string;   // "Hộp 2 vỉ x 7 viên"
+  onHand: number;
+  cost: number;       // KiotViet Cost = latest purchase price
+  basePrice: number;  // sale price
+  active: boolean;
+}
+
+/** Every product of the branch with its on-hand count — the list the KiotViet web UI's
+ *  Hàng hoá page reads. ~200 SKUs, two pages. */
+export async function listProducts(): Promise<KiotProduct[]> {
+  return withSession(async (token) => {
+    const out: KiotProduct[] = [];
+    for (let skip = 0; ; skip += 100) {
+      const res = await fetch(
+        `${INTERNAL_API_URL}/api/branchs/${BRANCH_ID}/masterproducts?format=json&Includes=ProductAttributes&ForSummaryRow=true`,
+        {
+          method: "POST",
+          headers: { ...kiotHeaders(token), "Content-Type": "application/json; charset=utf-8" },
+          body: JSON.stringify({
+            $inlinecount: "allpages", $format: "json", CategoryIds: "[]", AttributeFilter: "[]", BranchId: -1,
+            ProductTypes: "", IsImei: 2, IsFormulas: 2, IsActive: true, AllowSale: null, IsBatchExpireControl: 2,
+            ShelvesIds: "", TrademarkIds: "", StockoutDate: "alltime", CreatedDate: "alltime", supplierIds: "",
+            isNewFilter: true, $top: 100, Skip: skip, Take: 100, PageSize: 100, Page: skip / 100 + 1,
+          }),
+        }
+      );
+      await assertKiotOk(res);
+      const json = (await res.json()) as { Data?: Record<string, unknown>[] };
+      const rows = (json.Data ?? []).filter((d) => Number(d.Id) > 0);
+      out.push(
+        ...rows.map((d) => ({
+          id: Number(d.Id),
+          code: String(d.Code ?? ""),
+          name: String(d.FullName ?? d.Name ?? ""),
+          unit: String(d.Unit ?? ""),
+          category: String(d.CategoryName ?? ""),
+          activeElement: String(d.ActiveElement ?? ""),
+          content: ["", "NULL"].includes(String(d.Content ?? "").trim()) ? "" : String(d.Content),
+          packaging: String(d.PackagingSize ?? ""),
+          onHand: Number(d.OnHand ?? 0),
+          cost: Number(d.Cost ?? 0),
+          basePrice: Number(d.BasePrice ?? 0),
+          active: d.isActive !== false && d.IsActive !== false,
+        }))
+      );
+      if (rows.length < 100) return out;
+    }
+  });
+}
+
 /** Run a KiotViet call with a session token, logging in again once if it was refused. */
 async function withSession<T>(call: (token: string) => Promise<T>): Promise<T> {
   const sessionToken = await getSessionToken();
