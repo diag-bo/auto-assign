@@ -7,7 +7,7 @@ import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
 import { Button } from "@/components/ui/button";
-import { ServiceStatus } from "./stats-sidebar";
+import { serviceHeartbeat } from "./stats-sidebar";
 import { ActivityLog } from "./activity-log";
 import { ScheduleListPanel } from "./schedule-list-panel";
 import { type HeldJob } from "./note-review-panel";
@@ -45,6 +45,9 @@ import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
 type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
+
+/** 12px at ~1200px wide, 15px from ~1800px. */
+const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
 
 export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -690,17 +693,19 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
 
-  /** Main menu, on the dark header bar. Icons only from 2xl (1536px): below
-   *  that the labels alone fit the bar (supervisor's call, 2026-12-08). */
+  /** Main menu, on the dark header bar. Text and icons SCALE with the screen
+   *  (FLUID_TEXT, icons at 1.25em) instead of the icons being dropped below 2xl:
+   *  12px at ~1200px wide up to 15px at ~1800px (supervisor, 2026-12-08). Below
+   *  1200px the menu has a row of its own and wraps, so 12px is the floor. */
   const navBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
+    `min-h-9 px-[0.75em] ${FLUID_TEXT} font-semibold rounded transition-colors flex items-center gap-[0.4em] whitespace-nowrap [&>svg]:size-[1.25em] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
       active ? "bg-white text-slate-900" : "text-slate-300 hover:bg-slate-800 hover:text-white"
     }`;
   /** Sub-menus (Master Setup, Khoảng cách & Hiệu suất): the main menu's height,
    *  icon rule and focus ring; the active item wears the header bar's colour so
    *  it reads as a child of the dark menu above. */
   const tabBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors border flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
+    `min-h-9 px-[0.75em] ${FLUID_TEXT} font-semibold rounded transition-colors border flex items-center gap-[0.4em] whitespace-nowrap [&>svg]:size-[1.25em] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
       active
         ? "bg-slate-900 text-white border-slate-900"
         : "text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900"
@@ -717,6 +722,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const armUntilLabel = armUntil
     ? new Date(armUntil).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Ho_Chi_Minh" })
     : "22:00";
+  const beat = serviceHeartbeat({ mappingCount, pscRouteCount, lastChecked, deployments });
   const switchTitle = !statusKnown ? "Đang kiểm tra trạng thái tự động gán…"
     : isRunning ? `Tự động gán đang bật đến ${armUntilLabel} — bấm để tắt`
     : offInRunHours ? "Tự động gán đang TẮT trong giờ chạy (05:30–22:00) — job mới không được gán. Bấm để bật"
@@ -770,16 +776,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         {/* Wraps on a phone: the four controls are ~460px wide unwrapped and ran
             off the right edge of a 390px screen. The account name gives way first. */}
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-4 ml-auto">
-          {/* The engine as one unit: its heartbeat ("Cập nhật 13:48", the last
-              cycle) right beside its on/off switch, so "is it on and alive?" is
-              read in one place rather than across the whole bar. */}
+          {/* The engine as ONE control: the switch carries its own heartbeat (the
+              last cycle's time under BẬT/TẮT), so "is it on and alive?" is one
+              glance. A red dot flags a running engine that has stopped beating;
+              off, no beat is expected, so no dot. */}
           <div className="flex items-center gap-2">
-            <ServiceStatus
-              mappingCount={mappingCount}
-              pscRouteCount={pscRouteCount}
-              lastChecked={lastChecked}
-              deployments={deployments}
-            />
             {/* One pill switch — green "BẬT" knob right while running; red "TẮT"
                 knob left when held off during run hours; grey "TẮT" off overnight;
                 grey "…" until the first poll. Word + knob side carry the state, not
@@ -789,24 +790,26 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               role="switch"
               aria-checked={statusKnown ? isRunning : "mixed"}
               aria-busy={armBusy || undefined}
-              aria-label={`Tự động gán${statusKnown && isRunning ? `, đến ${armUntilLabel}` : offInRunHours ? ", đang tắt trong giờ chạy" : ""}`}
-              title={switchTitle}
+              aria-label={`Tự động gán${statusKnown && isRunning ? `, đến ${armUntilLabel}` : offInRunHours ? ", đang tắt trong giờ chạy" : ""}${beat.label ? `, chạy lúc ${beat.label}` : ""}${statusKnown && isRunning && !beat.fresh ? ", mất tín hiệu" : ""}`}
+              title={`${switchTitle}\n${beat.tooltip}`}
               disabled={!statusKnown || armBusy}
               onClick={() => toggleService(!isRunning)}
-              className={`relative h-9 w-[5.5rem] shrink-0 rounded-full border shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)] transition-colors motion-reduce:transition-none disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+              className={`relative h-9 w-[6.25rem] shrink-0 rounded-full border shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)] transition-colors motion-reduce:transition-none disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                 !statusKnown ? "border-slate-600 bg-slate-700"
                 : isRunning ? "border-emerald-500 bg-emerald-700 hover:bg-emerald-800"
                 : offInRunHours ? "border-red-400 bg-red-600 hover:bg-red-700"
                 : "border-slate-500 bg-slate-700 hover:bg-slate-600"}`}
             >
-              <span aria-hidden="true" className={`absolute inset-y-0 flex items-center text-xs font-bold tracking-wider ${
-                statusKnown && isRunning ? "left-3.5" : "right-3.5"} ${statusKnown && (isRunning || offInRunHours) ? "text-white" : "text-slate-200"}`}>
-                {!statusKnown ? "…" : isRunning ? "BẬT" : "TẮT"}
+              <span aria-hidden="true" className={`absolute inset-y-0 flex flex-col items-center justify-center leading-none ${
+                statusKnown && isRunning ? "left-3" : "right-3"} ${statusKnown && (isRunning || offInRunHours) ? "text-white" : "text-slate-200"}`}>
+                <span className="text-xs font-bold tracking-wider">{!statusKnown ? "…" : isRunning ? "BẬT" : "TẮT"}</span>
+                {beat.label && <span className="mt-0.5 text-[10px] font-medium tabular-nums opacity-80">{beat.label}</span>}
               </span>
+              {statusKnown && isRunning && !beat.fresh && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-red-500 ring-2 ring-slate-900 motion-safe:animate-pulse" />}
               <span
                 aria-hidden="true"
                 className={`absolute left-[3px] top-[3px] grid size-7 place-items-center rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.45)] transition-transform duration-200 ease-out motion-reduce:transition-none ${
-                  statusKnown && isRunning ? "translate-x-[3.25rem]" : "translate-x-0"}`}
+                  statusKnown && isRunning ? "translate-x-[4rem]" : "translate-x-0"}`}
               >
                 {armBusy || !statusKnown
                   ? <Loader2 className="size-4 text-slate-500 motion-safe:animate-spin" strokeWidth={2.5} />
