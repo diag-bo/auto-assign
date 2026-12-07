@@ -22,16 +22,22 @@ export async function sendZaloMessage(
   if (!botToken || !chatId) return false;
 
   const url = `https://bot-api.zaloplatforms.com/bot${botToken}/sendMessage`;
-  const post = (body: Record<string, unknown>) =>
-    fetch(url, {
+  // Zalo refuses with HTTP 200 and ok:false in the body (bot not in the group, …), so
+  // the status alone reported a refused message as sent. Its reason goes to the log.
+  const post = async (body: Record<string, unknown>): Promise<boolean> => {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    const json = await res.json().catch(() => null) as { ok?: boolean; error_code?: number; description?: string } | null;
+    if (res.ok && json?.ok === true) return true;
+    console.error(`[zalo] sendMessage refused for ${chatId}: HTTP ${res.status} ${json?.error_code ?? ""} ${json?.description ?? ""}`.trim());
+    return false;
+  };
 
   try {
-    const res = await post({ chat_id: chatId, text, ...(parseMode ? { parse_mode: parseMode } : {}) });
-    if (res.ok) return true;
+    if (await post({ chat_id: chatId, text, ...(parseMode ? { parse_mode: parseMode } : {}) })) return true;
 
     // A rejected parse_mode must not cost us the message: resend it unformatted so
     // the content still lands, just plainer. Only retries when formatting was the
@@ -39,8 +45,7 @@ export async function sendZaloMessage(
     // The markup has to come OUT for the retry — without parse_mode the server stops
     // consuming it and the reader would see literal "**" and "{green}".
     if (parseMode) {
-      const plain = await post({ chat_id: chatId, text: stripFormatting(text) });
-      return plain.ok;
+      return await post({ chat_id: chatId, text: stripFormatting(text) });
     }
     return false;
   } catch {
