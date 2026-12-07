@@ -3,6 +3,7 @@ import {
   getTimelineRoutes, getDrivers, getJobDetails, assignJobViaUpdate, type Env,
 } from "@/lib/cartrack";
 import { loadConfigFromSheets, isValidDriverId } from "@/lib/config";
+import { loadLeaveEntries, isDriverOnLeave } from "@/lib/leave-config";
 import { isCompletedOrRejectedStop, STOP_STATUS } from "@/lib/job-filters";
 import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { appendNhanViecLog } from "@/lib/sheets-writer";
@@ -147,8 +148,24 @@ export async function POST(req: NextRequest) {
     // Re-verify claimability server-side against the single job: pickup customer
     // must map to this driver's smart_driver_id AND pickup must still be open.
     // Targeted single-job lookup (getJobDetails) — cheap; the LIST uses JSON-RPC.
-    const customerIds = await customerIdsForDriver(driverId);
-    const details = await getJobDetails(jobId, env);
+    // A driver the engine treats as off right now cannot take a job back from the
+    // substitute covering them (34491206, 14/10: Khắc Huy claimed it off Thanh Duy,
+    // his sub for the day). Unreadable leave is not "no leave" — refuse rather than guess.
+    const [customerIds, details, leave] = await Promise.all([
+      customerIdsForDriver(driverId),
+      getJobDetails(jobId, env),
+      loadLeaveEntries().catch(() => null),
+    ]);
+    if (!leave) {
+      return NextResponse.json({ ok: false, error: "Không kiểm tra được lịch nghỉ. Vui lòng thử lại." }, { status: 503 });
+    }
+    const off = isDriverOnLeave(driverId, leave);
+    if (off.onLeave) {
+      return NextResponse.json(
+        { ok: false, error: `Bạn đang trong lịch nghỉ (${off.reason ?? "nghỉ"}) nên không nhận việc được.` },
+        { status: 403 }
+      );
+    }
     const job = details?.data as Job | undefined;
     if (!job || !job.job_id) {
       return NextResponse.json({ ok: false, error: "Không tìm thấy công việc." }, { status: 404 });
