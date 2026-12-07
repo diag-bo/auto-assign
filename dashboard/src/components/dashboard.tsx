@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
+import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, HatGlasses, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -751,7 +751,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 happened, so they are one menu entry with a sub-menu. */}
             <button aria-pressed={investigateActive} onClick={() => { if (!investigateActive) setRightTab("live"); }} className={navBtn(investigateActive)}
               title="Nhật ký chạy và tra cứu VID / Batch">
-              <Search aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Tra cứu
+              {/* Incognito hat + glasses = investigation. Shown at every width (the
+                  other menu icons appear only from 2xl): it is the cue that
+                  Nhật ký and VID / Batch live here. */}
+              <HatGlasses aria-hidden="true" className="block! size-4 shrink-0" strokeWidth={1.75} /> Tra cứu
             </button>
             <button aria-pressed={setupActive} onClick={() => { if (!setupActive) setRightTab("config"); }} className={navBtn(setupActive)}>
               <Settings2 aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Master Setup
