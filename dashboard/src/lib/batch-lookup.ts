@@ -51,6 +51,8 @@ export type BatchLookupResult = {
     batches: { code: string; status?: string; total_samples?: number; orders_in_batch: number; our_samples: string[];
       created: string | null; created_by?: string; destination?: string; transferred: string | null; completed: string | null }[];
     unbatched_samples: string[]; jobs: LookupJobRow[];
+    /** The booking that brought the samples to the PSC — see `findRequestJob`. */
+    request?: null | { job: LookupJobRow; client_code: string; psc: string; requested: string | null; landed: string | null; match: "reference" | "pickup" };
   };
 };
 type Emit = (kind: "doing" | "step", payload: { msg: string } | LookupStep) => void;
@@ -162,12 +164,54 @@ async function cartrackDay(day: string, signal: AbortSignal, field = "create_ts"
   try { return await promise; } catch (e) { if (daysCache.get(key) === entry) daysCache.delete(key); throw e; }
 }
 
-export function buildLookupTimeline(order: Order, samples: Sample[], batches: Batch[], jobs: LookupJob[]): LookupEvent[] {
+/** Walk-in visits have no booking behind them. */
+const WALKIN_CLIENT = "51222087";
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * The client's request that brought this visit's samples to the PSC: a Cartrack job naming
+ * the CLIENT CODE (`-<code>` in the reference, the rule /sales search-trips uses, or the code
+ * on the pickup stop's name) whose LAST stop is the PSC the visit was opened at and whose
+ * pickup is somewhere else. Of those, the one that reached the PSC closest to the visit
+ * opening, preferring one that reached it first (samples land, then the visit is made).
+ * Works only on jobs the lookup has already read, so it costs no call of its own.
+ */
+export function findRequestJob(jobs: LookupJob[], clientCode: string | undefined, psc: string | undefined, visitAt: number | null): { job: LookupJob; match: "reference" | "pickup" } | null {
+  if (!clientCode || clientCode === WALKIN_CLIENT || !psc || !/^D\d{3}$/.test(psc) || visitAt === null) return null;
+  const code = new RegExp(`(?<![0-9A-Za-z])${escapeRe(clientCode)}(?![0-9])`);
+  const atPsc = new RegExp(`(?<![A-Z0-9])${psc}(?![0-9])`);
+  const scored = jobs.flatMap(j => {
+    const pickup = j.stops.find(s => s.stop_type_id === 1), last = j.stops.at(-1);
+    if (!pickup || !last || pickup === last || trackingCodes(j).length) return [];
+    if (!atPsc.test(last.customer_name ?? "") || atPsc.test(pickup.customer_name ?? "")) return [];
+    const match = code.test(j.reference_number ?? "") ? "reference" as const : code.test(pickup.customer_name ?? "") ? "pickup" as const : null;
+    if (!match) return [];
+    const created = lookupTimestamp(j.create_ts);
+    if (created === null || created > visitAt + 6 * 60 * MINUTE || created < visitAt - 2 * DAY) return [];
+    const landed = lookupTimestamp(last.activity_arrived_ts ?? last.activity_completed_ts);
+    const cancelled = JOB_STATUS[j.job_status_id ?? 0] === "Đã huỷ";
+    // Lower is better: cancelled last, then landed-after-visit, then distance from the visit.
+    const gap = Math.abs((landed ?? created) - visitAt);
+    return [{ j, match, rank: [Number(cancelled), Number(landed === null || landed > visitAt + 30 * MINUTE), gap] }];
+  }).sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2]);
+  return scored.length ? { job: scored[0].j, match: scored[0].match } : null;
+}
+
+export function buildLookupTimeline(order: Order, samples: Sample[], batches: Batch[], jobs: LookupJob[], request?: LookupJob | null): LookupEvent[] {
   const events: (Omit<LookupEvent, "since_start_min" | "since_prev_min" | "time"> & { ms: number })[] = [];
   const add = (ts: string | undefined | null, source: LookupEvent["source"], label: string, who?: string | null, detail?: string | null, sample?: string, kind: "done" | "due" = "done", job_id?: number, stop_index?: number) => {
     const ms = lookupTimestamp(ts);
     if (ms !== null) events.push({ ms, source, label, who, detail, kind, job_id, stop_index, samples: sample ? [sample] : [] });
   };
+  if (request) {
+    // Labelled apart from the batch legs: "Pickup completed" / "Delivery completed" are
+    // what the phase table reads as the PSC → lab transport.
+    const last = request.stops.at(-1), pickup = request.stops.find(s => s.stop_type_id === 1);
+    add(request.create_ts, "Cartrack", "Sample requested · booking created", null, `${request.reference_number ?? request.job_id}`, undefined, "done", request.job_id);
+    add(request.assigned_ts, "Cartrack", "Request assigned to driver", driverName(request), undefined, undefined, "done", request.job_id);
+    if (pickup) add(pickup.activity_completed_ts, "Cartrack", `Request collected at ${pickup.customer_name || "client"}`, driverName(request), undefined, undefined, "done", request.job_id, request.stops.indexOf(pickup));
+    if (last) add(last.activity_arrived_ts ?? last.activity_completed_ts, "Cartrack", `Request arrived at PSC ${last.customer_name || ""}`.trim(), driverName(request), undefined, undefined, "done", request.job_id, request.stops.length - 1);
+  }
   add(order.created_at, "POS", "Visit / order created", order.created_by_employee_code, `${order.branch_code ?? ""} · ${order.order_test_details?.length ?? 0} tests`);
   for (const p of order.order_payment_details ?? []) add(p.created_at, "POS", `Payment ${p.status}`, null, p.payment_type);
   add(order.cancel_time, "POS", "Order cancelled", order.cancel_by, order.cancel_reason);
@@ -210,12 +254,15 @@ function durations(timeline: LookupEvent[]): BatchLookupResult["phases"] {
     const hits = timeline.filter(e => e.kind === "done" && e.label.startsWith(prefix));
     return lookupTimestamp((last ? hits.at(-1) : hits[0])?.time);
   };
+  const requested = at("Sample requested"), landed = at("Request arrived at PSC");
   const ordered = at("Visit"), collected = at("Sample collected"), batched = at("Batch B"), picked = at("Pickup completed"), delivered = at("Delivery completed", true), arrived = at("Sample arrived at lab"), received = at("Sample received", true);
   const rows: [string, number | null, number | null][] = [
+    ["Requested → arrived at PSC", requested, landed], ["Arrived at PSC → visit created", landed, ordered],
     ["Order → collected", ordered, collected], ["Collected → batched", collected, batched],
     ["Batched → driver pickup", batched, picked], ["Transport (pickup → drop-off)", picked, delivered],
     ["Drop-off → arrived in LIS", delivered, arrived], ["Arrived → last sample received", arrived, received],
     ["Collected → last sample received", collected, received], ["Order → last sample received", ordered, received],
+    ["Requested → last sample received", requested, received],
   ];
   const out = rows.filter((r): r is [string, number, number] => r[1] !== null && r[2] !== null).map(([label, a, b]) => ({ label, minutes: Math.round((b - a) / MINUTE * 10) / 10, breach: false }));
   const due = lookupTimestamp(timeline.find(e => e.kind === "due")?.time);
@@ -400,7 +447,23 @@ export async function lookupBatch(query: string, emit: Emit = () => {}, signal =
       out.driver_days.push({ driver: driverName(mine[0]), days: driverDays,
         jobs: [...jobs.values()].filter(j => j.delivery_driver_id === did).sort((a, b) => jobSpan(a)[0].localeCompare(jobSpan(b)[0])).map(j => jobRow(j, ours, codes)) });
     }
-    out.timeline = buildLookupTimeline(order, samples, confirmed, batchJobs);
+    // The client's booking that brought the samples to the PSC (Client Code + PSC). Reads
+    // the days already scanned; only when nothing matches is the day before added — one
+    // cached Cartrack day, the same scan the batch fallback above already makes.
+    const visitAt = lookupTimestamp(order.created_at) ?? start;
+    const landedPsc = /^D\d{3}$/.test(order.branch_code ?? "") ? order.branch_code : lg?.from_location;
+    let request = findRequestJob([...jobs.values()], out.summary.client?.code, landedPsc, visitAt);
+    if (!request && out.summary.client?.code && out.summary.client.code !== WALKIN_CLIENT) {
+      try { await scan(addDays(first, -1)); request = findRequestJob([...jobs.values()], out.summary.client.code, landedPsc, visitAt); }
+      catch { log("warning", "Could not read the day before to find the client's request"); }
+    }
+    if (request) {
+      const row = jobRow(request.job, new Set([request.job.job_id]), codes);
+      const last = row.stops.at(-1);
+      out.summary.request = { job: row, client_code: out.summary.client!.code!, psc: landedPsc!, requested: formatted(request.job.create_ts), landed: last?.arrived ?? last?.completed ?? null, match: request.match };
+      log("request", `Request ${row.reference} · ${row.stops.map(st => placeName(st.place)).join(" → ")}${request.match === "pickup" ? " (matched on the pickup name)" : ""}`);
+    } else if (out.summary.client?.code && out.summary.client.code !== WALKIN_CLIENT) log("request", `No Cartrack booking found for client ${out.summary.client.code} → ${landedPsc ?? "?"}`);
+    out.timeline = buildLookupTimeline(order, samples, confirmed, batchJobs, request?.job);
     out.phases = durations(out.timeline);
     log("timeline", `${out.timeline.length} events · ${batchJobs.length} delivery job(s) · days scanned: ${[...days].sort().join(", ")}`);
   } catch (e) {
