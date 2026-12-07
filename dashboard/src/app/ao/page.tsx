@@ -59,7 +59,7 @@ function OrderCard({ order, onCancel }: { order: Order; onCancel: (o: Order) => 
             Yêu cầu lúc {hm(order.create_ts) ?? "—"} · #{order.job_id}
           </p>
         </div>
-        <span className={`flex-none text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${TRIP_STATE_STYLE[state]}`}>
+        <span title={tripStateText(state, placeLabel(order.dropoff_name))} className={`flex-none max-w-[45%] truncate text-[11px] font-bold px-2.5 py-1 rounded-full ${TRIP_STATE_STYLE[state]}`}>
           {tripStateText(state, placeLabel(order.dropoff_name))}
         </span>
       </div>

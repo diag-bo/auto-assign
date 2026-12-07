@@ -413,10 +413,10 @@ function JobSheet({ job, onClose }: { job: Job; onClose: () => void }) {
         <div aria-hidden className="w-10 h-1 rounded-full bg-slate-200 mx-auto mt-1 mb-3.5" />
 
         <div className="flex items-center justify-between gap-2.5">
-          <p className="text-lg font-extrabold tracking-tight text-slate-800">
+          <p className="min-w-0 text-lg font-extrabold tracking-tight text-slate-800">
             {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-4 h-4 text-slate-500 mx-0.5 shrink-0" /> {placeLabel(d?.customer_name ?? "")}
           </p>
-          <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
+          <span title={stateText(state, destName)} className={`flex-none max-w-[45%] truncate text-[11px] font-bold px-2.5 py-1 rounded-full ${STATE_STYLE[state]}`}>
             {stateText(state, destName)}
           </span>
         </div>
@@ -519,7 +519,10 @@ function TripCard({ job, code, notes, onOpen, onCancel, onSendVia3pl, onChangeDr
               )}
             </div>
           </div>
-          <span className={`flex-none text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
+          {/* Capped and truncated: a client's registered name can be a whole sentence, and an
+              unbounded chip squeezed the route title to one word per line. The title already
+              names the destination, so the chip losing its tail loses nothing. */}
+          <span title={threePl ? undefined : stateText(state, destName)} className={`flex-none max-w-[45%] truncate text-[11px] font-bold px-2.5 py-1 rounded-full ${STATE_STYLE[state]}`}>
             {threePl ? "Đã gửi qua đối tác" : stateText(state, destName)}
           </span>
         </div>
