@@ -78,9 +78,12 @@ export const openLines = (lines: PostLine[]) => lines.filter((l) => isPublished(
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-/** One "- " line per slot: sent as Zalo markdown, each becomes a real bullet. */
-function slotList(open: PostLine[]): string {
-  return open.map((l) => `- ${displayArea(l.area)}\t${displayShift(l.shift)}${l.away ? " (cần người thay)" : ""}`).join("\n");
+/** One "- " line per slot: sent as Zalo markdown, each becomes a real bullet.
+ *  Drivers see every open slot the same way — each one needs a driver, so
+ *  "(cần người thay)" told them nothing. Admins still see it (`markAway`): to
+ *  điều phối, a slot opened by leave is a different job from an empty one. */
+function slotList(open: PostLine[], markAway = false): string {
+  return open.map((l) => `- ${displayArea(l.area)}\t${displayShift(l.shift)}${markAway && l.away ? " (cần người thay)" : ""}`).join("\n");
 }
 
 /** Wednesday 13:00 sends the DRAFT, Friday 13:00 the FINAL. */
@@ -102,11 +105,11 @@ export function weeklyPostText(date: string, lines: PostLine[], stage: Stage = "
     stage === "draft"
       ? `Team gửi lịch làm việc chủ nhật dự kiến ngày ${dmy(date)} (lịch chính thức gửi lúc 13:00 thứ Sáu)`
       : `Team gửi lịch làm việc chủ nhật chính thức ngày ${dmy(date)}`,
-    `Kiểm tra ca làm việc chủ nhật tương ứng trên link chấm công => Mục/Tab "Lịch CN" (Xem hình đính kèm)*`,
+    `Kiểm tra ca làm việc chủ nhật tương ứng trên link chấm công => Mục "Lịch Chủ Nhật" trong Tab "Chấm Công" (Xem hình đính kèm)*`,
   ];
   const slots = open.length
     ? [
-        `Hiện đang trống ${pad2(open.length)} vị trí (xem hình "Ca còn trống"), ai có thể làm thì bấm "Nhận ca" trong Tab "Lịch CN" (ai nhận trước sẽ được xếp ca):`,
+        `Hiện đang trống ${pad2(open.length)} vị trí (xem hình "Ca còn trống"), ai có thể làm thì bấm "Nhận ca" trong Mục "Lịch Chủ Nhật" trong Tab "Chấm Công" (ai nhận trước sẽ được xếp ca):`,
         slotList(open),
       ]
     : ["Lịch chủ nhật đã đủ người, cảm ơn cả nhà!"];
@@ -126,7 +129,7 @@ export function claimText(date: string, name: string, line: Pick<PostLine, "area
   const open = openLines(lines);
   const took = `✅ ${name} đã nhận ca ${displayArea(line.area)} ${displayShift(line.shift)} — Chủ nhật ${dmy(date).slice(0, 5)}.`;
   return open.length
-    ? `${took}\nCòn ${pad2(open.length)} vị trí trống:\n${slotList(open)}\nBấm "Nhận ca" trong Tab "Lịch CN": ${SUNDAY_TAB_URL}`
+    ? `${took}\nCòn ${pad2(open.length)} vị trí trống:\n${slotList(open)}\nBấm "Nhận ca" trong Mục "Lịch Chủ Nhật" trong Tab "Chấm Công": ${SUNDAY_TAB_URL}`
     : `${took}\nLịch chủ nhật đã đủ người 🎉`;
 }
 
@@ -139,5 +142,5 @@ export function adminAlertText(date: string, lines: PostLine[], next?: Stage): s
   const open = openLines(lines);
   if (!open.length) return null;
   const when = next ? ` — ${STAGE_LABEL[next].toLowerCase()} gửi tài xế lúc 13:00 ${POST_DAY[next]}` : "";
-  return `⚠️ Lịch CN ${dmy(date).slice(0, 5)} còn ${pad2(open.length)} vị trí chưa có người${when}:\n${slotList(open)}\nCần điều phối xếp người trong Lịch Chủ nhật.`;
+  return `⚠️ Lịch CN ${dmy(date).slice(0, 5)} còn ${pad2(open.length)} vị trí chưa có người${when}:\n${slotList(open, true)}\nCần điều phối xếp người trong Lịch Chủ nhật.`;
 }

@@ -88,7 +88,7 @@ function SegmentCard({ seg }: { seg: Segment }) {
             <div style={{ display: "flex" }}>
               <div style={{ display: "flex", width: COLS.n, paddingLeft: 14, color: "#9ca3af", fontSize: NOTE_FONT }}>{String(i + 1)}</div>
               <div style={{ display: "flex", width: COLS.name, paddingRight: 16, fontWeight: 700, color: open ? "#b91c1c" : "#111827" }}>
-                {!l.name ? "— Còn trống —" : l.away ? "Cần người thay" : l.name}
+                {!l.name || l.away ? "— Còn trống —" : l.name}
               </div>
               <div style={{ display: "flex", width: COLS.area, paddingRight: 16, color: "#374151" }}>{displayArea(l.area)}</div>
               <div style={{ display: "flex", width: COLS.shift, fontWeight: 700, color: "#111827", whiteSpace: "nowrap" }}>{displayShift(l.shift)}</div>
@@ -173,7 +173,7 @@ export async function renderOpenSlotsImage(date: string, lines: SundayLine[], st
   if (!open.length) return null;
   const title = "CA CÒN TRỐNG";
   const sub = `Chủ nhật ${dmy(date)} · ${open.length} vị trí · ${STAGE_LABEL[stage]}`;
-  const cta = `Bấm "Nhận ca" trong Tab "Lịch CN" — ai nhận trước sẽ được xếp ca`;
+  const cta = `Bấm "Nhận ca" trong Mục "Lịch Chủ Nhật" trong Tab "Chấm Công" — ai nhận trước sẽ được xếp ca`;
   const link = SUNDAY_TAB_URL.replace(/^https:\/\//, "");
   const fontList = await fonts([title, sub, cta, link, ...open.flatMap((l) => [displayArea(l.area), ...pscAddresses(l.area), displayShift(l.shift), l.note]), "0123456789"].join(" "));
 
