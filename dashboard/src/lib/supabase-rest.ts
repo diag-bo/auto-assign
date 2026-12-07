@@ -42,11 +42,31 @@ function checkHistoryDate(table: string, rows: Record<string, unknown>[]): void 
  * instead, which is what server-only config should always have been. SUPABASE_URL
  * is also the name misa-fetcher already uses for the same kind of sink.
  */
-function creds(): { url: string; key: string } | null {
+function creds(path = ""): { url: string; key: string } | null {
+  if (isPharmacyPath(path)) {
+    const url = process.env.PHARMACY_SUPABASE_URL;
+    const key = process.env.PHARMACY_SUPABASE_SERVICE_ROLE_KEY;
+    return url && key ? { url: url.replace(/\/$/, ""), key } : null;
+  }
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   return { url: url.replace(/\/$/, ""), key };
+}
+
+/**
+ * Diag Pharmacy lives in its OWN Supabase project (user, 2026-12-07). Every
+ * `pharmacy_*` table and view is routed there by name, through
+ * PHARMACY_SUPABASE_URL / PHARMACY_SUPABASE_SERVICE_ROLE_KEY, with NO fallback:
+ * a missing pharmacy key fails rather than writing pharmacy tables into the
+ * logistics project. Routing by name keeps every caller on the same sb* helpers.
+ */
+function isPharmacyPath(path: string): boolean {
+  return path.startsWith("pharmacy_");
+}
+
+export function missingPharmacySupabaseEnv(): string[] {
+  return ["PHARMACY_SUPABASE_URL", "PHARMACY_SUPABASE_SERVICE_ROLE_KEY"].filter((k) => !process.env[k]);
 }
 
 /** Which of the two required variables are missing. Exported so a caller can say
@@ -76,8 +96,10 @@ function headers(key: string, extra: Record<string, string> = {}): Record<string
 }
 
 async function request(path: string, init: RequestInit, timeout = REST_TIMEOUT_MS): Promise<Response> {
-  const c = creds();
-  if (!c) throw new Error("Supabase not configured (NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY)");
+  const c = creds(path);
+  if (!c) throw new Error(isPharmacyPath(path)
+    ? "Pharmacy Supabase not configured (PHARMACY_SUPABASE_URL / PHARMACY_SUPABASE_SERVICE_ROLE_KEY)"
+    : "Supabase not configured (NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY)");
 
   // PostgREST has no server-side statement timeout on the free tier, so a bad
   // query would otherwise hold a serverless invocation open until the platform

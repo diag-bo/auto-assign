@@ -1,4 +1,5 @@
-// Diag Pharmacy one-off loads. Run from dashboard/ with the service-role env:
+// Diag Pharmacy one-off loads, into the pharmacy's own Supabase project. Run from dashboard/
+// with PHARMACY_SUPABASE_URL + PHARMACY_SUPABASE_SERVICE_ROLE_KEY in .env.local:
 //   npx tsx --env-file=.env.local scripts/pharmacy-load.mts seed <seed.json> <stock-day>
 //       drugs, KiotViet SKUs, name map and prescription lines from the Sep–Nov buy-report
 //       export; the SKUs' on hand becomes <stock-day>'s opening stock.
@@ -6,7 +7,7 @@
 //       prescriptions for each VN day, straight from Labcenter (the cron's own code).
 import { readFileSync } from "node:fs";
 import { syncPrescriptions } from "../src/lib/pharmacy-sync";
-import { sbSelectAll, sbUpsert } from "../src/lib/supabase-rest";
+import { missingPharmacySupabaseEnv, sbSelectAll, sbUpsert } from "../src/lib/supabase-rest";
 import { addDays } from "../src/lib/time";
 
 // A local .env.local points Redis at a stub that is not running; nothing here needs
@@ -15,7 +16,7 @@ for (const k of ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL", "KV_REST_API_URL_2
 
 type Row = Record<string, unknown>;
 const [cmd, a, b] = process.argv.slice(2);
-
+if (missingPharmacySupabaseEnv().length) throw new Error(`missing ${missingPharmacySupabaseEnv().join(", ")}`);
 if (cmd === "seed") {
   const seed = JSON.parse(readFileSync(a, "utf8")) as { drugs: Row[]; skus: Row[]; rxmap: Row[]; lines: Row[] };
   await sbUpsert("pharmacy_drugs", seed.drugs, "drug_key");

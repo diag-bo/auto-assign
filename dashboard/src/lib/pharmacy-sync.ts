@@ -1,7 +1,7 @@
 import { listProducts } from "./kiotviet";
 import { receptionistFetch } from "./labcenter";
 import { sharedRedis } from "./redis";
-import { missingSupabaseEnv, sbPatch, sbUpsert } from "./supabase-rest";
+import { missingPharmacySupabaseEnv, sbPatch, sbUpsert } from "./supabase-rest";
 import { addDays, vnDate, vnHoursMinutes } from "./time";
 
 // ── Diag Pharmacy inventory: the morning refresh ─────────────────────────────
@@ -12,7 +12,8 @@ import { addDays, vnDate, vnHoursMinutes } from "./time";
 //   2. Yesterday's Labcenter prescriptions → pharmacy_rx_lines. A line written in a
 //      way never seen before, with no KiotViet SKU behind its vendor_sku, gets a
 //      'review' row in pharmacy_rx_map: until someone names its drug it counts as
-//      NOT filled. Tables and views: supabase/migrations/20261207090000_pharmacy_inventory.sql.
+//      NOT filled. Tables and views: supabase/pharmacy/migrations/20261207090000_pharmacy_inventory.sql,
+//      in the pharmacy's OWN Supabase project; supabase-rest routes every pharmacy_* table there.
 
 const RX_API = "https://api-bknd.labcenter.vn/api/v1/user/prescription-requests/";
 const WINDOW_START_MIN = 5 * 60;      // 05:00 VN — nothing is sold before the clinics open
@@ -100,7 +101,7 @@ export async function maybePharmacySync(now = new Date()): Promise<void> {
   const { hours, minutes } = vnHoursMinutes(now);
   const mins = hours * 60 + minutes;
   if (mins < WINDOW_START_MIN || mins >= WINDOW_END_MIN) return;
-  if (missingSupabaseEnv().length) return;
+  if (missingPharmacySupabaseEnv().length) return;
   const redis = sharedRedis();
   if (!redis) return;
   const today = vnDate(now);
