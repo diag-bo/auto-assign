@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { BUY_VAT_RATES, MARKUP_TIERS, priceFromQuote } from "@/lib/pharmacy-pricing";
 
-// /pharmacy/gia — buying price + VAT in, Finance's selling price out. Nothing is
+// /pharmacy/gia — buying price of ONE selling unit + VAT in (supervisor 2026-12-08: suppliers quote per selling unit), Finance's selling price out. Nothing is
 // fetched or saved: the rule lives in lib/pharmacy-pricing.ts.
 
 const input = "h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-base outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
@@ -36,11 +36,9 @@ export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onL
   const [price, setPrice] = useState("");
   const [includesVat, setIncludesVat] = useState<"no" | "yes" | "">("");
   const [vat, setVat] = useState(0.05);
-  const [units, setUnits] = useState("1");
 
-  const r = useMemo(() => includesVat ? priceFromQuote({ price: Number(price), includesVat: includesVat === "yes", vat, units: Number(units) || 0 }) : null,
-    [price, includesVat, vat, units]);
-  const n = Number(units) || 1;
+  const r = useMemo(() => includesVat ? priceFromQuote({ price: Number(price), includesVat: includesVat === "yes", vat, units: 1 }) : null,
+    [price, includesVat, vat]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -53,8 +51,8 @@ export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onL
 
       <main className="mx-auto grid max-w-4xl gap-4 p-3 sm:p-4 md:grid-cols-2 md:items-start">
         <section className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-4">
-          <label className="text-sm font-medium text-slate-700">Giá mua của nhà cung cấp (đ)
-            <input className={`${input} mt-1`} inputMode="numeric" autoFocus placeholder="179.400" value={grouped(price)} onChange={(e) => setPrice(digits(e.target.value))} />
+          <label className="text-sm font-medium text-slate-700">Giá mua 1 đơn vị bán (viên, gói, chai…) (đ)
+            <input className={`${input} mt-1`} inputMode="numeric" autoFocus placeholder="5.980" value={grouped(price)} onChange={(e) => setPrice(digits(e.target.value))} />
           </label>
 
           <div className="text-sm font-medium text-slate-700">
@@ -75,10 +73,6 @@ export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onL
             <p className="mt-1 text-xs font-normal text-slate-500">Thuốc thường 5%. Vật tư, dụng cụ y tế có thể 8% hoặc 10%.</p>
           </div>
 
-          <label className="text-sm font-medium text-slate-700">Giá mua trên cho bao nhiêu đơn vị bán (viên, gói, chai…)?
-            <input className={`${input} mt-1`} inputMode="numeric" value={units} onChange={(e) => setUnits(digits(e.target.value).slice(0, 5))} />
-            <span className="mt-1 block text-xs font-normal text-slate-500">1 nếu giá trên là cho 1 viên. Hộp 3 vỉ x 10 viên mà báo giá theo hộp thì nhập 30.</span>
-          </label>
         </section>
 
         <section aria-live="polite" className="rounded-lg border border-slate-200 bg-white p-4">
@@ -93,7 +87,6 @@ export function PharmacyPriceCalc({ user, onLogout }: { user: LabcenterUser; onL
                 <span className="text-3xl font-bold tabular-nums">{vnd(r.walkin)}</span>
                 <Button type="button" size="sm" variant="outline" onClick={() => void copy(r.walkin)}><Copy aria-hidden="true" /> Chép</Button>
               </p>
-              {n > 1 && <p className="mt-1 text-sm text-slate-700">Cả {n.toLocaleString("vi-VN")} đơn vị: <span className="font-semibold tabular-nums">{vnd(r.packWalkin)}</span></p>}
 
               {r.margin <= 0.005 && (
                 <p role="alert" className="mt-3 flex items-start gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
