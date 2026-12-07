@@ -7,7 +7,7 @@ import { NV_COOKIE, verifySession } from "@/lib/driver-session";
 import { CHAM_CONG_PREFIX } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, getChamCongIds, setChamCongIds, addChamCongId } from "@/lib/smart-log-kv";
 import { vnDate } from "@/lib/time";
-import { agreesWithCartrack, browserFix, CHAM_CONG_RADIUS_M, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
+import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftMidpoint, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
 import { sbSelect } from "@/lib/supabase-rest";
@@ -18,9 +18,8 @@ import { BO_RUNNERS } from "@/lib/pay";
  * /api/cham-cong/tap — one-button chấm công (PILOT, /cham-cong/tap).
  *
  * The driver comes from the Nhận Việc session only. The server decides the punch
- * (nextPunch), the place (the nearest allowed one within 200 m of the PHONE's position,
- * which the page reads at the tap and Cartrack's last fix must not contradict —
- * agreesWithCartrack) and completes the task on the spot. The first tap of the day
+ * (nextPunch), the place (the nearest allowed one within 200 m of the CARTRACK APP's
+ * last fix, which must be recent — isFreshFix) and completes the task on the spot. The first tap of the day
  * is the check-in — or a check-out when it comes after the middle of today's shift —
  * and every later one a check-out; the last one counts. A tap away from every allowed place,
  * or with no position at all, is REFUSED: nothing is created.
@@ -178,9 +177,9 @@ export async function GET(req: NextRequest) {
 }
 
 // ── POST { expect } — do the next punch, here and now ─────────────────────
-const NEED_LOCATION = "Chưa lấy được vị trí điện thoại. Vui lòng cho phép trang dùng vị trí, rồi thử lại.";
-// The app sends a fix only now and then; its refresh button sends one at once.
-const REFRESH_IN_APP = "Vui lòng bấm làm mới vị trí trong app Cartrack, rồi thử lại.";
+// The app sends a fix only now and then; opening it and its refresh button send one at
+// once. Every answer carrying `open_app` puts a "Mở app Cartrack" button on the page.
+const REFRESH_IN_APP = "Mở app Cartrack, bấm làm mới vị trí, rồi quay lại bấm lần nữa.";
 
 export async function POST(req: NextRequest) {
   const t0 = Date.now();
@@ -195,7 +194,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ...body, timings: ms }, { status });
   };
 
-  const body = (await req.json().catch(() => ({}))) as { expect?: NextPunch; fix?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { expect?: NextPunch };
   const { expect } = body;
 
   // Everything the tap needs, read at once: the wait is the slowest of them, not the sum.
@@ -218,19 +217,15 @@ export async function POST(req: NextRequest) {
     return reply({ error: `Bạn vừa ${last.type === "check-in" ? "vào ca" : "ra ca"} lúc ${hhmm(last.at)} — có thể ${next.type === "check-in" ? "vào ca" : "ra ca"} sau ${until}.`, next }, 409);
   }
 
-  const fix = browserFix(body.fix);
-  if (!fix) return reply({ reason: "no_position", error: NEED_LOCATION, next }, 409);
-  if (fix.accuracy_m > CHAM_CONG_RADIUS_M) {
-    return reply({ reason: "inaccurate", error: `Vị trí điện thoại chưa chính xác (±${Math.round(fix.accuracy_m)}m). Vui lòng đợi vài giây rồi thử lại.`, accuracy_m: Math.round(fix.accuracy_m), next }, 409);
-  }
-  // Cartrack unreadable = nothing to cross-check against; the tap goes on the phone's position.
-  const me = live?.find((d) => d.deliveryDriverId === driverId);
+  if (!live) return reply({ error: "Không đọc được vị trí từ Cartrack, vui lòng thử lại.", next }, 502);
+  const me = live.find((d) => d.deliveryDriverId === driverId);
   const pos = positionOf(me, now);
-  const cross = agreesWithCartrack(fix, pos);
-  const seen = { accuracy_m: Math.round(fix.accuracy_m), cartrack_m: cross.distance_m, position_age_s: pos.ok ? pos.age_s : null };
-  if (!cross.ok) {
-    return reply({ reason: "mismatch", error: `Vị trí điện thoại không khớp với app Cartrack. ${REFRESH_IN_APP}`, ...seen, next }, 409);
+  const seen = { position_age_s: pos.ok ? pos.age_s : null };
+  if (!isFreshFix(pos)) {
+    const ago = pos.ok && pos.age_s !== null ? ` (vị trí cuối cách đây ${Math.round(pos.age_s / 60)} phút)` : "";
+    return reply({ reason: pos.ok ? "stale_position" : "no_position", open_app: true, error: `App Cartrack chưa gửi vị trí mới${ago}. ${REFRESH_IN_APP}`, ...seen, next }, 409);
   }
+  const fix = pos.pos;
 
   let refs: PlaceRef[];
   if (next.action === "complete") {
@@ -257,8 +252,9 @@ export async function POST(req: NextRequest) {
     verdict = pickPlace(fix, [...known, ...looked.flat()]);
   }
   if (!verdict.near) {
-    const far = verdict.nearest ? ` Bạn đang cách ${verdict.nearest.name} khoảng ${verdict.distance_m}m.` : "";
-    return reply({ reason: "far", error: `Bạn chưa ở điểm chấm công.${far}`, nearest: verdict.nearest?.name ?? null, distance_m: verdict.distance_m, ...seen, next }, 409);
+    const far = verdict.nearest ? ` Theo app Cartrack, bạn đang cách ${verdict.nearest.name} khoảng ${verdict.distance_m}m.` : "";
+    // The fix can be a few minutes old: a driver who has just arrived refreshes it.
+    return reply({ reason: "far", open_app: true, error: `Bạn chưa ở điểm chấm công.${far} Nếu bạn đã tới nơi: ${REFRESH_IN_APP}`, nearest: verdict.nearest?.name ?? null, distance_m: verdict.distance_m, ...seen, next }, 409);
   }
 
   let jobId: number;
