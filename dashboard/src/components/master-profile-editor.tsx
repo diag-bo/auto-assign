@@ -59,6 +59,24 @@ export function MasterProfileEditor({ kind, id, initial, clients, linkedLabcente
     .map(key => [key, key === "phone_code" && creating ? "84" : key === "is_active" ? String(!isInactiveLocation(initial.customer_name)) : shiftFields.has(key) ? String(initial[key] ?? "").slice(0, 5) : String(initial[key] ?? "")])));
   const [gpsPaste,setGpsPaste]=useState("");
   const [keepGps, setKeepGps] = useState(!gpsOnly);
+  const [placeQuery,setPlaceQuery]=useState("");
+  const [places,setPlaces]=useState<{place_id:string;description:string}[]>([]);
+  // Same search Cartrack's customer form offers (type, pick, pin + address fill),
+  // biased toward the location's current pin as Cartrack biases to its map view.
+  useEffect(()=>{
+    const q=placeQuery.trim();if(q.length<3){setPlaces([]);return;}
+    const ac=new AbortController();
+    const near=Number.isFinite(Number(initial.latitude))&&Number.isFinite(Number(initial.longitude))&&initial.latitude!=null?`&lat=${initial.latitude}&lon=${initial.longitude}`:"";
+    const t=setTimeout(()=>fetch(`/api/geo/autocomplete?input=${encodeURIComponent(q)}${near}`,{signal:ac.signal}).then(r=>r.json()).then(d=>setPlaces(d.predictions??[])).catch(()=>{}),300);
+    return()=>{clearTimeout(t);ac.abort();};
+  },[placeQuery,initial.latitude,initial.longitude]);
+  const pickPlace=async(p:{place_id:string;description:string})=>{
+    setPlaces([]);setError("");
+    const res=await fetch(`/api/geo/place?place_id=${encodeURIComponent(p.place_id)}`);const d=await res.json().catch(()=>({}));
+    if(!res.ok){setError(d.error||"Không lấy được toạ độ của địa chỉ này");return;}
+    setPlaceQuery(p.description);setGpsPaste("");
+    setDraft(x=>({...x,latitude:String(d.latitude),longitude:String(d.longitude),address_line_1:p.description}));
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [requestId]=useState(()=>crypto.randomUUID());
@@ -115,6 +133,9 @@ export function MasterProfileEditor({ kind, id, initial, clients, linkedLabcente
       {kind === "client" && <section className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3" aria-label="Toạ độ GPS">
         <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-slate-800">Toạ độ GPS</span>
           {!gpsOnly && <button type="button" aria-pressed={!keepGps} onClick={()=>setKeepGps(v=>!v)} className="rounded px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{keepGps ? "Đổi GPS" : "Giữ GPS hiện tại"}</button>}</div>
+        {!keepGps && <div className="relative space-y-1"><label className="block space-y-1"><span className="text-xs font-medium text-slate-700">Tìm địa chỉ</span><input className={fieldClass} placeholder="Nhập địa chỉ rồi chọn gợi ý…" value={placeQuery} onChange={e=>setPlaceQuery(e.target.value)} onBlur={()=>setTimeout(()=>setPlaces([]),150)} /></label>
+          {places.length>0 && <ul className="absolute z-10 left-0 right-0 max-h-56 overflow-y-auto rounded border border-slate-200 bg-white shadow-lg">{places.map(p=><li key={p.place_id} onMouseDown={e=>{e.preventDefault();void pickPlace(p);}} className="cursor-pointer border-b border-slate-100 px-2 py-1.5 text-xs text-slate-800 last:border-b-0 hover:bg-slate-50">{p.description}</li>)}</ul>}
+          <span className="block text-[11px] text-slate-500">{gpsOnly ? "Chọn gợi ý để điền toạ độ." : "Chọn gợi ý để điền toạ độ và địa chỉ (sửa lại địa chỉ bên dưới nếu cần)."}</span></div>}
         {!keepGps && <label className="block space-y-1"><span className="text-xs font-medium text-slate-700">Dán vĩ độ, kinh độ</span><input className={fieldClass} placeholder="10.762622, 106.660172" value={gpsPaste} onChange={e=>applyGpsPaste(e.target.value)} aria-invalid={!!gpsPaste.trim() && !parseGpsPair(gpsPaste)} /><span className="block text-[11px] text-slate-500">Dán cả hai tọa độ để điền vào các ô bên dưới.</span></label>}
         <fieldset disabled={keepGps} className="grid grid-cols-2 gap-3">{input("latitude","Vĩ độ","number")}{input("longitude","Kinh độ","number")}</fieldset>
         {!keepGps && <div className="space-y-1 text-xs leading-5 text-slate-700">
