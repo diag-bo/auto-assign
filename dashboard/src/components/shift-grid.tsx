@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { PatternTimeSelect } from "./pattern-time-select";
 import { STATUS_LABEL, periodMonthOf, type CellStatus } from "@/lib/shift-grid";
-import { vnDate } from "@/lib/time";
+import { cartrackHistoryCutoff, vnDate } from "@/lib/time";
 import { foldName } from "@/lib/driver-cell";
 
 type Cell = { p?: string; a?: string; s: CellStatus; t?: string[]; sug?: [string, string] };
@@ -276,7 +276,7 @@ function WeekEditor({ r, onCancel, onSaved }: { r: Row; onCancel: () => void; on
   return (
     <form className="sticky left-0 flex max-w-[60rem] flex-wrap items-end gap-3 p-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <p className="w-full text-sm font-medium">Ca tuần của {r.name}<span className="ml-2 text-xs font-normal text-slate-600">{guess ? "Gợi ý theo giờ đã làm trong kỳ — kiểm tra rồi lưu. " : ""}Chọn ngày, nhập giờ một lần rồi sửa riêng ngày khác giờ · áp dụng từ ngày chọn đến khi có ca tuần mới · ngày sửa tay được giữ lại</span></p>
-      <label className="text-xs text-slate-700">Từ ngày<input type="date" className={`${field} mt-1 block`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+      <label className="text-xs text-slate-700">Từ ngày<input type="date" className={`${field} mt-1 block`} value={from} min={cartrackHistoryCutoff()} onChange={(e) => setFrom(e.target.value)} /></label>
       <fieldset className="flex w-full flex-wrap gap-2"><legend className="sr-only">Giờ làm từng ngày trong tuần</legend>
         {[1, 2, 3, 4, 5, 6, 0].map((d) => {
           const x = week[d];

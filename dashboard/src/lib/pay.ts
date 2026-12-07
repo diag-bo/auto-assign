@@ -215,6 +215,27 @@ export function bridgeGaps(own: ShiftWindow[], neighbours: ShiftWindow[] = []): 
   return out;
 }
 
+/**
+ * `own` with every minute inside `taken` removed. A PT window is cut where the
+ * same person's DC shift already covers the hours: the full-time account pays
+ * them, so the part-time one never does (supervisor, 2026-11-15; Y Quý: DC
+ * 07:00–20:00 and PT 19:00–21:00 every day, the PT side paid 19:00–20:00 too).
+ * A window wholly inside the DC shift disappears; one around it splits in two.
+ */
+export function withoutWindows(own: ShiftWindow[], taken: ShiftWindow[]): ShiftWindow[] {
+  let out = own.map((w) => ({ ...w }));
+  for (const t of taken) {
+    out = out.flatMap((w) => {
+      if (t.end <= w.start || t.start >= w.end) return [w];
+      return [
+        ...(w.start < t.start ? [{ start: w.start, end: t.start }] : []),
+        ...(t.end < w.end ? [{ start: t.end, end: w.end }] : []),
+      ];
+    });
+  }
+  return out;
+}
+
 /** What a day's hours are computed from, besides the taps. */
 export interface DayFacts {
   date: string;

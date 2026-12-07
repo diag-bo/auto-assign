@@ -17,7 +17,7 @@ import {
   RATE_PER_HOUR_VND, RATE_PER_KM_VND, type PayPunch,
 } from "../src/lib/pay";
 import { parsePayrollSheet, resolveDriver } from "../src/lib/pay-shifts";
-import { parseShiftText, mergeWindows, bridgeGaps, lateStartMins, tripOverMins, PAY_DISTANCE_OVERRIDES, dayParts } from "../src/lib/pay";
+import { parseShiftText, mergeWindows, bridgeGaps, withoutWindows, lateStartMins, tripOverMins, PAY_DISTANCE_OVERRIDES, dayParts } from "../src/lib/pay";
 import { isWeekdayRoleLine } from "../src/lib/pay-days";
 import { openRange, checkTimes, checkProof } from "../src/lib/pay-corrections";
 import type { TimelineRoute, TimelineStop } from "../src/lib/types";
@@ -207,6 +207,15 @@ check("PT window starting 15 min after the DC shift ends stretches back to it",
 check("PT window ending 15 min before the DC shift starts stretches forward",
   J(bridgeGaps([W("06:00", "07:45")], [W("08:00", "17:00")])) === J([W("06:00", "08:00")]));
 check("a DC shift 30 min away is left alone", J(bridgeGaps([W("17:30", "21:00")], [W("08:00", "17:00")])) === J([W("17:30", "21:00")]));
+// Y Quý: DC 07:00–20:00, PT 19:00–21:00 every day — the DC side already pays 19–20.
+check("PT hours inside the DC shift are cut", J(withoutWindows([W("19:00", "21:00")], [W("07:00", "20:00")])) === J([W("20:00", "21:00")]));
+check("a PT shift wholly inside the DC shift is gone", withoutWindows([W("19:00", "19:30")], [W("07:00", "20:00")]).length === 0);
+check("a DC shift inside a PT window splits it", J(withoutWindows([W("06:00", "21:00")], [W("08:00", "17:00")])) === J([W("06:00", "08:00"), W("17:00", "21:00")]));
+check("touching windows lose nothing", J(withoutWindows([W("20:00", "21:00")], [W("07:00", "20:00")])) === J([W("20:00", "21:00")]));
+// Y Quý 16/09 after the cut: in 18:25 (as DC), out 21:49, last trip 21:47 → paid from 20:00, not 19:00.
+const yq = workedMinutes([punch("in", "18:25"), punch("out", "21:49")],
+  facts(withoutWindows([W("19:00", "21:00")], [W("07:00", "20:00")]).map((w) => [w.start, w.end] as [string, string]), "20:52", "21:47"));
+check("the overlap hour is no longer paid", yq.clocked === 107, `${yq.clocked} min`);
 // Payroll's red cell: Nguyễn Thanh Tú 15/09, shift 08:00, recorded in 09:35 → 95 min late.
 check("late start in minutes", lateStartMins([W("08:00", "19:00")], "2026-09-15T09:35:00+07:00", "2026-09-15") === 95);
 check("an early start is not late", lateStartMins([W("15:00", "21:30")], "2026-09-15T05:59:00+07:00", "2026-09-15") === 0);

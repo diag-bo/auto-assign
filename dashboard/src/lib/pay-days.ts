@@ -19,7 +19,7 @@
  * Keyed `${driver_id}|${YYYY-MM-DD}`. SERVER ONLY.
  */
 import { sbSelect, sbSelectAll } from "./supabase-rest";
-import { BRIDGE_GAP_MIN, bridgeGaps, mergeWindows, parseShiftText, type ShiftWindow } from "./pay";
+import { BRIDGE_GAP_MIN, bridgeGaps, mergeWindows, parseShiftText, withoutWindows, type ShiftWindow } from "./pay";
 import { normalizeDriverName } from "./driver-match";
 import { employmentOf } from "./driver-label";
 import { addDays } from "./time";
@@ -112,9 +112,9 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     "trip_date.asc,driver_id.asc") : [];
   const twinLastDrop = new Map(twinDays.filter((r) => r.last_dropoff_ts).map((r) => [dayKey(r.driver_id, r.trip_date), r.last_dropoff_ts as string]));
 
-  const shiftRows = await sbSelectAll<{ driver_id: string; shift_date: string; start_time: string | null; end_time: string | null; source: string }>(
+  const shiftRows = await sbSelectAll<{ driver_id: string; shift_date: string; start_time: string | null; end_time: string | null; source: string; leave_start: string | null; leave_end: string | null }>(
     "driver_shifts",
-    `select=driver_id,shift_date,start_time,end_time,source&day_type=eq.working&shift_date=gte.${from}&shift_date=lte.${to}${shiftWho}`,
+    `select=driver_id,shift_date,start_time,end_time,source,leave_start,leave_end&day_type=eq.working&shift_date=gte.${from}&shift_date=lte.${to}${shiftWho}`,
     "shift_date.asc,employee_code.asc,slot.asc",
   );
 
@@ -170,6 +170,16 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     const w = { start: hm(r.start_time), end: hm(r.end_time) };
     if (l) l.push(w); else otherAccount.set(k, [w]);
   }
+  /** The hours each account's shift actually covers: its windows minus the leave
+   *  MISA records on the same row. A PT minute inside the DC account's covered
+   *  hours is never paid — the full-time side already pays it. */
+  const covered = new Map<string, ShiftWindow[]>();
+  for (const r of shiftRows) {
+    if (!r.start_time || !r.end_time) continue;
+    const k = dayKey(r.driver_id, r.shift_date);
+    const leave = r.leave_start && r.leave_end ? [{ start: hm(r.leave_start), end: hm(r.leave_end) }] : [];
+    covered.set(k, [...(covered.get(k) ?? []), ...withoutWindows([{ start: hm(r.start_time), end: hm(r.end_time) }], leave)]);
+  }
   const continued = new Map<string, string>();
   /** The day's shifts as rostered, for the CSV's one-row-per-shift: overlaps
    *  merged (06:00–20:00 swallows a 06:00–15:00 line), back-to-back kept apart. */
@@ -185,8 +195,9 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     const [id, date] = k.split("|");
     const ft = ftTwin.get(id);
     const dc = ft ? otherAccount.get(dayKey(ft, date)) ?? [] : [];
-    const pt = bridgeGaps(mergeWindows(v), dc);
-    rostered.set(k, keepApart(v));
+    const ftHours = ft ? covered.get(dayKey(ft, date)) ?? [] : [];
+    const pt = withoutWindows(bridgeGaps(mergeWindows(v), dc), ftHours);
+    rostered.set(k, withoutWindows(keepApart(v), ftHours));
     shifts.set(k, pt);
     const lastDrop = ft ? twinLastDrop.get(dayKey(ft, date)) : undefined;
     if (!lastDrop) continue;

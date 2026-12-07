@@ -485,7 +485,12 @@ These are the things most likely to burn a future agent working on this codebase
     A tap stamped on another date is ignored, as trips are. Two windows at most
     15 min apart are one stretch and the gap is paid (`bridgeGaps`), including
     across a person's DC account: a PT window stretches to meet the DC shift
-    (supervisor, 2026-10-16). A longer gap is a split shift and is not paid. When a PT shift continues the DC shift that way and
+    (supervisor, 2026-10-16). A longer gap is a split shift and is not paid. The
+    opposite case, a PT window OVERLAPPING the DC shift, is cut: a minute inside
+    the DC shift (less any leave on that row) is never paid on PT, because the
+    full-time side already pays it (`withoutWindows`, supervisor 2026-11-15; Y Quý
+    DC 07:00–20:00 + PT 19:00–21:00 was paid 19–20 twice). A PT shift wholly inside
+    the DC shift leaves no PT shift, so a worked day reads "Không ca". When a PT shift continues the DC shift that way and
     the DC account was still driving past its end, the PT day starts at the DC
     shift end (`continuedAt`) — nobody can tap in on the PT account mid-trip. Holidays ×3
     (`HOLIDAY_MULTIPLIER`, hand-kept). Reconciled row by row against payroll's

@@ -43,8 +43,12 @@ export function visiblePtPatterns(patterns:ShiftPattern[],drivers:ShiftDriver[])
  const ids=new Set(drivers.filter(d=>d.active&&employmentOf(d.name)==="part-time").map(d=>d.driver_id));
  return patterns.filter(p=>p.active&&p.driver_id&&ids.has(p.driver_id)&&!p.review_issues.length);
 }
-export async function applyPtPlan(driverId:unknown,date:unknown) {
- if(typeof driverId!=="string"||!UUID.test(driverId)||!validShiftDate(date)||date<cartrackHistoryCutoff())throw new Error("Tài xế hoặc ngày áp dụng không hợp lệ");
+export async function applyPtPlan(driverId:unknown,asked:unknown) {
+ if(typeof driverId!=="string"||!UUID.test(driverId)||!validShiftDate(asked))throw new Error("Tài xế hoặc ngày áp dụng không hợp lệ");
+ // A cycle may start before the oldest day kept (Ý Quý 01/09 from Bảng ca): there
+ // are no days to write before it, so write from there instead of refusing after
+ // the cycle itself was already saved.
+ const date=asked<cartrackHistoryCutoff()?cartrackHistoryCutoff():asked;
  const [drivers,patterns]=await Promise.all([shiftDrivers(),shiftPatterns()]);
  const driver=drivers.find(d=>d.driver_id===driverId&&d.active&&employmentOf(d.name)==="part-time");
  if(!driver)throw new Error("Chỉ áp dụng chu kỳ cho tài xế PT đang hoạt động");
