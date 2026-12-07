@@ -1,6 +1,5 @@
 "use client";
 
-import { History } from "lucide-react";
 import type { DeploymentBeat } from "@/lib/smart-log-kv";
 
 interface ServiceStatusProps {
@@ -21,51 +20,26 @@ function hhmm(ts: string): string {
 }
 
 /**
- * Minimal service health: just the heartbeat. Rendered as a compact pill in the
- * header. The config counts (a sanity check that the sheet loaded) live in the
- * tooltip rather than taking visual space — the Refresh toast also reports them.
+ * The engine's heartbeat, worked out for the on/off switch that shows it
+ * (2026-12-08: the separate "Cập nhật" pill beside the switch said the same
+ * thing twice). `fresh` = every deployment beat in the last ~6 min (2 missed
+ * cron pings), or the shared stamp did when there is only one deployment.
  */
-export function ServiceStatus({ mappingCount, pscRouteCount, lastChecked, deployments = [] }: ServiceStatusProps) {
-  const lastCheckedLabel = lastChecked ? hhmm(lastChecked) : null;
-  // Fresh = checked within the last 6 min (~2 missed cron pings = stale).
+export function serviceHeartbeat({ mappingCount, pscRouteCount, lastChecked, deployments = [] }: ServiceStatusProps) {
+  const label = lastChecked ? hhmm(lastChecked) : null;
   const checkedMs = lastChecked ? new Date(lastChecked).getTime() : 0;
-  // With more than one deployment the shared stamp is not enough: the others keep
-  // it green while one sits dead, losing its share of the cycles invisibly. So
-  // every deployment must be fresh for the pill to be green.
   const staleCount = deployments.filter((d) => !d.fresh).length;
-  const fresh =
-    deployments.length > 0
-      ? staleCount === 0
-      : checkedMs > 0 && Date.now() - checkedMs < 6 * 60 * 1000;
-
+  const fresh = deployments.length > 0
+    ? staleCount === 0
+    : checkedMs > 0 && Date.now() - checkedMs < 6 * 60 * 1000;
   const tooltip = [
     fresh
-      ? `Lượt tự động gán gần nhất: ${lastCheckedLabel ?? "—"}`
-      : `Không có lượt tự động gán nào từ ${lastCheckedLabel ?? "—"} (quá 6 phút) — kiểm tra công tắc BẬT/TẮT`,
-    `${mappingCount} mapping(s) · ${pscRouteCount} PSC route(s) loaded`,
+      ? `Lượt tự động gán gần nhất: ${label ?? "—"}`
+      : `Không có lượt tự động gán nào từ ${label ?? "—"} (quá 6 phút)`,
     ...(deployments.length > 1
-      ? deployments.map((d) => `${d.id}: ${d.fresh ? "OK" : "mất tín hiệu"} (${hhmm(d.ts)})`)
+      ? [`${deployments.length - staleCount}/${deployments.length} máy chủ có tín hiệu`, ...deployments.map((d) => `${d.id}: ${d.fresh ? "OK" : "mất tín hiệu"} (${hhmm(d.ts)})`)]
       : []),
+    `${mappingCount} mapping(s) · ${pscRouteCount} PSC route(s) loaded`,
   ].join("\n");
-
-  return (
-    <div
-      title={tooltip}
-      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
-        fresh
-          ? "border-green-500/40 bg-green-500/15 text-green-300"
-          : "border-red-500/40 bg-red-500/15 text-red-300"
-      }`}
-    >
-      <span aria-hidden="true" className={`w-2 h-2 rounded-full ${fresh ? "bg-green-400 motion-safe:animate-pulse" : "bg-red-400"}`} />
-      <span className="sr-only">{fresh ? "Hệ thống đang chạy," : "Mất tín hiệu hệ thống,"}</span>
-      <History aria-hidden="true" className="size-3.5" /><span className="sr-only">Chạy lúc</span>
-      <span>{lastCheckedLabel ?? "—"}</span>
-      {deployments.length > 1 && (
-        <span className="border-l border-current/30 pl-1.5 tabular-nums">
-          {deployments.length - staleCount}/{deployments.length}
-        </span>
-      )}
-    </div>
-  );
+  return { fresh, label, tooltip };
 }
