@@ -11,6 +11,8 @@ import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLn
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftMidpoint, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
 import { sbSelect } from "@/lib/supabase-rest";
+import { loadLeaveEntries } from "@/lib/leave-config";
+import { checkInSources, coverPlaceIds } from "@/lib/cham-cong-places";
 import { staffCode } from "@/lib/display-names";
 import { BO_RUNNERS } from "@/lib/pay";
 
@@ -26,6 +28,7 @@ import { BO_RUNNERS } from "@/lib/pay";
  *
  * Allowed places: the Diag branches today's config names this driver on (fixed or
  * smart, any hours), plus their first stop of the day (check-in) or last (check-out).
+ * A substitute takes over the covered driver's places — see checkInSources.
  *
  * PILOT: only PILOT_DRIVERS may use it, so no real driver's day (and pay) depends on
  * it yet. Every answer carries `timings` (ms per step) to measure what a driver waits.
@@ -55,6 +58,8 @@ const KNOWN_COORDS = new Map<string, LatLng>([
 ]);
 
 type PlaceRef = Omit<Place, "lat" | "lon">;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Ms = Record<string, number>;
 const timed = async <T,>(ms: Ms, name: string, p: Promise<T>): Promise<T> => {
@@ -105,17 +110,32 @@ function toTask(j: any): PunchTask & { place: string | null; customer_id: string
 
 const placeName = (customerId: string, fallback: string) => BRANCHES.get(customerId) ?? fallback;
 
-/** Config branches naming this driver, and their first and last stop of the day.
+/** Config branches naming this driver — or, while they cover someone's leave today,
+ *  that driver's branches and default drop-offs (checkInSources: the sub takes over) —
+ *  and their first and last stop of the day.
  *  Names only: coordinates are resolved at the tap, and only where needed. */
 async function allowedPlaces(driverId: string, today: string, env: Env, ms: Ms) {
-  const [config, jobs] = await Promise.all([
+  const [config, jobs, leave] = await Promise.all([
     timed(ms, "config", loadConfig({ requireCurrentDay: true }).catch(() => null)),
     timed(ms, "route", driverJobs(today, env, driverId, { maxAgeMs: 15 * 60_000 }).catch(() => null)),
+    // Unreadable leave = nobody is covering anyone: the driver's own branches, as before.
+    timed(ms, "leave", loadLeaveEntries().catch(() => [])),
   ]);
+  const mappings = (config?.mappings ?? []).map((m) => (isValidDriverId(m.driver_id) ? m : { ...m, driver_id: "" }));
+  const { covered, ownRules } = checkInSources(driverId, today, leave, mappings);
   const branchIds = new Set<string>();
-  for (const m of config?.mappings ?? []) {
-    const named = (isValidDriverId(m.driver_id) && m.driver_id === driverId) || m.smart_driver_id.includes(driverId);
-    if (named && BRANCHES.has(m.customer_id)) branchIds.add(m.customer_id);
+  for (const m of ownRules) if (BRANCHES.has(m.customer_id)) branchIds.add(m.customer_id);
+  // A covered driver's rules usually pick up at CLIENTS; their branches are where
+  // those clients drop off (coverPlaceIds), read from the client master.
+  const coverRules = mappings.filter((m) => covered.some((id) => m.driver_id === id || m.smart_driver_id.includes(id)));
+  if (coverRules.length) {
+    const ids = [...new Set(coverRules.map((m) => m.customer_id))].filter((id) => UUID_RE.test(id));
+    type ClientRow = { customer_id: string; default_dropoff_id: string | null; is_active: boolean | null };
+    const rows = ids.length ? await timed(ms, "cover_clients", sbSelect<ClientRow>("master_clients_read",
+      `select=customer_id,default_dropoff_id,is_active&customer_id=in.(${ids.join(",")})`).catch(() => [])) : [];
+    for (const id of coverPlaceIds(coverRules, new Map(rows.map((r) => [r.customer_id, r])))) {
+      if (BRANCHES.has(id)) branchIds.add(id);
+    }
   }
   // ponytail: route order approximated by completion, then schedule — the snapshot
   // carries no stop order. Check against the timeline's orderedStops before going live.
