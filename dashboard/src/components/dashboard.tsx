@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, HatGlasses, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -690,17 +690,19 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
 
-  /** Main menu, on the dark header bar. Icons only from 2xl: at 1280–1536px
-   *  they are what pushed the bar onto a second line. */
+  /** Main menu, on the dark header bar. Icons at every width (2026-12): they
+   *  are the scent each entry gives off. The menu scrolls rather than wraps
+   *  (flex-basis 0 from 1200px), so they can no longer push the bar onto a
+   *  second line. */
   const navBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
+    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
       active ? "bg-white text-slate-900" : "text-slate-300 hover:bg-slate-800 hover:text-white"
     }`;
   /** Sub-menus (Master Setup, Khoảng cách & Hiệu suất): the main menu's height,
    *  icon rule and focus ring; the active item wears the header bar's colour so
    *  it reads as a child of the dark menu above. */
   const tabBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors border flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
+    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors border flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
       active
         ? "bg-slate-900 text-white border-slate-900"
         : "text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900"
@@ -751,13 +753,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 happened, so they are one menu entry with a sub-menu. */}
             <button aria-pressed={investigateActive} onClick={() => { if (!investigateActive) setRightTab("live"); }} className={navBtn(investigateActive)}
               title="Nhật ký chạy và tra cứu VID / Batch">
-              {/* Incognito hat + glasses = investigation. Shown at every width (the
-                  other menu icons appear only from 2xl): it is the cue that
-                  Nhật ký and VID / Batch live here. */}
-              <HatGlasses aria-hidden="true" className="block! size-4 shrink-0" strokeWidth={1.75} /> Tra cứu
+              {/* Incognito hat + glasses = investigation: Nhật ký and VID / Batch. */}
+              <HatGlasses aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Tra cứu
             </button>
             <button aria-pressed={setupActive} onClick={() => { if (!setupActive) setRightTab("config"); }} className={navBtn(setupActive)}>
-              <Settings2 aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Master Setup
+              <Settings aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Master Setup
             </button>
             <button aria-pressed={operationsActive} onClick={() => { if (!operationsActive) setRightTab("distance"); }} className={navBtn(operationsActive)}>
               <Gauge aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách &amp; Hiệu suất
@@ -870,16 +870,16 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             </button>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
-            <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}>Khoảng cách</button>
-            <button aria-pressed={rightTab === "tat"} onClick={() => setRightTab("tat")} className={tabBtn(rightTab === "tat")}>Hiệu suất</button>
-            <button aria-pressed={rightTab === "idle"} onClick={() => setRightTab("idle")} className={tabBtn(rightTab === "idle")}>Thời gian chết</button>
+            <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}><Route aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách</button>
+            <button aria-pressed={rightTab === "tat"} onClick={() => setRightTab("tat")} className={tabBtn(rightTab === "tat")}><Activity aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Hiệu suất</button>
+            <button aria-pressed={rightTab === "idle"} onClick={() => setRightTab("idle")} className={tabBtn(rightTab === "idle")}><Hourglass aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Thời gian chết</button>
           </nav>}
           {payActive && <nav aria-label="Lương" className="flex flex-wrap items-center gap-1 shrink-0">
-            <button aria-pressed={rightTab === "pay"} onClick={() => setRightTab("pay")} className={tabBtn(rightTab === "pay")}>Lương PT</button>
-            <button aria-pressed={rightTab === "overtime"} onClick={() => setRightTab("overtime")} className={tabBtn(rightTab === "overtime")}>Tăng ca</button>
-            <button aria-pressed={rightTab === "gas"} onClick={() => setRightTab("gas")} className={tabBtn(rightTab === "gas")}>Phụ cấp xăng</button>
-            <button aria-pressed={rightTab === "ridehail"} onClick={() => setRightTab("ridehail")} className={tabBtn(rightTab === "ridehail")}>Xe công nghệ</button>
-            <button aria-pressed={rightTab === "parking"} onClick={() => setRightTab("parking")} className={tabBtn(rightTab === "parking")}>Gửi xe</button>
+            <button aria-pressed={rightTab === "pay"} onClick={() => setRightTab("pay")} className={tabBtn(rightTab === "pay")}><Wallet aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Lương PT</button>
+            <button aria-pressed={rightTab === "overtime"} onClick={() => setRightTab("overtime")} className={tabBtn(rightTab === "overtime")}><ClockAlert aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Tăng ca</button>
+            <button aria-pressed={rightTab === "gas"} onClick={() => setRightTab("gas")} className={tabBtn(rightTab === "gas")}><Fuel aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Phụ cấp xăng</button>
+            <button aria-pressed={rightTab === "ridehail"} onClick={() => setRightTab("ridehail")} className={tabBtn(rightTab === "ridehail")}><CarTaxiFront aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Xe công nghệ</button>
+            <button aria-pressed={rightTab === "parking"} onClick={() => setRightTab("parking")} className={tabBtn(rightTab === "parking")}><SquareParking aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Gửi xe</button>
           </nav>}
           {syncFailure && (
             <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-900 shrink-0">

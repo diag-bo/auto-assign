@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, ClipboardList, Copy, MapPin, Search, X } from "lucide-react";
+import { CalendarX2, ChevronRight, ClipboardList, Copy, History, Layers, MapPin, Search, UserX, X } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -1300,21 +1300,21 @@ export function ConfigTodoPanel({
             <button type="button" onClick={() => openAt(SECTION_IDS.overlaps)}
               title="Hai dòng config cùng điểm trùng giờ: job rơi vào giờ đó bị CLASH, không được gán. Bấm để xem và sửa."
               className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50">
-              {overlaps.length} trùng config
+              <Layers aria-hidden="true" className="size-3 shrink-0" />{overlaps.length} trùng config
             </button>
           )}
           {groupedUnfinished.length > 0 && (
             <button type="button" onClick={() => openAt(SECTION_IDS.unfinished)}
               title="Tuyến đã có dòng config nhưng chưa gán tài xế: job của tuyến này không được tự động gán. Bấm để xem và gán."
               className="inline-flex items-center gap-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50">
-              {groupedUnfinished.length} tuyến chưa có tài xế
+              <UserX aria-hidden="true" className="size-3 shrink-0" />{groupedUnfinished.length} tuyến chưa có tài xế
             </button>
           )}
           {gaps.length > 0 && (
             <button type="button" onClick={() => openAt(SECTION_IDS.gaps)}
               title="Khung giờ không dòng config nào trực: job đặt vào giờ đó không được gán. Xếp theo số lần đã gặp. Bấm để xem và nối ca."
               className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50">
-              {gaps.length} khoảng thiếu ca
+              <CalendarX2 aria-hidden="true" className="size-3 shrink-0" />{gaps.length} khoảng thiếu ca
             </button>
           )}
           </span>
@@ -1327,7 +1327,7 @@ export function ConfigTodoPanel({
           {parsedAt && (
             <span className="text-[11px] text-slate-500"
               title={`Danh sách này tính từ config đọc lúc ${parsedAt.slice(11, 16)}. Sau khi lưu ở đây danh sách tự cập nhật; sửa ở bảng bên dưới thì mở lại tab Config để tính lại.`}>
-              tính lúc {parsedAt.slice(11, 16)}
+              <History aria-hidden="true" className="size-3 mr-1 inline align-[-2px]" />tính lúc {parsedAt.slice(11, 16)}
             </span>
           )}
         </div>
