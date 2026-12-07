@@ -8,6 +8,7 @@ import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
 import { Button } from "@/components/ui/button";
 import { serviceHeartbeat } from "./stats-sidebar";
+import { useHoldHint } from "./hold-hint";
 import { ActivityLog } from "./activity-log";
 import { ScheduleListPanel } from "./schedule-list-panel";
 import { type HeldJob } from "./note-review-panel";
@@ -727,6 +728,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     : isRunning ? `Tự động gán đang bật đến ${armUntilLabel} — bấm để tắt`
     : offInRunHours ? "Tự động gán đang TẮT trong giờ chạy (05:30–22:00) — job mới không được gán. Bấm để bật"
     : "Tự động gán đang tắt ngoài giờ chạy — bấm để bật";
+  // Compact header (supervisor, 2026-12-08): state by knob side + colour, the
+  // words and the last-run time on hover / long press.
+  const switchHintText = `${!statusKnown ? "…" : isRunning ? "BẬT" : "TẮT"}${beat.label ? ` · chạy lúc ${beat.label}` : ""}\n${switchTitle}\n${beat.tooltip}`;
+  const switchHint = useHoldHint(switchHintText);
+  const accountHint = useHoldHint(`${user.name || user.email}\n${user.email}\nBấm để đăng xuất`);
 
   return (
     <div className="flex flex-col min-h-screen lg:h-screen">
@@ -780,7 +786,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               last cycle's time under BẬT/TẮT), so "is it on and alive?" is one
               glance. A red dot flags a running engine that has stopped beating;
               off, no beat is expected, so no dot. */}
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center gap-2" {...switchHint.bind}>
             {/* One pill switch — green "BẬT" knob right while running; red "TẮT"
                 knob left when held off during run hours; grey "TẮT" off overnight;
                 grey "…" until the first poll. Word + knob side carry the state, not
@@ -791,31 +797,27 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               aria-checked={statusKnown ? isRunning : "mixed"}
               aria-busy={armBusy || undefined}
               aria-label={`Tự động gán${statusKnown && isRunning ? `, đến ${armUntilLabel}` : offInRunHours ? ", đang tắt trong giờ chạy" : ""}${beat.label ? `, chạy lúc ${beat.label}` : ""}${statusKnown && isRunning && !beat.fresh ? ", mất tín hiệu" : ""}`}
-              title={`${switchTitle}\n${beat.tooltip}`}
+              title={switchHintText}
               disabled={!statusKnown || armBusy}
-              onClick={() => toggleService(!isRunning)}
-              className={`relative h-9 w-[6.25rem] shrink-0 rounded-full border shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)] transition-colors motion-reduce:transition-none disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+              onClick={() => { if (switchHint.swallowClick()) return; toggleService(!isRunning); }}
+              className={`relative h-9 w-[3.75rem] shrink-0 rounded-full border shadow-[inset_0_2px_4px_rgba(0,0,0,0.3)] transition-colors motion-reduce:transition-none disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                 !statusKnown ? "border-slate-600 bg-slate-700"
                 : isRunning ? "border-emerald-500 bg-emerald-700 hover:bg-emerald-800"
                 : offInRunHours ? "border-red-400 bg-red-600 hover:bg-red-700"
                 : "border-slate-500 bg-slate-700 hover:bg-slate-600"}`}
             >
-              <span aria-hidden="true" className={`absolute inset-y-0 flex flex-col items-center justify-center leading-none ${
-                statusKnown && isRunning ? "left-3" : "right-3"} ${statusKnown && (isRunning || offInRunHours) ? "text-white" : "text-slate-200"}`}>
-                <span className="text-xs font-bold tracking-wider">{!statusKnown ? "…" : isRunning ? "BẬT" : "TẮT"}</span>
-                {beat.label && <span className="mt-0.5 text-[10px] font-medium tabular-nums opacity-80">{beat.label}</span>}
-              </span>
               {statusKnown && isRunning && !beat.fresh && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-red-500 ring-2 ring-slate-900 motion-safe:animate-pulse" />}
               <span
                 aria-hidden="true"
                 className={`absolute left-[3px] top-[3px] grid size-7 place-items-center rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.45)] transition-transform duration-200 ease-out motion-reduce:transition-none ${
-                  statusKnown && isRunning ? "translate-x-[4rem]" : "translate-x-0"}`}
+                  statusKnown && isRunning ? "translate-x-[1.5rem]" : "translate-x-0"}`}
               >
                 {armBusy || !statusKnown
                   ? <Loader2 className="size-4 text-slate-500 motion-safe:animate-spin" strokeWidth={2.5} />
                   : <Power className={`size-4 ${isRunning ? "text-emerald-700" : offInRunHours ? "text-red-600" : "text-slate-500"}`} strokeWidth={2.5} />}
               </span>
             </button>
+            {switchHint.bubble}
           </div>
 
           <DropdownMenu.Root>
@@ -844,12 +846,14 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-          <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`}
-            className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60">
-            <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span>
+          <span className="relative" {...accountHint.bind}>
+          <Button variant="outline" size="sm" onClick={() => { if (accountHint.swallowClick()) return; onLogout(); }} title={`${user.name || user.email} · ${user.email}\nBấm để đăng xuất`}
+            className="h-9 w-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60">
             <LogOut aria-hidden="true" className="size-4" />
-            <span className="sr-only">Đăng xuất</span>
+            <span className="sr-only">Đăng xuất {user.name || user.email}</span>
           </Button>
+          {accountHint.bubble}
+          </span>
         </div>
       </header>
 
