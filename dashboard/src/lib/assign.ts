@@ -2785,6 +2785,12 @@ export async function autoAssignCycle(
   });
 
   const { allGpsDrivers, smartRouteData, phase1Coords, openTaskCount: smartOpenTasks } = hasSmartJobs ? await getSmartPrep() : EMPTY_SMART_PREP;
+  // The load cap reads counts taken BEFORE this cycle, so every job handed out here
+  // is added as it goes: on 05/12 one 09:01 cycle took Lý Chánh Hùng from 1 open job
+  // to 4. Only when the prep is this cycle's own — EMPTY_SMART_PREP is shared.
+  const countAssigned = (driverId: string) => {
+    if (hasSmartJobs) smartOpenTasks.set(driverId, (smartOpenTasks.get(driverId) ?? 0) + 1);
+  };
   phase("smart-prep");
 
   // Duplicate-check map from the status-4 partition obtained above. Reused for
@@ -3074,6 +3080,7 @@ export async function autoAssignCycle(
                 ctName || (subFor ? driverId : driverDisplayName(smartMapping.first_name_last_name)) || driverId;
               const who = subFor ? `${driverName} (sub for ${subFor})` : driverName;
               log(`Job ${jobId} - SMART(1): ${who} | ${route}`, "OK");
+              countAssigned(driverId);
               await kqvt.afterAssign(job, driverId);
             } else if (isDriverUnavailable(body)) {
               // One smart driver, on-break/offline → recurs every cycle. Route to
@@ -3222,6 +3229,7 @@ export async function autoAssignCycle(
               const who = subFor ? `${ctName || targetId} (sub for ${subFor}) | ${rankStr}` : rankStr;
               log(`Job ${jobId} - SMART ${tag}: ${who}${noteTag}${fullTag} | ${route}`, "OK");
               await recordSmartAssign(env, today, jobId, targetId);
+              countAssigned(targetId);
               await kqvt.afterAssign(job, targetId);
               assigned = true;
               break;
@@ -3426,6 +3434,7 @@ export async function autoAssignCycle(
           `Job ${jobId} - ${subFor ? `${respDriverName} (sub for ${subFor})` : respDriverName}${noteTag} | ${pickupName} → ${dropoffName}`,
           "OK"
         );
+        countAssigned(driverId);
         await kqvt.afterAssign(job, driverId);
 
         // Build route link
