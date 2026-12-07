@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRightLeft, Building2, ChevronDown, Pencil, RefreshCw, Search, SlidersHorizontal, MapPin, UserPlus, UserRound, X } from "lucide-react";
+import { ArrowRightLeft, Building2, ChevronDown, Clock3, Database, MapPin, MapPinOff, Pencil, RefreshCw, Route, Search, SlidersHorizontal, UserPlus, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -986,7 +986,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           {(meta?.tab || meta?.fetchedAt) && (
             <span className="text-[11px] text-slate-500"
               title={`Nguồn: ${meta?.tab || "Supabase"}. Bảng đọc lúc ${meta?.fetchedAt?.slice(11, 16) || "—"}; bấm "Tải lại config" để đọc lại. Khác "Đồng bộ" trên thanh trên cùng, nút này không kéo dữ liệu mới từ Cartrack / MISA / Labcenter.`}>
-              {meta?.fetchedAt ? `Bảng đọc lúc ${meta.fetchedAt.slice(11, 16)}` : meta?.tab}
+              <Database aria-hidden="true" className="size-3 mr-1 inline align-[-2px]" />{meta?.fetchedAt ? `Bảng đọc lúc ${meta.fetchedAt.slice(11, 16)}` : meta?.tab}
             </span>
           )}
           {metaBusy && <span className="text-[11px] text-slate-500">Đang tải thông tin…</span>}
@@ -1164,7 +1164,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
               title={unmappedOnly ? "Bỏ lọc, hiện lại mọi dòng" : "Điểm lấy mẫu chưa có dòng config nào: job từ đây không được tự động gán. Bấm để chỉ hiện các điểm này."}
               className={`mr-auto h-7 px-2 text-[11px] ${unmappedOnly ? "bg-amber-600 hover:bg-amber-700" : "border-amber-300 text-amber-800 hover:bg-amber-50"}`}
               onClick={() => { setUnmappedOnly(v => !v); setLimit(RENDER_CAP); clearSelection(); }}>
-              {unmappedCount} điểm chưa có config
+              <MapPinOff aria-hidden="true" className="size-3 shrink-0" />{unmappedCount} điểm chưa có config
             </Button>
           )}
           {hasFilters && (
@@ -1275,13 +1275,13 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
                     />
                   </th>
                   <th className="px-1 py-1 text-left font-medium"><span className="sr-only">Sửa lịch</span></th>
-                  <th className="px-2 py-1 text-left font-medium">Tuyến</th>
-                  <th className="px-2 py-1 text-left font-medium">Thời gian</th>
-                  <th className="px-2 py-1 text-left font-medium">{readOnly ? "Khu vực · tài xế" : "Tài xế"}</th>
+                  <th className="px-2 py-1 text-left font-medium"><span className="inline-flex items-center gap-1"><Route aria-hidden="true" className="size-3 shrink-0" />Tuyến</span></th>
+                  <th className="px-2 py-1 text-left font-medium"><span className="inline-flex items-center gap-1"><Clock3 aria-hidden="true" className="size-3 shrink-0" />Thời gian</span></th>
+                  <th className="px-2 py-1 text-left font-medium"><span className="inline-flex items-center gap-1"><UserRound aria-hidden="true" className="size-3 shrink-0" />{readOnly ? "Khu vực · tài xế" : "Tài xế"}</span></th>
                   <th className="px-2 py-1 text-left font-medium whitespace-nowrap">
-                    <span className="cursor-help underline decoration-dotted underline-offset-2"
+                    <span className="inline-flex cursor-help items-center gap-1 underline decoration-dotted underline-offset-2"
                       title="Khi gán, job của dòng này được đổi điểm giao sang điểm ở đây thay cho điểm giao đặt trên job. Trống = giữ điểm giao của job.">
-                      Điểm giao thay thế
+                      <MapPin aria-hidden="true" className="size-3 shrink-0" />Điểm giao thay thế
                     </span>
                   </th>
                 </tr>
