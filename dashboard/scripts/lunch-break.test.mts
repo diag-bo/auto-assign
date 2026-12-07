@@ -121,6 +121,10 @@ function simulate(busyUntil: Record<string, string>) {
   ok("collected: ~15 min after leaving", est != null && Math.abs(est - t("12:25")) <= 1);
   const notYet = finishEstimate([[{ ...pickup, stopStatusId: 1 }, drop] as TimelineStop[]], [] as TimelineStop[]);
   ok("not collected yet: no estimate", notYet === null);
+  // The live route timeline stamps "…12:10:00.704844+07" — this threw "Invalid time value" on 07/12.
+  const live = { ...pickup, activityCompletedTs: "2026-12-04 12:10:00.704844+07" };
+  const liveEst = finishEstimate([[live, drop] as TimelineStop[]], [live, drop] as TimelineStop[]);
+  ok("timeline stamp with offset parses", liveEst != null && Math.abs(liveEst - t("12:25")) <= 1);
 }
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
