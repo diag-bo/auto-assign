@@ -117,8 +117,7 @@ console.log("dashboard phrase and facet filters");
     filterConfigRows(FILTER_ROWS, { ...EMPTY_CONFIG_FILTERS, ...partial }).map((r) => r.row);
 
   eq("an empty dashboard filter returns every row", hits({}), [30, 31, 32, 33]);
-  eq("default driver filter selects exact names", hits({ drivers: [VIET_PHI] }), [31, 32]);
-  eq("default shift filter selects exact times", hits({ starts: ["13:00"] }), [31]);
+  eq("default shift filter searches typed time", hits({ startText: "13:00" }), [31]);
   eq("a driver phrase finds the right Phi", hits({ query: "Nguyễn Hoàng Phi" }), [30]);
   eq("the same phrase without accents", hits({ query: "nguyen hoang phi" }), [30]);
   eq("extra whitespace is collapsed", hits({ query: "  nguyen   hoang   phi  " }), [30]);

@@ -605,7 +605,7 @@ function ReplaceDriverPanel({
 
 /** One operator and the value control it requires. */
 function ConfigColumnFilter({
-  label, operator, text, values, options, onOperatorChange, onTextChange, onValuesChange, textPlaceholder, selectPlaceholder, showOperator = true,
+  label, operator, text, values, options, onOperatorChange, onTextChange, onValuesChange, textPlaceholder, selectPlaceholder,
 }: {
   label: string;
   operator: ConfigTextOperator;
@@ -617,21 +617,12 @@ function ConfigColumnFilter({
   onValuesChange: (values: string[]) => void;
   textPlaceholder: string;
   selectPlaceholder: string;
-  showOperator?: boolean;
 }) {
   const id = useId();
-  const operatorLabel = {
-    contains: "có chứa",
-    not_contains: "không chứa",
-    is: "là",
-    is_not: "không phải",
-  }[operator];
   return (
     <div className="min-w-0 space-y-1">
-      <label htmlFor={showOperator ? id : undefined} className="block text-xs font-medium text-slate-700">
-        {label}{!showOperator && operator !== "is" && <span className="font-normal text-slate-500"> · {operatorLabel}</span>}
-      </label>
-      {showOperator && <select
+      <label htmlFor={id} className="block text-xs font-medium text-slate-700">{label}</label>
+      <select
         id={id}
         value={operator}
         onChange={(e) => onOperatorChange(e.target.value as ConfigTextOperator)}
@@ -641,7 +632,7 @@ function ConfigColumnFilter({
         <option value="not_contains">Không chứa</option>
         <option value="is">Là</option>
         <option value="is_not">Không phải</option>
-      </select>}
+      </select>
       {usesTextInput(operator) ? (
         <input
           type="text"
@@ -671,7 +662,6 @@ function activeColumnFilterCount(operator: ConfigTextOperator, text: string, val
 export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
   const [rows, setRows] = useState<ConfigRowView[]>([]);
   const [filters, setFilters] = useState(EMPTY_CONFIG_FILTERS);
-  const [advancedFilters, setAdvancedFilters] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -812,10 +802,6 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
     + activeColumnFilterCount(filters.startOperator, filters.startText, filters.starts)
     + activeColumnFilterCount(filters.endOperator, filters.endText, filters.ends);
   const hasFilters = activeFilters > 0;
-  const timeSummary = [
-    filters.starts.length && `Bắt đầu: ${filters.starts.slice(0, 2).map((time) => time || "trống").join(", ")}${filters.starts.length > 2 ? ` +${filters.starts.length - 2}` : ""}`,
-    filters.ends.length && `Kết thúc: ${filters.ends.slice(0, 2).map((time) => time || "trống").join(", ")}${filters.ends.length > 2 ? ` +${filters.ends.length - 2}` : ""}`,
-  ].filter(Boolean).join(" · ");
 
   return (
     <Card className="gap-0 py-2 h-full flex flex-col border-slate-200">
@@ -858,10 +844,9 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 lg:grid-cols-3">
           <ConfigColumnFilter
             label="Tài xế"
-            showOperator={advancedFilters}
             operator={filters.driverOperator}
             text={filters.driverText}
             values={[...filters.drivers]}
@@ -878,7 +863,6 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
           />
           <ConfigColumnFilter
             label="Điểm lấy"
-            showOperator={advancedFilters}
             operator={filters.pickupOperator}
             text={filters.pickupText}
             values={[...filters.pickups]}
@@ -895,7 +879,6 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
           />
           <ConfigColumnFilter
             label="Điểm giao"
-            showOperator={advancedFilters}
             operator={filters.dropoffOperator}
             text={filters.dropoffText}
             values={[...filters.dropoffs]}
@@ -910,23 +893,8 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
             textPlaceholder="vd. D001"
             selectPlaceholder="Chọn điểm giao…"
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm" variant="ghost" type="button"
-            className="h-7 px-2 text-xs text-indigo-700"
-            aria-expanded={advancedFilters}
-            onClick={() => setAdvancedFilters((open) => !open)}
-          >
-            {advancedFilters ? "Ẩn bộ lọc thêm" : "Thêm bộ lọc"}
-            {!advancedFilters && timeSummary && " · đang dùng"}
-          </Button>
-          {!advancedFilters && <span className="truncate text-xs text-slate-500">{timeSummary || "Lọc theo giờ bắt đầu, giờ kết thúc"}</span>}
-        </div>
-        {advancedFilters && <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           <ConfigColumnFilter
-            label="Giờ bắt đầu"
-            showOperator={false}
+            label="Giờ bắt đầu (shift_start)"
             operator={filters.startOperator}
             text={filters.startText}
             values={[...filters.starts]}
@@ -942,8 +910,7 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
             selectPlaceholder="Chọn giờ bắt đầu…"
           />
           <ConfigColumnFilter
-            label="Giờ kết thúc"
-            showOperator={false}
+            label="Giờ kết thúc (shift_end)"
             operator={filters.endOperator}
             text={filters.endText}
             values={[...filters.ends]}
@@ -958,7 +925,7 @@ export function ConfigBrowserPanel({ drivers }: { drivers: ConfigDriver[] }) {
             textPlaceholder="vd. 17:00"
             selectPlaceholder="Chọn giờ kết thúc…"
           />
-        </div>}
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] text-slate-600" aria-live="polite">
