@@ -192,6 +192,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-3">
         <h1 className="flex items-center gap-2 text-base font-semibold"><Pill aria-hidden="true" className="size-5" /> Nhà thuốc Diag · Danh mục thuốc</h1>
         <div className="flex items-center gap-2">
+          <a href="/pharmacy/gia" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-600 px-3 text-sm text-slate-200 hover:bg-slate-800 hover:text-white">Tính giá bán</a>
           <Button variant="outline" size="sm" onClick={() => void load()} className="h-9 border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800 hover:text-white">
             <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
           </Button>

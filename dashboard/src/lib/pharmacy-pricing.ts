@@ -91,6 +91,8 @@ export const MARKUP_TIERS: { upTo: number; markup: number }[] = [
 ];
 
 export const VAT_RATES = [0.05, 0.08, 0.1] as const;
+/** Procurement's calculator also takes 0% (không chịu thuế / KCT). */
+export const BUY_VAT_RATES = [0, 0.05, 0.08, 0.1] as const;
 
 export const markupFor = (cost: number) => MARKUP_TIERS.find((t) => cost <= t.upTo)!.markup;
 
@@ -113,4 +115,34 @@ export function sellingPrice(cost: number, vat = 0.05): SellingPrice | null {
   const walkin = round0(cost * (1 + markup));
   const beforeTax = round0(walkin / (1 + vat));
   return { cost, vat, markup, walkin, beforeTax, tax: walkin - beforeTax, margin: beforeTax ? 1 - cost / beforeTax : 0 };
+}
+
+// ── Procurement's calculator (/pharmacy/gia) ─────────────────────────────────
+// Suppliers quote either way, so the person says whether the price includes VAT.
+// Finance's rule reads its cost BEFORE VAT (its margin column is 1 − cost /
+// price-before-VAT, which is only right when the input VAT is claimed back), so a
+// VAT-inclusive quote is brought back to before-VAT first. The tier is chosen on
+// the cost of ONE unit sold (viên, gói…), as every row of Finance's file is.
+
+export interface PurchaseQuote {
+  price: number;          // what the supplier asks, for `units` units
+  includesVat: boolean;
+  vat: number;            // same rate in and out
+  units: number;          // units sold per quoted price (1 = per unit; 30 = a box of 30)
+}
+
+export interface QuotePrice extends SellingPrice {
+  units: number;
+  packWalkin: number;     // units × walk-in per unit: what a whole box sells for
+  profitPerUnit: number;  // beforeTax − cost, đồng
+}
+
+export function priceFromQuote(q: PurchaseQuote): QuotePrice | null {
+  const units = Math.floor(q.units);
+  if (!Number.isFinite(q.price) || q.price <= 0 || !(units >= 1) || !Number.isFinite(q.vat) || q.vat < 0) return null;
+  const perUnit = q.price / units;
+  const cost = q.includesVat ? perUnit / (1 + q.vat) : perUnit;
+  const p = sellingPrice(cost, q.vat);
+  if (!p) return null;
+  return { ...p, units, packWalkin: p.walkin * units, profitPerUnit: p.beforeTax - cost };
 }
