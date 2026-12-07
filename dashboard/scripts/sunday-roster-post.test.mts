@@ -81,11 +81,15 @@ eq("the final says chính thức", post.startsWith("Team gửi lịch làm việ
 eq("no @All in either", (draft + post).includes("@All"), false);
 eq("points at the open-slots picture", post.includes('(xem hình "Ca còn trống")'), true);
 eq("counts two digits, as before", post.includes("Hiện đang trống 02 vị trí"), true);
-eq("lists an empty slot with its hours", post.includes("\n- D022\t06:00 - 15:00\n"), true);
-eq("marks the leave-opened slot, by its short name", post.includes("\n- PK Q2, Bình Thạnh ca 2\t15:00 - 20:00 (cần người thay)"), true);
+eq("lists an empty slot with its hours", post.includes("\n- D022 829 Quang Trung, Phường 12, Quận Gò Vấp, Thành phố Hồ Chí Minh\t|\t06:00 - 15:00\n"), true);
+eq("marks the leave-opened slot, by its short name", post.includes("\n- PK Q2, Bình Thạnh ca 2\t|\t15:00 - 20:00 (cần người thay)"), true);
 eq("never names who is on leave", post.includes("Hùng"), false);
 eq("keeps the B1–B3 leave steps", post.includes("B3: Thường xuyên kiểm tra"), true);
 eq("fits one Zalo message", post.length <= 2000, true);
+eq("two PSCs show both addresses", weeklyPostText("2026-10-25", [line({ area: "D045 + D050" })]).includes("- D045 + D050 417 Hai Bà Trưng, Phường Võ Thị Sáu, Quận 3, Thành phố Hồ Chí Minh + 211 Lê Văn Sỹ"), true);
+const many = weeklyPostText("2026-10-25", Array.from({ length: 25 }, (_, id) => line({ id, area: "D045 + D050" })), "draft");
+eq("too long with addresses → listed without", many.includes("\n- D045 + D050\t|\t06:00 - 15:00\n") && !many.includes("Hai Bà Trưng"), true);
+eq("and still fits", many.length <= 2000, true);
 eq("a full roster says so", weeklyPostText("2026-10-25", [week[1]]).includes("đã đủ người"), true);
 
 const after = [week[1], line({ id: 5, area: "D022", name: "Lan", driver_id: "c" }), week[2]];

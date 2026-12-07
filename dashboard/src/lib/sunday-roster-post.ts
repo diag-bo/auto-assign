@@ -8,6 +8,7 @@
 import { DIAG_LOCATIONS } from "./diag-locations";
 import { addDays } from "./time";
 import { SELF_URL } from "./self-url";
+import { ZALO_TEXT_LIMIT } from "./zalo";
 
 /** One line of a Sunday, with the rostered person already resolved. */
 export type PostLine = {
@@ -79,8 +80,19 @@ const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** One "- " line per slot: sent as Zalo markdown, each becomes a real bullet. */
-function slotList(open: PostLine[]): string {
-  return open.map((l) => `- ${displayArea(l.area)}\t${displayShift(l.shift)}${l.away ? " (cần người thay)" : ""}`).join("\n");
+function slotList(open: PostLine[], addresses: boolean): string {
+  return open.map((l) => {
+    const place = [displayArea(l.area), addresses ? pscAddresses(l.area).join(" + ") : ""].filter(Boolean).join(" ");
+    return `- ${place}\t|\t${displayShift(l.shift)}${l.away ? " (cần người thay)" : ""}`;
+  }).join("\n");
+}
+
+/** Zalo refuses a text over 2000 characters, so a week with too many open slots
+ *  is listed without addresses (the picture has them). 100 is left for the
+ *  "[GỬI THỬ…]" line a test send puts in front. */
+function withSlots(open: PostLine[], text: (slots: string) => string): string {
+  const full = text(slotList(open, true));
+  return full.length <= ZALO_TEXT_LIMIT - 100 ? full : text(slotList(open, false));
 }
 
 /** Wednesday 13:00 sends the DRAFT, Friday 13:00 the FINAL. */
@@ -104,10 +116,10 @@ export function weeklyPostText(date: string, lines: PostLine[], stage: Stage = "
       : `Team gửi lịch làm việc chủ nhật chính thức ngày ${dmy(date)}`,
     `Kiểm tra ca làm việc chủ nhật tương ứng trên link chấm công => Mục/Tab "Lịch CN" (Xem hình đính kèm)*`,
   ];
-  const slots = open.length
+  const slots = (list: string) => open.length
     ? [
         `Hiện đang trống ${pad2(open.length)} vị trí (xem hình "Ca còn trống"), ai có thể làm thì bấm "Nhận ca" trong Tab "Lịch CN" (ai nhận trước sẽ được xếp ca):`,
-        slotList(open),
+        list,
       ]
     : ["Lịch chủ nhật đã đủ người, cảm ơn cả nhà!"];
   const tail = [
@@ -118,7 +130,7 @@ export function weeklyPostText(date: string, lines: PostLine[], stage: Stage = "
     "Cảm ơn cả nhà",
     SUNDAY_TAB_URL,
   ];
-  return [...head, ...slots, ...tail].join("\n");
+  return withSlots(open, (list) => [...head, ...slots(list), ...tail].join("\n"));
 }
 
 /** The group line after a driver takes a slot. `lines` is the roster AFTER the claim. */
@@ -126,7 +138,7 @@ export function claimText(date: string, name: string, line: Pick<PostLine, "area
   const open = openLines(lines);
   const took = `✅ ${name} đã nhận ca ${displayArea(line.area)} ${displayShift(line.shift)} — Chủ nhật ${dmy(date).slice(0, 5)}.`;
   return open.length
-    ? `${took}\nCòn ${pad2(open.length)} vị trí trống:\n${slotList(open)}\nBấm "Nhận ca" trong Tab "Lịch CN": ${SUNDAY_TAB_URL}`
+    ? withSlots(open, (list) => `${took}\nCòn ${pad2(open.length)} vị trí trống:\n${list}\nBấm "Nhận ca" trong Tab "Lịch CN": ${SUNDAY_TAB_URL}`)
     : `${took}\nLịch chủ nhật đã đủ người 🎉`;
 }
 
@@ -139,5 +151,5 @@ export function adminAlertText(date: string, lines: PostLine[], next?: Stage): s
   const open = openLines(lines);
   if (!open.length) return null;
   const when = next ? ` — ${STAGE_LABEL[next].toLowerCase()} gửi tài xế lúc 13:00 ${POST_DAY[next]}` : "";
-  return `⚠️ Lịch CN ${dmy(date).slice(0, 5)} còn ${pad2(open.length)} vị trí chưa có người${when}:\n${slotList(open)}\nCần điều phối xếp người trong Lịch Chủ nhật.`;
+  return withSlots(open, (list) => `⚠️ Lịch CN ${dmy(date).slice(0, 5)} còn ${pad2(open.length)} vị trí chưa có người${when}:\n${list}\nCần điều phối xếp người trong Lịch Chủ nhật.`);
 }
