@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-pricing.test.mts
  */
 import assert from "node:assert/strict";
-import { codePrefix, isCleanCode, markupFor, nextDrugCode, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
+import { codePrefix, existingProduct, priceFromQuote, isCleanCode, markupFor, nextDrugCode, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
 
 // The sheet's own codes, where the first word was already plain.
 assert.equal(codePrefix("Lipanthyl NT 145"), "LIPAN");
@@ -36,6 +36,15 @@ assert.equal(nextDrugCode("lipanthyl", ["lipan-009"]), "LIPAN-010");
 assert.equal(nextDrugCode("???", inUse), "");
 assert.ok(isCleanCode("LIPAN-001") && isCleanCode("ZINC0-012"));
 for (const c of ["ORAL--001", "GẠC00-001", "Β-SOL-001", "NO-SP-001"]) assert.ok(!isCleanCode(c), c);
+
+// A product already in KiotViet keeps its code, however it was made (Oral-B stays ORAL--001).
+const known = [{ code: "ORAL--001", name: "Oral-B Pro 100" }, { code: "LIPAN-001", name: "Lipanthyl NT 145" }, { code: "GẠC00-001", name: "Gạc Y tế Đông Pha" }];
+assert.equal(existingProduct("ORAL-B  pro 100", known)?.code, "ORAL--001");
+assert.equal(existingProduct("Gac y te dong pha", known)?.code, "GẠC00-001");
+assert.equal(existingProduct("Oral-B Pro 500", known), undefined);
+assert.equal(existingProduct("", known), undefined);
+assert.deepEqual(sameFamily("Oral-B Pro 500", known).map((k) => k.code), ["ORAL--001"]);   // listed by its name
+assert.deepEqual(sameFamily("Lipanthyl 200M", known).map((k) => k.code), ["LIPAN-001"]);
 
 // Markup tiers on the unit cost.
 assert.equal(markupFor(1000), 0.15);
@@ -70,5 +79,24 @@ assert.ok(Math.abs(sellingPrice(349.59375)!.margin - 0.0872) < 0.001);
 assert.ok(Math.abs(sellingPrice(5979.995)!.margin - 0.0187) < 0.001);
 assert.ok(Math.abs(sellingPrice(500_000)!.margin) < 0.001);      // 5% markup − 5% VAT = nothing
 assert.ok(sellingPrice(2_000_000)!.margin < 0);                   // 2.5% markup: a loss
+
+// Procurement's calculator: a quote before VAT per unit is exactly Finance's rule.
+assert.equal(priceFromQuote({ price: 5979.995, includesVat: false, vat: 0.05, units: 1 })!.walkin, 6399);
+// A box of 30 quoted at 179.400đ before VAT = 5.980đ a unit → same price; the box sells for 30 of them.
+const box = priceFromQuote({ price: 179_400, includesVat: false, vat: 0.05, units: 30 })!;
+assert.equal(box.walkin, 6399);
+assert.equal(box.packWalkin, 6399 * 30);
+// The same box quoted WITH 5% VAT: 188.370đ → 179.400đ before VAT → the same price.
+assert.equal(priceFromQuote({ price: 188_370, includesVat: true, vat: 0.05, units: 30 })!.walkin, 6399);
+// The tier is chosen on the before-VAT unit cost: 1.040đ with VAT = 990,5đ before → 15%.
+assert.equal(priceFromQuote({ price: 1040, includesVat: true, vat: 0.05, units: 1 })!.markup, 0.15);
+// 8% VAT, 54.000đ before VAT: Finance's rule sells at a 500đ loss.
+const gac = priceFromQuote({ price: 54_000, includesVat: false, vat: 0.08, units: 1 })!;
+assert.equal(gac.walkin, 57_780);
+assert.equal(Math.round(gac.profitPerUnit), -500);
+// 0% VAT keeps the whole markup.
+assert.equal(priceFromQuote({ price: 10_000, includesVat: false, vat: 0, units: 1 })!.beforeTax, 10_700);
+for (const bad of [{ price: 0, units: 1 }, { price: 100, units: 0 }, { price: NaN, units: 1 }])
+  assert.equal(priceFromQuote({ ...bad, includesVat: false, vat: 0.05 }), null);
 
 console.log("pharmacy-pricing: ok");
