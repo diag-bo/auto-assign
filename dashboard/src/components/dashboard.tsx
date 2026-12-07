@@ -690,19 +690,17 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
 
-  /** Main menu, on the dark header bar. Icons at every width (2026-12): they
-   *  are the scent each entry gives off. The menu scrolls rather than wraps
-   *  (flex-basis 0 from 1200px), so they can no longer push the bar onto a
-   *  second line. */
+  /** Main menu, on the dark header bar. Icons only from 2xl (1536px): below
+   *  that the labels alone fit the bar (supervisor's call, 2026-12-08). */
   const navBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
+    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${
       active ? "bg-white text-slate-900" : "text-slate-300 hover:bg-slate-800 hover:text-white"
     }`;
   /** Sub-menus (Master Setup, Khoảng cách & Hiệu suất): the main menu's height,
    *  icon rule and focus ring; the active item wears the header bar's colour so
    *  it reads as a child of the dark menu above. */
   const tabBtn = (active: boolean) =>
-    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors border flex items-center gap-1.5 whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
+    `min-h-9 px-2.5 text-xs font-semibold rounded transition-colors border flex items-center gap-1.5 whitespace-nowrap [&>svg]:hidden 2xl:[&>svg]:block outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 ${
       active
         ? "bg-slate-900 text-white border-slate-900"
         : "text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900"
