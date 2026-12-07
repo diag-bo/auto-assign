@@ -98,6 +98,7 @@ export function TimeSelect({
 
 /** What the panel header discloses, so aria-expanded actually points at it. */
 const LIST_ID = "config-todo-list";
+const SECTION_IDS = { overlaps: "config-todo-overlaps", unfinished: "config-todo-unfinished", gaps: "config-todo-gaps" } as const;
 
 function driverProfiles(value: string, renderProfile?: ConfigProfileRenderer) {
   return splitDriverNames(value).map((name, i) => <Fragment key={name}>
@@ -1246,6 +1247,11 @@ export function ConfigTodoPanel({
   if (gaps.length === 0 && groupedUnfinished.length === 0 && overlaps.length === 0) return null;
 
   const listBox = "divide-y divide-slate-100 overflow-hidden rounded-md border border-slate-200";
+  /** A count badge opens the list and lands on its own section. */
+  const openAt = (id: string) => {
+    setOpen(true);
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  };
 
   /**
    * Worst first: the hole that has swallowed the most jobs is the one worth an
@@ -1264,12 +1270,17 @@ export function ConfigTodoPanel({
   return (
     <Card className="gap-0 py-2 shrink-0 border-slate-200">
       <CardContent className="space-y-1.5 px-3">
+        {/* The header is a row, not one big button: each count is its own
+            button that opens the list AT that section, so "37 chưa có tài xế"
+            reads as the way into those 37 rather than a label on a toggle. */}
+        <div className="flex w-full flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="flex w-full items-center gap-2 rounded py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
+          className="flex items-center gap-2 rounded py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50"
           aria-expanded={open}
           aria-controls={LIST_ID}
+          title={open ? "Thu gọn danh sách" : "Mở danh sách các dòng config cần sửa"}
         >
           {/* The chevron LEADS, beside the label it opens — a lone ▸ at the far
               right edge sat a screen-width away from anything it belonged to. */}
@@ -1281,42 +1292,52 @@ export function ConfigTodoPanel({
             <ClipboardList className="size-4 text-amber-600" strokeWidth={2} />
             Cần tạo config
           </span>
+        </button>
           {/* Announced: clearing the last row of a kind is the one thing on this
               panel a screen-reader user would otherwise have no way of noticing. */}
           <span className="contents" role="status" aria-live="polite">
           {overlaps.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed">
+            <button type="button" onClick={() => openAt(SECTION_IDS.overlaps)}
+              title="Hai dòng config cùng điểm trùng giờ: job rơi vào giờ đó bị CLASH, không được gán. Bấm để xem và sửa."
+              className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/50">
               {overlaps.length} trùng config
-            </span>
+            </button>
           )}
           {groupedUnfinished.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed">
-              {groupedUnfinished.length} chưa có tài xế
-            </span>
+            <button type="button" onClick={() => openAt(SECTION_IDS.unfinished)}
+              title="Tuyến đã có dòng config nhưng chưa gán tài xế: job của tuyến này không được tự động gán. Bấm để xem và gán."
+              className="inline-flex items-center gap-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/50">
+              {groupedUnfinished.length} tuyến chưa có tài xế
+            </button>
           )}
           {gaps.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed">
-              {gaps.length} thiếu ca
-            </span>
+            <button type="button" onClick={() => openAt(SECTION_IDS.gaps)}
+              title="Khung giờ không dòng config nào trực: job đặt vào giờ đó không được gán. Xếp theo số lần đã gặp. Bấm để xem và nối ca."
+              className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0 text-[11px] font-semibold leading-relaxed hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/50">
+              {gaps.length} khoảng thiếu ca
+            </button>
           )}
           </span>
-          {/* When the sheet was last READ, not when the cycle ran. The parse is
-              event-based, so a hand-edit stays invisible until someone presses
-              Refresh — without this, a row already fixed in the sheet reads as a
-              bug rather than as a stale list. */}
+          {/* When the config was last READ, not when the cycle ran. The parse is
+              event-based, so a hand-edit stays invisible until the list is
+              fetched again — without this, a row already fixed reads as a bug
+              rather than as a stale list. Worded as the time the LIST was
+              worked out, so it does not read as the same clock as the table
+              below, which is read separately. */}
           {parsedAt && (
-            <span className="text-[11px] text-slate-500">
-              đọc config {parsedAt.slice(11, 16)}
+            <span className="text-[11px] text-slate-500"
+              title={`Danh sách này tính từ config đọc lúc ${parsedAt.slice(11, 16)}. Sau khi lưu ở đây danh sách tự cập nhật; sửa ở bảng bên dưới thì mở lại tab Config để tính lại.`}>
+              tính lúc {parsedAt.slice(11, 16)}
             </span>
           )}
-        </button>
+        </div>
 
         {/* Independent scroll areas keep both queues visible without consuming
             the space needed by the Config browser below. */}
         {open && (
           <div id={LIST_ID} className="space-y-3">
             {overlaps.length > 0 && (
-              <section aria-label="Trùng config" className="max-h-[38vh] overflow-y-auto">
+              <section id={SECTION_IDS.overlaps} aria-label="Trùng config" className="max-h-[38vh] overflow-y-auto">
                 <SectionHeader label="Trùng config" count={overlaps.length} tone="amber" className="pt-0.5" />
                 <div className={listBox}>
                   {overlaps.map((o) => (
@@ -1333,8 +1354,8 @@ export function ConfigTodoPanel({
               </section>
             )}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <section aria-label="Dòng config chưa có tài xế" className="min-w-0 space-y-1">
-                <SectionHeader label="Chưa có tài xế" count={groupedUnfinished.length} className="pt-0.5" />
+              <section id={SECTION_IDS.unfinished} aria-label="Dòng config chưa có tài xế" className="min-w-0 space-y-1">
+                <SectionHeader label="Tuyến chưa có tài xế" count={groupedUnfinished.length} className="pt-0.5" />
                 <div className="max-h-[38vh] overflow-y-auto">
                   <div className={listBox}>
                     {groupedUnfinished.map((rows) => (
@@ -1344,7 +1365,7 @@ export function ConfigTodoPanel({
                   </div>
                 </div>
               </section>
-              <section aria-label="Giờ không có ai trực" className="min-w-0 space-y-1">
+              <section id={SECTION_IDS.gaps} aria-label="Giờ không có ai trực" className="min-w-0 space-y-1">
                 <SectionHeader label="Thiếu ca — giờ không ai trực" count={gaps.length} tone="amber" className="pt-0.5" />
                 <div className="max-h-[38vh] overflow-y-auto">
                   <div className={listBox}>
