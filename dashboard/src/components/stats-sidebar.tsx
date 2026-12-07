@@ -38,6 +38,9 @@ export function ServiceStatus({ mappingCount, pscRouteCount, lastChecked, deploy
       : checkedMs > 0 && Date.now() - checkedMs < 6 * 60 * 1000;
 
   const tooltip = [
+    fresh
+      ? `Lượt tự động gán gần nhất: ${lastCheckedLabel ?? "—"}`
+      : `Không có lượt tự động gán nào từ ${lastCheckedLabel ?? "—"} (quá 6 phút) — kiểm tra công tắc BẬT/TẮT`,
     `${mappingCount} mapping(s) · ${pscRouteCount} PSC route(s) loaded`,
     ...(deployments.length > 1
       ? deployments.map((d) => `${d.id}: ${d.fresh ? "OK" : "mất tín hiệu"} (${hhmm(d.ts)})`)
@@ -55,7 +58,7 @@ export function ServiceStatus({ mappingCount, pscRouteCount, lastChecked, deploy
     >
       <span aria-hidden="true" className={`w-2 h-2 rounded-full ${fresh ? "bg-green-400 motion-safe:animate-pulse" : "bg-red-400"}`} />
       <span className="sr-only">{fresh ? "Hệ thống đang chạy," : "Mất tín hiệu hệ thống,"}</span>
-      <span className="hidden sm:inline">Cập nhật</span>
+      <span className="hidden sm:inline">Chạy lúc</span>
       <span>{lastCheckedLabel ?? "—"}</span>
       {deployments.length > 1 && (
         <span className="border-l border-current/30 pl-1.5 tabular-nums">

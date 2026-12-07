@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
+import { AlertTriangle, Banknote, Bot, Contact, CalendarClock, CalendarDays, ChevronDown, ClipboardList, Clock3, Gauge, HatGlasses, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Search, Settings2, Truck, UserPlus } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -686,6 +686,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     leave.invalid.filter((r) => !r.recovered).length;
 
   const setupActive = ["config", "schedule", "shifts", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
+  const investigateActive = rightTab === "live" || rightTab === "batch";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
 
@@ -726,14 +727,17 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
 
       {/* Header — wraps to multiple rows on narrow screens */}
       <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 justify-between shrink-0">
-        <h1 className="min-w-0 text-base 2xl:text-lg font-semibold truncate">Fleet Auto-Assign</h1>
+        <h1 className="shrink-0 text-base 2xl:text-lg font-semibold" title="Fleet Auto-Assign">Fleet</h1>
 
         {/* The main menu lives IN the header bar: as a row of its own under it, it
             cost every tab ~55px of height before any content. One line from 1200px
             (not xl: a 1920px laptop at 150% scaling is ~1278px wide); below that the menu takes the bar's SECOND line, under the
             title and controls — letting the controls wrap instead left them alone
-            on a line of their own with an empty half-bar beside them. */}
-        <nav aria-label="Điều hướng chính" className="order-last basis-full min-[1200px]:order-none min-[1200px]:basis-auto min-[1200px]:flex-1 min-w-0 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
+            on a line of their own with an empty half-bar beside them. From 1200px
+            the menu's flex-basis is 0, so on a tight bar it scrolls sideways
+            instead of pushing the controls onto a second line (basis-auto let the
+            menu's full width decide, and the controls wrapped at ~1500px). */}
+        <nav aria-label="Điều hướng chính" className="order-last basis-full min-[1200px]:order-none min-[1200px]:basis-0 min-[1200px]:flex-1 min-w-0 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
             <button aria-pressed={rightTab === "attention"} onClick={() => setRightTab("attention")} className={navBtn(rightTab === "attention")}>
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} />
               Cần xử lý
@@ -743,11 +747,14 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 </span>
               )}
             </button>
-            <button aria-pressed={rightTab === "live"} onClick={() => setRightTab("live")} className={navBtn(rightTab === "live")}>
-              <NotebookText aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Nhật ký
-            </button>
-            <button aria-pressed={rightTab === "batch"} onClick={() => setRightTab("batch")} className={navBtn(rightTab === "batch")}>
-              <Search aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Tra cứu VID / Batch
+            {/* Nhật ký and Tra cứu VID / Batch are both for looking into what
+                happened, so they are one menu entry with a sub-menu. */}
+            <button aria-pressed={investigateActive} onClick={() => { if (!investigateActive) setRightTab("live"); }} className={navBtn(investigateActive)}
+              title="Nhật ký chạy và tra cứu VID / Batch">
+              {/* Incognito hat + glasses = investigation. Shown at every width (the
+                  other menu icons appear only from 2xl): it is the cue that
+                  Nhật ký and VID / Batch live here. */}
+              <HatGlasses aria-hidden="true" className="block! size-4 shrink-0" strokeWidth={1.75} /> Tra cứu
             </button>
             <button aria-pressed={setupActive} onClick={() => { if (!setupActive) setRightTab("config"); }} className={navBtn(setupActive)}>
               <Settings2 aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Master Setup
@@ -810,7 +817,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               {/* Quiet on the dark bar: the rarest action (it already runs at 05:00)
                   was the loudest block on it. The label stays put while syncing —
                   the icon spins — so the one-line bar never reflows. */}
-              <Button variant="outline" size="sm" className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60" disabled={!!syncingSource || syncingMisa} aria-busy={!!syncingSource || syncingMisa || undefined} title={syncingSource || syncingMisa ? "Đang đồng bộ…" : undefined}>
+              <Button variant="outline" size="sm" className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60" disabled={!!syncingSource || syncingMisa} aria-busy={!!syncingSource || syncingMisa || undefined} title={syncingSource || syncingMisa ? "Đang đồng bộ…" : "Kéo dữ liệu mới từ Cartrack / MISA / Labcenter về Supabase (tự chạy 05:00 mỗi ngày)"}>
                 <RefreshCw aria-hidden="true" className={`size-4 ${syncingSource || syncingMisa ? "motion-safe:animate-spin" : ""}`} />
                 <span className="2xl:hidden">Đồng bộ</span><span className="hidden 2xl:inline">Đồng Bộ Thông Tin</span>
                 {(syncingSource || syncingMisa) && <span className="sr-only">: đang đồng bộ</span>}
@@ -853,6 +860,14 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             ] as const).map(([tab, Icon, label]) => <button key={tab} aria-pressed={rightTab === tab} onClick={() => setRightTab(tab)} className={tabBtn(rightTab === tab)}>
               <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> {label}
             </button>)}
+          </nav>}
+          {investigateActive && <nav aria-label="Tra cứu" className="flex flex-wrap items-center gap-1 shrink-0">
+            <button aria-pressed={rightTab === "live"} onClick={() => setRightTab("live")} className={tabBtn(rightTab === "live")}>
+              <NotebookText aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Nhật ký
+            </button>
+            <button aria-pressed={rightTab === "batch"} onClick={() => setRightTab("batch")} className={tabBtn(rightTab === "batch")}>
+              <Search aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> VID / Batch
+            </button>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
             <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}>Khoảng cách</button>

@@ -680,6 +680,9 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
   const [meta, setMeta] = useState<{ tab: string; fetchedAt: string } | null>(null);
   const sundayEditable = readOnly && !!meta?.tab.startsWith("Supabase");
   const [noAreaOnly, setNoAreaOnly] = useState(false);
+  /** "N điểm chưa có config" as a filter: those rows sort LAST, so behind the
+   *  render cap they were a count nobody could reach. */
+  const [unmappedOnly, setUnmappedOnly] = useState(false);
   const [clientMetadata, setClientMetadata] = useState<ClientMeta[] | null>(sessionMetadata?.refreshKey === refreshKey ? sessionMetadata.clients : null);
   const [driverMetadata, setDriverMetadata] = useState<DriverMeta[] | null>(sessionMetadata?.refreshKey === refreshKey ? sessionMetadata.drivers : null);
   const [metaBusy, setMetaBusy] = useState(false);
@@ -858,8 +861,9 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
     [optionValues.ends],
   );
   const noArea = (r: ConfigRowView) => readOnly && !r.unmapped && !!r.areas && r.areas.length === 0;
+  const unmappedCount = useMemo(() => rows.filter((r) => r.unmapped).length, [rows]);
   const noAreaCount = useMemo(() => rows.filter(noArea).length, [rows, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
-  const matches = useMemo(() => sortConfigRows(filterConfigRows(rows, filters).filter(r => !noAreaOnly || noArea(r))), [rows, filters, noAreaOnly, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matches = useMemo(() => sortConfigRows(filterConfigRows(rows, filters).filter(r => (!noAreaOnly || noArea(r)) && (!unmappedOnly || r.unmapped))), [rows, filters, noAreaOnly, unmappedOnly, readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   // The cap applies AFTER the sort, so it is the first N of a stable ordering
   // rather than an arbitrary slice of the sheet. Which rows get cut is then
   // something the reader can predict, and narrowing the search is a way to
@@ -945,7 +949,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
     + activeColumnFilterCount(filters.nearestPscOperator, filters.nearestPscText, filters.nearestPscs)
     + activeColumnFilterCount(filters.startOperator, filters.startText, filters.starts)
     + activeColumnFilterCount(filters.endOperator, filters.endText, filters.ends);
-  const hasFilters = activeFilters > 0;
+  const hasFilters = activeFilters > 0 || unmappedOnly;
   const advancedCount = activeFilters - Number(Boolean(filters.query.trim()));
   const expandedTools = advancedFilters || replacing || selectedRows.length > 0 || !!editing;
 
@@ -961,7 +965,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
               key={day} type="button" aria-pressed={configDay === day}
               disabled={!!editing || replacing || selected.size > 0 || profileEditing}
               title={editing || replacing || selected.size > 0 ? "Đóng trình sửa hoặc bỏ chọn dòng trước khi đổi ngày" : undefined}
-              onClick={() => { if (day === configDay) return; closeProfile(); setNoAreaOnly(false); setSheetRows([]); setMeta(null); setLoading(true); clearSelection(); setLimit(RENDER_CAP); setConfigDay(day); }}
+              onClick={() => { if (day === configDay) return; closeProfile(); setNoAreaOnly(false); setUnmappedOnly(false); setSheetRows([]); setMeta(null); setLoading(true); clearSelection(); setLimit(RENDER_CAP); setConfigDay(day); }}
               className={`h-7 rounded px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50 ${configDay === day ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-200 hover:text-slate-900"}`}>
               {label}
             </button>)}
@@ -980,18 +984,21 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           {/* Freshness beside the button that renews it, rather than on a
               status line below the filters where nothing could be done about it. */}
           {(meta?.tab || meta?.fetchedAt) && (
-            <span className="text-[11px] text-slate-500">
-              {meta?.tab}{meta?.tab && meta?.fetchedAt && " · "}{meta?.fetchedAt && `đọc ${meta.fetchedAt.slice(11, 16)}`}
+            <span className="text-[11px] text-slate-500"
+              title={`Nguồn: ${meta?.tab || "Supabase"}. Bảng đọc lúc ${meta?.fetchedAt?.slice(11, 16) || "—"}; bấm "Tải lại config" để đọc lại. Khác "Đồng bộ" trên thanh trên cùng, nút này không kéo dữ liệu mới từ Cartrack / MISA / Labcenter.`}>
+              {meta?.fetchedAt ? `Bảng đọc lúc ${meta.fetchedAt.slice(11, 16)}` : meta?.tab}
             </span>
           )}
           {metaBusy && <span className="text-[11px] text-slate-500">Đang tải thông tin…</span>}
-          <Button size="sm" variant="outline" className="h-9 px-3 text-xs" onClick={()=>setCreatingDriver(true)} disabled={metaBusy}>
+          <Button size="sm" variant="outline" className="h-9 px-3 text-xs" onClick={()=>setCreatingDriver(true)} disabled={metaBusy}
+            title="Thêm tài xế mới vào Cartrack và Supabase">
             <UserPlus aria-hidden="true" className="size-3.5"/>Tạo tài xế
           </Button>
           <Button
             size="sm" variant="default"
             className="h-9 bg-indigo-600 px-3 text-xs font-semibold hover:bg-indigo-700"
             aria-expanded={replacing}
+            title={readOnly ? "Chủ nhật lấy tài xế từ Lịch Chủ nhật — đổi ở tab đó" : "Chuyển các dòng config của một tài xế sang tài xế khác (giữ giờ và điểm giao). Dùng khi tài xế nghỉ việc hoặc đổi tuyến."}
             onClick={() => setReplacing((v) => !v)}
             disabled={readOnly || loading || !!err || rows.length === 0}
           >
@@ -1006,7 +1013,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           >
             <RefreshCw aria-hidden="true" className={`size-3.5 ${loading || metaBusy ? "motion-safe:animate-spin" : ""}`} />
             <DataSourceIcon source="supabase" className="size-4" />
-            {loading || metaBusy ? "Đang tải…" : "Tải lại"}
+            {loading || metaBusy ? "Đang tải…" : "Tải lại config"}
           </Button>
         </div>
 
@@ -1149,15 +1156,23 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           <p className="text-[11px] text-slate-600" aria-live="polite">
             {hasFilters
               ? <><span className="font-semibold tabular-nums text-slate-800">{matches.length}</span> / {rows.length} dòng khớp</>
-              : <><span className="font-semibold tabular-nums text-slate-800">{rows.length}</span> dòng{clientMetadata && ` · ${rows.filter((r) => r.unmapped).length} chưa có config`}</>}
-            {matches.length > shown.length && <span className="text-slate-500"> · đang hiện {shown.length}</span>}
+              : <><span className="font-semibold tabular-nums text-slate-800">{rows.length}</span> dòng</>}
+            {matches.length > shown.length && <span className="text-slate-500"> · đang hiện {shown.length} dòng đầu, xem thêm ở cuối bảng</span>}
           </p>
+          {clientMetadata && unmappedCount > 0 && (
+            <Button size="sm" variant={unmappedOnly ? "default" : "outline"} aria-pressed={unmappedOnly}
+              title={unmappedOnly ? "Bỏ lọc, hiện lại mọi dòng" : "Điểm lấy mẫu chưa có dòng config nào: job từ đây không được tự động gán. Bấm để chỉ hiện các điểm này."}
+              className={`mr-auto h-7 px-2 text-[11px] ${unmappedOnly ? "bg-amber-600 hover:bg-amber-700" : "border-amber-300 text-amber-800 hover:bg-amber-50"}`}
+              onClick={() => { setUnmappedOnly(v => !v); setLimit(RENDER_CAP); clearSelection(); }}>
+              {unmappedCount} điểm chưa có config
+            </Button>
+          )}
           {hasFilters && (
             <Button
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-[11px] text-slate-600"
-              onClick={() => updateFilters(EMPTY_CONFIG_FILTERS)}
+              onClick={() => { setUnmappedOnly(false); updateFilters(EMPTY_CONFIG_FILTERS); }}
             >
               Xoá bộ lọc
             </Button>
@@ -1263,7 +1278,12 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
                   <th className="px-2 py-1 text-left font-medium">Tuyến</th>
                   <th className="px-2 py-1 text-left font-medium">Thời gian</th>
                   <th className="px-2 py-1 text-left font-medium">{readOnly ? "Khu vực · tài xế" : "Tài xế"}</th>
-                  <th className="px-2 py-1 text-left font-medium whitespace-nowrap">Điểm giao thay thế</th>
+                  <th className="px-2 py-1 text-left font-medium whitespace-nowrap">
+                    <span className="cursor-help underline decoration-dotted underline-offset-2"
+                      title="Khi gán, job của dòng này được đổi điểm giao sang điểm ở đây thay cho điểm giao đặt trên job. Trống = giữ điểm giao của job.">
+                      Điểm giao thay thế
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody>

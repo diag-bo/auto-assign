@@ -88,9 +88,16 @@ export function PickupSetupPanel() {
             />
             <Timer className="size-4 shrink-0 text-indigo-600" strokeWidth={2} />
             <span className="text-sm font-semibold text-slate-800">ETA lấy mẫu trên cổng khách hàng</span>
-            {data && (
+            {/* Collapsed and not yet loaded, the title alone said nothing about
+                what opening it would show. The counts arrive only on open (the
+                comparison is on demand), so say what it is until then. */}
+            {data ? (
               <span className="text-[11px] text-slate-500">
-                {data.places} địa điểm · {data.proposals.length} lệch · {data.drift.length} Labcenter đổi
+                {data.places} địa điểm · {data.proposals.length} lệch thực tế · {data.drift.length} bị Labcenter đổi
+              </span>
+            ) : !open && (
+              <span className="truncate text-[11px] text-slate-500">
+                So ETA hứa với khách với thời gian lấy mẫu thực tế 30 ngày — mở để xem
               </span>
             )}
           </button>
