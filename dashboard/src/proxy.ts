@@ -58,6 +58,7 @@ export const config = {
     "/api/pay/parking",
     "/api/pay/shifts",
     "/api/pay/team",
+    "/api/pharmacy/:path*",
     "/api/pickup-setup",
     "/api/schedule-job/:path*",
     "/api/shift-grid",
