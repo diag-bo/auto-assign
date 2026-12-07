@@ -24,6 +24,9 @@ misa-fetcher/out/
 # Added by code-review-graph
 .code-review-graph/
 
+# Solver export (staff names, client list) — regenerate with dashboard/scripts/export-solver-data.mts
+solver-data/
+
 # Rendered artefacts — 100 MB+ of images, regenerate with output/collage/render-collage.js
 output/
 
