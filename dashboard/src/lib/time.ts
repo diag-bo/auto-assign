@@ -91,7 +91,9 @@ export function vnMinutesSinceMidnight(d: Date = new Date()): number {
  */
 export function parseVnTimestamp(ts: string | undefined | null): Date {
   if (!ts) return new Date(NaN);
-  return new Date(ts.replace(" ", "T") + "+07:00");
+  // The route timeline sends its own offset ("…T11:17:05+07:00"); appending a second
+  // one made an Invalid Date. Keep the wall-clock part only, as t19 does.
+  return new Date(ts.slice(0, 19).replace(" ", "T") + "+07:00");
 }
 
 /**
