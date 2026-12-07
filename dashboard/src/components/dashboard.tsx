@@ -729,6 +729,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 justify-between shrink-0">
         <h1 className="shrink-0 text-base 2xl:text-lg font-semibold" title="Fleet Auto-Assign">Fleet</h1>
 
+        {/* Below 1200px the menu WRAPS onto as many rows as it needs: as one
+            sideways-scrolling row, phones showed the last tabs cut off at the
+            edge with nothing to say there was more (2026-12-08). */}
         {/* The main menu lives IN the header bar: as a row of its own under it, it
             cost every tab ~55px of height before any content. One line from 1200px
             (not xl: a 1920px laptop at 150% scaling is ~1278px wide); below that the menu takes the bar's SECOND line, under the
@@ -737,7 +740,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             the menu's flex-basis is 0, so on a tight bar it scrolls sideways
             instead of pushing the controls onto a second line (basis-auto let the
             menu's full width decide, and the controls wrapped at ~1500px). */}
-        <nav aria-label="Điều hướng chính" className="order-last basis-full min-[1200px]:order-none min-[1200px]:basis-0 min-[1200px]:flex-1 min-w-0 flex items-center gap-1 overflow-x-auto overflow-y-hidden">
+        <nav aria-label="Điều hướng chính" className="order-last basis-full min-[1200px]:order-none min-[1200px]:basis-0 min-[1200px]:flex-1 min-w-0 flex flex-wrap min-[1200px]:flex-nowrap items-center gap-1 min-[1200px]:overflow-x-auto min-[1200px]:overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button aria-pressed={rightTab === "attention"} onClick={() => setRightTab("attention")} className={navBtn(rightTab === "attention")}>
               <AlertTriangle aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} />
               Cần xử lý
@@ -764,7 +767,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               <Banknote aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Lương
             </button>
         </nav>
-        <div className="flex items-center gap-3 sm:gap-4 ml-auto">
+        {/* Wraps on a phone: the four controls are ~460px wide unwrapped and ran
+            off the right edge of a 390px screen. The account name gives way first. */}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-4 ml-auto">
           {/* The engine as one unit: its heartbeat ("Cập nhật 13:48", the last
               cycle) right beside its on/off switch, so "is it on and alive?" is
               read in one place rather than across the whole bar. */}
@@ -817,7 +822,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                   the icon spins — so the one-line bar never reflows. */}
               <Button variant="outline" size="sm" className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60" disabled={!!syncingSource || syncingMisa} aria-busy={!!syncingSource || syncingMisa || undefined} title={syncingSource || syncingMisa ? "Đang đồng bộ…" : "Kéo dữ liệu mới từ Cartrack / MISA / Labcenter về Supabase (tự chạy 05:00 mỗi ngày)"}>
                 <RefreshCw aria-hidden="true" className={`size-4 ${syncingSource || syncingMisa ? "motion-safe:animate-spin" : ""}`} />
-                <span className="2xl:hidden">Đồng bộ</span><span className="hidden 2xl:inline">Đồng Bộ Thông Tin</span>
+                {/* Icon only (supervisor, 2026-12-08): the label cost the menu its room. */}
+                <span className="sr-only">Đồng bộ thông tin</span>
                 {(syncingSource || syncingMisa) && <span className="sr-only">: đang đồng bộ</span>}
                 <ChevronDown aria-hidden="true" className="size-3.5 text-slate-400" />
               </Button>
@@ -837,7 +843,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
           </DropdownMenu.Root>
           <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`}
             className="h-9 gap-2 border-slate-600 bg-transparent text-slate-200 shadow-none hover:bg-slate-800 hover:text-white focus-visible:ring-sky-400/60">
-            <span className="max-w-40 truncate">{user.name || user.email}</span>
+            <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span>
             <LogOut aria-hidden="true" className="size-4" />
             <span className="sr-only">Đăng xuất</span>
           </Button>
