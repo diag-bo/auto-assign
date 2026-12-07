@@ -46,6 +46,30 @@ export function nextDrugCode(name: string, existing: string[]): string {
   return `${prefix}-${String(max + 1).padStart(3, "0")}`;
 }
 
+// ── A product already in KiotViet keeps its code ─────────────────────────────
+// Codes made before the rule (ORAL--001 for Oral-B, GẠC00-001…) stay as they are:
+// Labcenter's prescriptions point at them (supervisor, 2026-12-08). So the same
+// product is matched by NAME, and a code under another prefix still counts as
+// "same family" when its product name cleans to the same prefix.
+
+const sameName = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export interface KnownCode { code: string; name: string }
+
+/** The existing KiotViet product with this exact name (accents, case and signs aside). */
+export function existingProduct(name: string, known: KnownCode[]): KnownCode | undefined {
+  const want = sameName(name);
+  return want ? known.find((k) => sameName(k.name) === want) : undefined;
+}
+
+/** Products whose code OR name starts the same way: possible duplicates to check. */
+export function sameFamily(name: string, known: KnownCode[]): KnownCode[] {
+  const prefix = codePrefix(name);
+  if (!prefix) return [];
+  return known.filter((k) => k.code.toUpperCase().startsWith(`${prefix}-`) || codePrefix(k.name) === prefix);
+}
+
 /** A code made the way the rule makes it: 5 of A–Z/0–9, a dash, 3+ digits. */
 export const isCleanCode = (code: string) => /^[A-Z0-9]{5}-\d{3,}$/.test(code.trim());
 

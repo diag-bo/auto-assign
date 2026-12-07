@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-pricing.test.mts
  */
 import assert from "node:assert/strict";
-import { codePrefix, isCleanCode, markupFor, nextDrugCode, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
+import { codePrefix, existingProduct, isCleanCode, markupFor, nextDrugCode, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
 
 // The sheet's own codes, where the first word was already plain.
 assert.equal(codePrefix("Lipanthyl NT 145"), "LIPAN");
@@ -36,6 +36,15 @@ assert.equal(nextDrugCode("lipanthyl", ["lipan-009"]), "LIPAN-010");
 assert.equal(nextDrugCode("???", inUse), "");
 assert.ok(isCleanCode("LIPAN-001") && isCleanCode("ZINC0-012"));
 for (const c of ["ORAL--001", "GẠC00-001", "Β-SOL-001", "NO-SP-001"]) assert.ok(!isCleanCode(c), c);
+
+// A product already in KiotViet keeps its code, however it was made (Oral-B stays ORAL--001).
+const known = [{ code: "ORAL--001", name: "Oral-B Pro 100" }, { code: "LIPAN-001", name: "Lipanthyl NT 145" }, { code: "GẠC00-001", name: "Gạc Y tế Đông Pha" }];
+assert.equal(existingProduct("ORAL-B  pro 100", known)?.code, "ORAL--001");
+assert.equal(existingProduct("Gac y te dong pha", known)?.code, "GẠC00-001");
+assert.equal(existingProduct("Oral-B Pro 500", known), undefined);
+assert.equal(existingProduct("", known), undefined);
+assert.deepEqual(sameFamily("Oral-B Pro 500", known).map((k) => k.code), ["ORAL--001"]);   // listed by its name
+assert.deepEqual(sameFamily("Lipanthyl 200M", known).map((k) => k.code), ["LIPAN-001"]);
 
 // Markup tiers on the unit cost.
 assert.equal(markupFor(1000), 0.15);

@@ -6,7 +6,7 @@ import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Sear
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
-import { codePrefix, isCleanCode, nextDrugCode, sellingPrice, VAT_RATES } from "@/lib/pharmacy-pricing";
+import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily, sellingPrice, VAT_RATES } from "@/lib/pharmacy-pricing";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy — add a drug (prefilled from DAV when it answers) and point the
@@ -102,10 +102,11 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   // What KiotViet needs when this product is created there: its code and price.
   const kv = useMemo(() => {
     const codes = data?.skuCodes ?? [];
-    const prefix = codePrefix(draft.proposed_product);
+    const existing = existingProduct(draft.proposed_product, codes);
     return {
-      code: nextDrugCode(draft.proposed_product, codes.map((c) => c.code)),
-      samePrefix: prefix ? codes.filter((c) => c.code.toUpperCase().startsWith(`${prefix}-`)) : [],
+      existing,
+      code: existing ? existing.code : nextDrugCode(draft.proposed_product, codes.map((c) => c.code)),
+      samePrefix: sameFamily(draft.proposed_product, codes).filter((c) => c !== existing),
       price: sellingPrice(Number(draft.cost), Number(draft.vat)),
     };
   }, [data, draft.proposed_product, draft.cost, draft.vat]);
@@ -287,9 +288,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               <details className="rounded-lg border border-amber-200 bg-white">
                 <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Mã KiotViet sai chuẩn <span className="text-slate-500">({badCodes.length})</span></summary>
                 <div className="border-t border-amber-200 p-3 text-sm">
-                  <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Muốn đổi thì đổi cả trên KiotViet và mã sản phẩm bên Labcenter cùng lúc, nếu không đơn kê sẽ mất liên kết với tồn kho.</p>
+                  <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Các mã này được GIỮ NGUYÊN (ví dụ Oral-B giữ ORAL--001): đơn kê bên Labcenter đang trỏ vào chúng. Chỉ sản phẩm mới dùng mã theo quy tắc.</p>
                   <ul className="mt-2 divide-y divide-slate-100">
-                    {badCodes.map((c) => <li key={c.code} className="py-1"><span className="font-mono">{c.code}</span> {c.name} <span className="text-xs text-slate-500">→ đầu mã đúng: {codePrefix(c.name) || "—"}</span></li>)}
+                    {badCodes.map((c) => <li key={c.code} className="py-1"><span className="font-mono">{c.code}</span> {c.name} <span className="text-xs text-slate-500">· sản phẩm mới cùng loại sẽ bắt đầu bằng {codePrefix(c.name) || "—"}</span></li>)}
                   </ul>
                 </div>
               </details>
@@ -379,7 +380,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               </div>
               <fieldset className="rounded-md border border-slate-200 p-2.5">
                 <legend className="px-1 text-xs font-semibold text-slate-700">Khi tạo sản phẩm trên KiotViet</legend>
-                <p className="text-xs text-slate-600">Mã đề xuất (từ “Sản phẩm dự kiến nhập”)</p>
+                <p className="text-xs text-slate-600">{kv.existing ? "Sản phẩm này đã có trên KiotViet — giữ mã cũ" : "Mã đề xuất (từ “Sản phẩm dự kiến nhập”)"}</p>
                 {kv.code ? (
                   <p className="mt-0.5 flex items-center gap-2">
                     <span className="font-mono text-base font-semibold">{kv.code}</span>
@@ -388,7 +389,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 ) : <p className="mt-0.5 text-xs text-slate-500">Nhập tên sản phẩm để có mã.</p>}
                 {kv.samePrefix.length > 0 && (
                   <div className="mt-1 text-xs text-slate-600">
-                    Đã có cùng đầu mã — kiểm tra có trùng sản phẩm không:
+                    Đã có sản phẩm cùng đầu mã — nếu là cùng một sản phẩm, dùng mã cũ:
                     <ul className="mt-0.5">{kv.samePrefix.slice(0, 6).map((c) => <li key={c.code}>· <span className="font-mono">{c.code}</span> {c.name}</li>)}</ul>
                     {kv.samePrefix.length > 6 && <p>… và {kv.samePrefix.length - 6} mã nữa</p>}
                   </div>
