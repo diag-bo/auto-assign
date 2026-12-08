@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CalendarPlus, Check, Clock, Download, Hand, Loader2, PartyPopper, Plus, Save, X } from "lucide-react";
 import type { HolidaySignup, HolidayWorker } from "@/app/api/pay/holidays/route";
-import { checkHolidayShifts, MAX_HOLIDAY_SHIFTS, shiftNamesIn, windowsText, type HolidayShift } from "@/lib/shift-day";
+import { checkHolidayShifts, MAX_HOLIDAY_SHIFTS, shiftKey, windowsText, type HolidayShift } from "@/lib/shift-day";
 import { PatternTimeSelect } from "./pattern-time-select";
 
 interface Holiday { holiday_date: string; name: string; multiplier: number; shifts?: HolidayShift[] }
@@ -156,6 +156,7 @@ export function HolidayPanel() {
 
       {picking && (
         <ShiftEditor key={`${picking.holiday_date}:${JSON.stringify(offered)}`} shifts={offered} busy={busy}
+          taken={signupCounts(data?.date === picking.holiday_date ? data?.signups : undefined)}
           onSave={(shifts) => write("PUT", { date: picking.holiday_date, shifts })} />
       )}
 
@@ -168,8 +169,9 @@ export function HolidayPanel() {
               <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
                 <span className="min-w-40 font-medium text-slate-900">{s.driver_name ?? s.driver_id.slice(0, 8)}</span>
                 <span className="tabular-nums text-slate-800">
-                  {shiftNamesIn(offered, s.windows).length > 0 && <span className="mr-1.5 font-medium">{shiftNamesIn(offered, s.windows).join(" + ")}</span>}
-                  {windowsText(s.windows)}
+                  {s.shifts?.length
+                    ? s.shifts.map((x) => <span key={shiftKey(x)} className="mr-2"><span className="font-medium">{x.name}</span> {x.start}–{x.end}</span>)
+                    : windowsText(s.windows)}
                 </span>
                 {s.note && <span className="text-slate-600">“{s.note}”</span>}
                 {s.status === "pending" ? (
@@ -249,11 +251,20 @@ export function HolidayPanel() {
 }
 
 /**
- * The shifts a holiday offers drivers: name + from–to on the half hour. Drivers
- * tick one or more in Thu Nhập; with none set they type their own hours.
+ * The shifts a holiday offers drivers: usually one per site (name + from–to on
+ * the half hour), overlapping freely. Drivers pick one in Thu Nhập (two if at
+ * different times); with none set they type their own hours. Beside each shift:
+ * how many drivers signed up for it.
  * Changing the list never touches sign-ups already sent: those keep their hours.
  */
-function ShiftEditor({ shifts, busy, onSave }: { shifts: HolidayShift[]; busy: boolean; onSave: (shifts: HolidayShift[]) => Promise<boolean> }) {
+/** Pending + approved sign-ups per shift (by shiftKey), to see which sites are covered. */
+function signupCounts(signups: HolidaySignup[] | undefined) {
+  const m = new Map<string, number>();
+  for (const s of signups ?? []) if (s.status !== "rejected") for (const x of s.shifts ?? []) m.set(shiftKey(x), (m.get(shiftKey(x)) ?? 0) + 1);
+  return m;
+}
+
+function ShiftEditor({ shifts, busy, onSave, taken }: { shifts: HolidayShift[]; busy: boolean; taken: Map<string, number>; onSave: (shifts: HolidayShift[]) => Promise<boolean> }) {
   const [rows, setRows] = useState<HolidayShift[]>(shifts.length ? shifts.map((s) => ({ ...s })) : []);
   const dirty = JSON.stringify(rows) !== JSON.stringify(shifts);
   const bad = checkHolidayShifts(rows);
@@ -263,27 +274,30 @@ function ShiftEditor({ shifts, busy, onSave }: { shifts: HolidayShift[]; busy: b
     <section aria-label="Ca làm ngày lễ" className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
       <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Clock className="size-4 text-indigo-700" aria-hidden /> Ca làm ngày lễ</h3>
       <p className="mb-2 text-xs text-slate-600">
-        Tài xế chọn một hoặc nhiều ca này khi đăng ký. Chưa có ca nào thì tài xế tự chọn giờ. Đổi danh sách không đổi các đăng ký đã gửi.
+        Mỗi ca thường là một điểm và giờ làm (vd. Q1 07:00–15:00, D003 07:00–12:00). Tài xế chọn ca khi đăng ký; chưa có ca nào thì tài xế tự chọn giờ. Đổi danh sách không đổi các đăng ký đã gửi.
       </p>
       {rows.length > 0 && (
         <ul className="mb-2 space-y-1.5">
           {rows.map((r, i) => (
             <li key={i} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`hs-name-${i}`}>Tên ca {i + 1}</label>
-              <input id={`hs-name-${i}`} value={r.name} maxLength={40} placeholder="Tên ca (vd. Ca sáng)" onChange={(e) => set(i, "name", e.target.value)}
+              <input id={`hs-name-${i}`} value={r.name} maxLength={60} placeholder="Điểm / tên ca (vd. Q1)" onChange={(e) => set(i, "name", e.target.value)}
                 disabled={busy} className={`${input} h-10 w-48`} />
               <span className="w-24"><PatternTimeSelect label={`Ca ${i + 1} từ`} value={r.start} onChange={(v) => set(i, "start", v)} disabled={busy} /></span>
               <span className="text-slate-400" aria-hidden>–</span>
               <span className="w-24"><PatternTimeSelect label={`Ca ${i + 1} đến`} value={r.end} onChange={(v) => set(i, "end", v)} disabled={busy} /></span>
               <button type="button" aria-label={`Xoá ca ${r.name || i + 1}`} disabled={busy} onClick={() => setRows((xs) => xs.filter((_, j) => j !== i))}
                 className="grid size-9 place-items-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"><X className="size-4" aria-hidden /></button>
+              {r.name && r.start && r.end && (taken.get(shiftKey(r)) ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs text-slate-700"><Hand className="size-3.5 text-amber-700" aria-hidden />{taken.get(shiftKey(r))} đăng ký</span>
+              )}
             </li>
           ))}
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-2">
         {rows.length < MAX_HOLIDAY_SHIFTS && (
-          <button type="button" disabled={busy} onClick={() => setRows((xs) => [...xs, { name: "", start: "", end: "" }])} className={btn}>
+          <button type="button" disabled={busy} onClick={() => setRows((xs) => [...xs, { name: "", start: xs.at(-1)?.start ?? "", end: xs.at(-1)?.end ?? "" }])} className={btn}>
             <Plus className="size-4" aria-hidden /> Thêm ca
           </button>
         )}

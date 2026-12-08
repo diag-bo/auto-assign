@@ -7,7 +7,8 @@
  *                       it, FT and PT, with Lịch ca, taps, first/last trip and hours
  *   POST {date, name, multiplier?}   add or rename a holiday (×3 by default)
  *   PUT {date, shifts}  the shifts the holiday offers drivers ([{name, start, end}],
- *                       half-hour times; [] = drivers type their own hours)
+ *                       usually one per site, half-hour times; [] = drivers type
+ *                       their own hours)
  *   DELETE {date}       remove one
  *   PATCH {id, action: "approve"|"reject", note?}   decide a driver's sign-up
  *                       (Thu Nhập → "Đăng ký làm ngày lễ"). Approving writes its
@@ -45,6 +46,8 @@ const num = (v: number | string | null | undefined) => { const n = Number(v); re
 
 export interface HolidaySignup {
   id: number; holiday_date: string; driver_id: string; driver_name: string | null; windows: DayWindow[];
+  /** The holiday shifts picked (site + hours); absent/[] for typed hours. */
+  shifts?: HolidayShift[];
   note: string; status: "pending" | "approved" | "rejected"; decided_by: string | null; decision_note: string; created_at: string;
 }
 
@@ -134,8 +137,9 @@ export async function GET(req: NextRequest) {
         "shift_date.asc,employee_code.asc"),
       // Sign-ups still waiting, for the count on each holiday.
       sbSelectAll<{ holiday_date: string }>("holiday_signups", `select=holiday_date&status=eq.pending&holiday_date=gte.${today}`, "id.asc"),
+      // select=*: works before and after the `shifts` column exists.
       date ? sbSelectAll<HolidaySignup>("holiday_signups",
-        `select=id,holiday_date,driver_id,driver_name,windows,note,status,decided_by,decision_note,created_at&holiday_date=eq.${date}&status=neq.withdrawn`,
+        `select=*&holiday_date=eq.${date}&status=neq.withdrawn`,
         "id.asc") : Promise.resolve([]),
     ]);
     const pending: Record<string, number> = {};
