@@ -94,6 +94,44 @@ export function parseDavItems(json: any): DavItem[] {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+// ── Our copy of the DAV registry (pharmacy_dav_registry) ─────────────────────
+/** One refresh request = one DAV page. DAV's lookup is not a published API, so the
+ *  copy is taken a page at a time with a pause between pages (the browser drives it,
+ *  see REFRESH_PAUSE_MS), and only when a person presses "Cập nhật DAV". */
+export const REFRESH_PAGE = 500;
+export const REFRESH_PAUSE_MS = 1500;
+
+/** The request for one page of the WHOLE registry: no name, no number. */
+export function davPageBody(skip: number, max = REFRESH_PAGE) {
+  return { KichHoat: true, skipCount: Math.max(0, Math.floor(skip)), maxResultCount: max, sorting: null, SoDangKyThuoc: {} };
+}
+
+export function davRegistryRow(it: DavItem, at: string) {
+  return {
+    reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength,
+    dosage_form: it.dosage_form, packaging: it.packaging, company: it.company, country: it.country,
+    expires: it.expires && /^\d{4}-\d{2}-\d{2}$/.test(it.expires) ? it.expires : null, expired: it.expired,
+    search: fold([it.product, it.reg_no, it.ingredient].join(" ")), refreshed_at: at,
+  };
+}
+
+/** Rows to store from one DAV page: no registration number = nothing to key on;
+ *  a number repeated in one page keeps its last row (Postgres refuses an upsert
+ *  that touches one key twice). */
+export function davRegistryRows(items: DavItem[], at: string) {
+  const byReg = new Map<string, ReturnType<typeof davRegistryRow>>();
+  for (const it of items) if (it.reg_no.trim()) { const r = davRegistryRow(it, at); byReg.set(r.reg_no, r); }
+  return [...byReg.values()];
+}
+
+/** The PostgREST filter for a search: every word must appear (in any order), and
+ *  only letters, digits and dashes reach the query. "" when nothing is searchable. */
+export function registryFilter(q: string): string {
+  const words = fold(q).split(/[^a-z0-9-]+/).filter((w) => w.length > 0).slice(0, 5);
+  if (words.join("").length < 2) return "";
+  return words.map((w) => `search=ilike.*${w}*`).join("&");
+}
+
 /** KiotViet's "Đơn vị tính" is the unit sold: the innermost unit in DAV's
  *  packaging ("Hộp 3 vỉ x 10 viên nang cứng" → viên; "Hộp 10 ống x 5ml" → ống).
  *  A suggestion for a person to check, "" when none is named. */

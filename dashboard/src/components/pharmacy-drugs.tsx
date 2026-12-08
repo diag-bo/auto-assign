@@ -8,6 +8,7 @@ import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
 import { finalPrice, PriceCalc } from "@/components/pharmacy-price-calc";
+import { DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
@@ -390,8 +391,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
           <section id="add-drug" className="rounded-lg border border-slate-200 bg-white lg:sticky lg:top-4">
             <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">Thêm thuốc mới</h2>
 
-            <div className="border-b border-slate-200 p-3">
-              <label className="text-xs font-medium text-slate-600" htmlFor="dav-q">Tra Cục Quản lý Dược (tên thuốc hoặc số đăng ký)</label>
+            <details className="border-b border-slate-200 p-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-600">Không thấy trong danh sách? Tra trực tiếp Cục Quản lý Dược</summary>
+              <label className="sr-only" htmlFor="dav-q">Tên thuốc hoặc số đăng ký</label>
               <form className="mt-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); void searchDav(); }}>
                 <input id="dav-q" className={input} value={davQ} onChange={(e) => setDavQ(e.target.value)} placeholder="Lipanthyl hoặc VN-17205-13" />
                 <Button type="submit" size="sm" className="h-9" disabled={davBusy}>{davBusy ? <Loader2 className="motion-safe:animate-spin" /> : <Search aria-hidden="true" />}<span className="sr-only">Tra</span></Button>
@@ -416,7 +418,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </ul>
                 </div>
               )}
-            </div>
+            </details>
 
             <form className="flex flex-col gap-3 p-3" onSubmit={save}>
               {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
@@ -430,6 +432,16 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </ul>
                 </div>
               )}
+              <div className="grid grid-cols-[1fr_7rem] gap-2">
+                <label className="text-xs font-medium text-slate-600">Tên thuốc
+                  <DrugNameBox className={input} value={draft.proposed_product} onChange={(v) => set("proposed_product", v)} onPick={applyDav} />
+                </label>
+                <label className="text-xs font-medium text-slate-600">Đơn vị tính
+                  <input className={`${input} mt-1`} list="selling-units" value={draft.unit} onChange={(e) => set("unit", e.target.value)} placeholder="viên" />
+                  <datalist id="selling-units">{SELLING_UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+                </label>
+              </div>
+              <DavRefresh />
               <label className="text-xs font-medium text-slate-600">Hoạt chất *
                 <input className={`${input} mt-1`} required value={draft.ingredient} onChange={(e) => set("ingredient", e.target.value)} placeholder="Fenofibrate" />
               </label>
@@ -455,15 +467,6 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   {STOCK_POLICIES.map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
                 </select>
               </label>
-              <div className="grid grid-cols-[1fr_7rem] gap-2">
-                <label className="text-xs font-medium text-slate-600">Tên thuốc
-                  <input className={`${input} mt-1`} value={draft.proposed_product} onChange={(e) => set("proposed_product", e.target.value)} placeholder="Lipanthyl NT 145mg" />
-                </label>
-                <label className="text-xs font-medium text-slate-600">Đơn vị tính
-                  <input className={`${input} mt-1`} list="selling-units" value={draft.unit} onChange={(e) => set("unit", e.target.value)} placeholder="viên" />
-                  <datalist id="selling-units">{SELLING_UNITS.map((u) => <option key={u} value={u} />)}</datalist>
-                </label>
-              </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-xs font-medium text-slate-600">Giá / đơn vị kê (đ)
                   <input className={`${input} mt-1`} inputMode="numeric" value={draft.proposed_unit_price} onChange={(e) => set("proposed_unit_price", e.target.value.replace(/[^\d.]/g, ""))} />

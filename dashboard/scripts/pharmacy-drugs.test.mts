@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { cleanIngredient, cleanStrength, davRequestBody, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -63,5 +63,29 @@ assert.equal(suggestForm("Viên nén", []), "");
 
 // Written keys carry commas, brackets and quotes: every value is quoted.
 assert.equal(pgInList(['a,b|x|1', 'say "hi"']), '("a,b|x|1","say \\"hi\\"")');
+
+// Our DAV copy: one page of the whole registry; rows keyed on số đăng ký.
+assert.deepEqual(davPageBody(1000).SoDangKyThuoc, {});
+assert.equal(davPageBody(1000).skipCount, 1000);
+const at = "2026-12-08T12:00:00.000Z";
+const base = { product: "Lipanthyl NT 145mg", ingredient: "Fenofibrat", strength: "145mg", dosage_form: "Viên nén", packaging: "Hộp 3 vỉ x 10 viên", maker: "", company: "Recipharm", country: "Pháp", expires: "2027-01-31", expired: false };
+const regRows = davRegistryRows([
+  { ...base, reg_no: "vn-17205-13 " },
+  { ...base, reg_no: "" },                                // no number: nothing to key on
+  { ...base, reg_no: "VN-17205-13", product: "Lipanthyl NT 145" }, // repeated: last wins
+  { ...base, reg_no: "VD-1-10", expires: "31/01/2027" },  // not a date: dropped, row kept
+], at);
+assert.equal(regRows.length, 2);
+assert.equal(regRows[0].reg_no, "VN-17205-13");
+assert.equal(regRows[0].product, "Lipanthyl NT 145");
+assert.equal(regRows[0].search, "lipanthyl nt 145 vn-17205-13 fenofibrat");
+assert.equal(regRows[1].expires, null);
+assert.equal(regRows[0].refreshed_at, at);
+
+// Every word must match; accents and odd characters never reach the query.
+assert.equal(registryFilter("Lipanthyl  145"), "search=ilike.*lipanthyl*&search=ilike.*145*");
+assert.equal(registryFilter("Đường *,()"), "search=ilike.*duong*");
+assert.equal(registryFilter("VN-17205"), "search=ilike.*vn-17205*");
+assert.equal(registryFilter("a"), "");
 
 console.log("pharmacy-drugs: ok");
