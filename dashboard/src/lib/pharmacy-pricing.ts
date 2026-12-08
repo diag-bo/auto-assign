@@ -1,8 +1,7 @@
 // ── Diag Pharmacy: product code and selling price ────────────────────────────
-// Both rules come from Finance's price sheet ("Giá thuốc.xlsx", Detail data,
-// 2026-12): the code from the Excel formula that names a product, the price from
-// the "Walkin price" column. Pure, so scripts/pharmacy-pricing.test.mts pins them
-// against real rows of that file.
+// The code rule comes from Finance's Excel formula ("Giá thuốc.xlsx"); the price
+// is the legal ceiling of Nghị định 163/2025 (below). Pure, so
+// scripts/pharmacy-pricing.test.mts pins both offline.
 
 // ── Code: first 5 letters of the product name's first word + running number ──
 // "Lipanthyl NT 145" → LIPAN-001. The sheet's formula took the first word AS
@@ -73,67 +72,84 @@ export function sameFamily(name: string, known: KnownCode[]): KnownCode[] {
 /** A code made the way the rule makes it: 5 of A–Z/0–9, a dash, 3+ digits. */
 export const isCleanCode = (code: string) => /^[A-Z0-9]{5}-\d{3,}$/.test(code.trim());
 
-// ── Selling price: cost + a markup that shrinks as the unit gets dearer ──────
-// Finance's "Walkin price" = ROUND(cost × (1 + markup), 0), whole đồng, and that
-// figure is the price WITH VAT: the sheet backs the tax out of it
-// (before tax = ROUND(walk-in / (1 + VAT), 0)) and reads margin as
-// 1 − cost / before-tax. So the VAT comes out of the markup, and what is left is
-// thin: about 8.7% under 1.000đ, 4.5% to 5.000đ, 1.9% to 100.000đ at 5% VAT —
-// and nothing (5%) or a loss (2.5%) on dearer units. Kept exactly as Finance has
-// it; the page shows the margin so a loss is never silent.
+// ── Selling price: the legal ceiling, Nghị định 163/2025 ────────────────────
+// A pharmacy inside a medical facility may sell at most at
+//   giá mua vào × (1 + thặng số bán lẻ tối đa)
+// with the markup chosen by the purchase price of the smallest unit: 15% to
+// 1.000đ, 10% to 5.000đ, 7% to 100.000đ, 5% to 1 triệu, 2% above (Nghị định
+// 54/2017 Art. 136, kept by Nghị định 163/2025 from 1 Jul 2025). The purchase
+// price is the invoice price WITH VAT (industry practice; the decree's full text
+// was not checked on this point), so the markup applies to the VAT-inclusive
+// price and the tier is chosen on it (supervisor, 2026-12-08). The retail price
+// must also stay at or under the price declared to DAV (giá kê khai).
+//
+// Finance's sheet ("Giá thuốc.xlsx") applied the markup to the BEFORE-VAT cost
+// and used 2.5% at the top: the first priced ~5% under the ceiling and left 1.9%
+// after VAT on most drugs; the second was over the legal cap.
+//
+// Prices are rounded to the đồng (ROUND(x, 0)); the result is the MAXIMUM.
 
 export const MARKUP_TIERS: { upTo: number; markup: number }[] = [
   { upTo: 1_000, markup: 0.15 },
   { upTo: 5_000, markup: 0.10 },
   { upTo: 100_000, markup: 0.07 },
   { upTo: 1_000_000, markup: 0.05 },
-  { upTo: Infinity, markup: 0.025 },
+  { upTo: Infinity, markup: 0.02 },
 ];
 
 export const VAT_RATES = [0.05, 0.08, 0.1] as const;
 /** Procurement's calculator also takes 0% (không chịu thuế / KCT). */
 export const BUY_VAT_RATES = [0, 0.05, 0.08, 0.1] as const;
 
-export const markupFor = (cost: number) => MARKUP_TIERS.find((t) => cost <= t.upTo)!.markup;
+/** The tier for a VAT-inclusive purchase price of one unit. */
+export const markupFor = (purchase: number) => MARKUP_TIERS.find((t) => purchase <= t.upTo)!.markup;
 
-/** Excel's ROUND(x, 0): halves away from zero. A cost carries float noise
- *  (1195.9850000000001), so nudge before rounding as Excel effectively does. */
-const round0 = (x: number) => Math.sign(x) * Math.round(Math.abs(x) + 1e-9);
+/** ROUND(x, 0): halves away from zero; nudged past float noise (12713/1.05*1.05). */
+const round0 = (x: number) => Math.sign(x) * Math.round(Math.abs(x) + 1e-6);
 
 export interface SellingPrice {
-  cost: number; vat: number; markup: number;
-  walkin: number;      // giá bán lẻ, có VAT
+  purchase: number;    // giá mua vào 1 đơn vị, ĐÃ gồm VAT — what the markup applies to
+  cost: number;        // the same, before VAT (input VAT is claimed back)
+  vat: number; markup: number;
+  walkin: number;      // giá bán lẻ tối đa, có VAT
   beforeTax: number;   // giá bán chưa VAT
   tax: number;
   margin: number;      // 1 − cost / beforeTax
 }
 
-/** cost = giá nhập per unit sold (viên, gói…), as Finance's "Input price". */
-export function sellingPrice(cost: number, vat = 0.05): SellingPrice | null {
-  if (!Number.isFinite(cost) || cost <= 0 || !Number.isFinite(vat) || vat < 0) return null;
-  const markup = markupFor(cost);
-  const walkin = round0(cost * (1 + markup));
+/** The legal maximum retail price for one unit bought at `purchase` đồng WITH VAT. */
+export function maxRetailPrice(purchase: number, vat = 0.05): SellingPrice | null {
+  if (!Number.isFinite(purchase) || purchase <= 0 || !Number.isFinite(vat) || vat < 0) return null;
+  const markup = markupFor(round0(purchase * 100) / 100);
+  const walkin = round0(purchase * (1 + markup));
   const beforeTax = round0(walkin / (1 + vat));
-  return { cost, vat, markup, walkin, beforeTax, tax: walkin - beforeTax, margin: beforeTax ? 1 - cost / beforeTax : 0 };
+  const cost = purchase / (1 + vat);
+  return { purchase, cost, vat, markup, walkin, beforeTax, tax: walkin - beforeTax, margin: beforeTax ? 1 - cost / beforeTax : 0 };
 }
 
+/** Same, from a cost BEFORE VAT: VAT is added first. */
+export const sellingPrice = (costBeforeVat: number, vat = 0.05) =>
+  Number.isFinite(costBeforeVat) && Number.isFinite(vat) ? maxRetailPrice(costBeforeVat * (1 + vat), vat) : null;
+
+/** The DAV declared price (giá kê khai) caps the retail price too. */
+export const overDeclared = (walkin: number, declared: number | null | undefined) =>
+  declared != null && Number.isFinite(declared) && declared > 0 && walkin > declared;
+
 // ── Procurement's calculator (/pharmacy/gia) ─────────────────────────────────
-// Suppliers quote either way, so the person says whether the price includes VAT.
-// Finance's rule reads its cost BEFORE VAT (its margin column is 1 − cost /
-// price-before-VAT, which is only right when the input VAT is claimed back), so a
-// VAT-inclusive quote is brought back to before-VAT first. The tier is chosen on
-// the cost of ONE unit sold (viên, gói…), as every row of Finance's file is.
+// Suppliers quote either way, so the person says whether the price includes VAT;
+// a before-VAT quote has VAT added before the markup. The price is for ONE
+// selling unit (viên, gói…) — supervisor, 2026-12-08.
 
 export interface PurchaseQuote {
-  price: number;          // what the supplier asks, for `units` units
+  price: number;          // what the supplier asks for `units` units
   includesVat: boolean;
   vat: number;            // same rate in and out
-  units: number;          // units sold per quoted price (1 = per unit; 30 = a box of 30)
+  units: number;          // 1 on the calculator
 }
 
 export interface QuotePrice extends SellingPrice {
   units: number;
-  packWalkin: number;     // units × walk-in per unit: what a whole box sells for
+  packWalkin: number;     // units × walk-in per unit
   profitPerUnit: number;  // beforeTax − cost, đồng
 }
 
@@ -141,8 +157,7 @@ export function priceFromQuote(q: PurchaseQuote): QuotePrice | null {
   const units = Math.floor(q.units);
   if (!Number.isFinite(q.price) || q.price <= 0 || !(units >= 1) || !Number.isFinite(q.vat) || q.vat < 0) return null;
   const perUnit = q.price / units;
-  const cost = q.includesVat ? perUnit / (1 + q.vat) : perUnit;
-  const p = sellingPrice(cost, q.vat);
+  const p = maxRetailPrice(q.includesVat ? perUnit : perUnit * (1 + q.vat), q.vat);
   if (!p) return null;
-  return { ...p, units, packWalkin: p.walkin * units, profitPerUnit: p.beforeTax - cost };
+  return { ...p, units, packWalkin: p.walkin * units, profitPerUnit: p.beforeTax - p.cost };
 }

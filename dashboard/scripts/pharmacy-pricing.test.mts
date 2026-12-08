@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-pricing.test.mts
  */
 import assert from "node:assert/strict";
-import { codePrefix, existingProduct, priceFromQuote, isCleanCode, markupFor, nextDrugCode, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
+import { codePrefix, existingProduct, priceFromQuote, isCleanCode, markupFor, maxRetailPrice, nextDrugCode, overDeclared, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
 
 // The sheet's own codes, where the first word was already plain.
 assert.equal(codePrefix("Lipanthyl NT 145"), "LIPAN");
@@ -46,56 +46,43 @@ assert.equal(existingProduct("", known), undefined);
 assert.deepEqual(sameFamily("Oral-B Pro 500", known).map((k) => k.code), ["ORAL--001"]);   // listed by its name
 assert.deepEqual(sameFamily("Lipanthyl 200M", known).map((k) => k.code), ["LIPAN-001"]);
 
-// Markup tiers on the unit cost.
+// Nghị định 163/2025 tiers, on the purchase price of one unit WITH VAT; 2% above 1 triệu.
 assert.equal(markupFor(1000), 0.15);
 assert.equal(markupFor(1000.01), 0.10);
 assert.equal(markupFor(5000), 0.10);
 assert.equal(markupFor(100_000), 0.07);
 assert.equal(markupFor(1_000_000), 0.05);
-assert.equal(markupFor(1_000_001), 0.025);
+assert.equal(markupFor(1_000_001), 0.02);
 
-// Real rows of Finance's "Giá thuốc.xlsx" (Detail data): cost, VAT → walk-in, before tax.
-// All 290 rows were checked equal when this was written.
-const rows: [string, number, number, number, number][] = [
-  ["AMLOD-001", 1195.985, 0.05, 1316, 1253],
-  ["ASPIR-001", 349.59375, 0.05, 402, 383],
-  ["RUTIN-001", 639.9864, 0.08, 736, 681],
-  ["DAVIT-001", 1193.4, 0.08, 1313, 1216],
-  ["EZECE-001", 5979.995, 0.05, 6399, 6094],
-  ["VEMLI-001", 44114.98035, 0.05, 47203, 44955],
-  ["ORAL--001", 54000, 0.08, 57780, 53500],
-];
-for (const [code, cost, vat, walkin, beforeTax] of rows) {
-  const p = sellingPrice(cost, vat)!;
-  assert.equal(p.walkin, walkin, `${code} walk-in`);
-  assert.equal(p.beforeTax, beforeTax, `${code} before tax`);
-  assert.equal(p.tax, walkin - beforeTax, `${code} tax`);
-}
-assert.equal(sellingPrice(0), null);       // FLUNA-001 / PREGA-001: no cost yet → no price
+// The worked example: 12.713đ with 5% VAT → 13.603đ.
+const ex = maxRetailPrice(12_713, 0.05)!;
+assert.equal(ex.markup, 0.07);
+assert.equal(ex.walkin, 13_603);
+assert.equal(ex.beforeTax, 12_955);
+assert.equal(ex.tax, 648);
+// A before-VAT cost gets VAT added first: 12.107,62đ + 5% = 12.713đ → same price.
+assert.equal(sellingPrice(12_713 / 1.05, 0.05)!.walkin, 13_603);
+// The tier is chosen on the VAT-inclusive price: 4.900đ before VAT = 5.145đ with → 7%, not 10%.
+assert.equal(sellingPrice(4_900, 0.05)!.markup, 0.07);
+// After VAT the pharmacy keeps markup / (1 + markup) of its price, whatever the VAT rate.
+assert.ok(Math.abs(ex.margin - 0.07 / 1.07) < 0.001);
+assert.ok(Math.abs(sellingPrice(54_000, 0.08)!.margin - 0.07 / 1.07) < 0.001);   // Gạc Đông Pha: no longer a loss
+assert.ok(Math.abs(maxRetailPrice(2_000_000, 0.05)!.margin - 0.02 / 1.02) < 0.001);
+assert.equal(maxRetailPrice(0), null);
+assert.equal(maxRetailPrice(NaN), null);
 assert.equal(sellingPrice(NaN), null);
 
-// The margin Finance's own GM column reads: thin, and gone on dear units.
-assert.ok(Math.abs(sellingPrice(349.59375)!.margin - 0.0872) < 0.001);
-assert.ok(Math.abs(sellingPrice(5979.995)!.margin - 0.0187) < 0.001);
-assert.ok(Math.abs(sellingPrice(500_000)!.margin) < 0.001);      // 5% markup − 5% VAT = nothing
-assert.ok(sellingPrice(2_000_000)!.margin < 0);                   // 2.5% markup: a loss
+// The DAV declared price caps it too.
+assert.ok(overDeclared(13_603, 13_000));
+assert.ok(!overDeclared(13_603, 13_603));
+assert.ok(!overDeclared(13_603, null));
+assert.ok(!overDeclared(13_603, 0));
 
-// Procurement's calculator: a quote before VAT per unit is exactly Finance's rule.
-assert.equal(priceFromQuote({ price: 5979.995, includesVat: false, vat: 0.05, units: 1 })!.walkin, 6399);
-// A box of 30 quoted at 179.400đ before VAT = 5.980đ a unit → same price; the box sells for 30 of them.
-const box = priceFromQuote({ price: 179_400, includesVat: false, vat: 0.05, units: 30 })!;
-assert.equal(box.walkin, 6399);
-assert.equal(box.packWalkin, 6399 * 30);
-// The same box quoted WITH 5% VAT: 188.370đ → 179.400đ before VAT → the same price.
-assert.equal(priceFromQuote({ price: 188_370, includesVat: true, vat: 0.05, units: 30 })!.walkin, 6399);
-// The tier is chosen on the before-VAT unit cost: 1.040đ with VAT = 990,5đ before → 15%.
-assert.equal(priceFromQuote({ price: 1040, includesVat: true, vat: 0.05, units: 1 })!.markup, 0.15);
-// 8% VAT, 54.000đ before VAT: Finance's rule sells at a 500đ loss.
-const gac = priceFromQuote({ price: 54_000, includesVat: false, vat: 0.08, units: 1 })!;
-assert.equal(gac.walkin, 57_780);
-assert.equal(Math.round(gac.profitPerUnit), -500);
-// 0% VAT keeps the whole markup.
-assert.equal(priceFromQuote({ price: 10_000, includesVat: false, vat: 0, units: 1 })!.beforeTax, 10_700);
+// Procurement's calculator.
+assert.equal(priceFromQuote({ price: 12_713, includesVat: true, vat: 0.05, units: 1 })!.walkin, 13_603);
+assert.equal(priceFromQuote({ price: 12_107.62, includesVat: false, vat: 0.05, units: 1 })!.walkin, 13_603);
+assert.equal(priceFromQuote({ price: 10_000, includesVat: false, vat: 0, units: 1 })!.walkin, 10_700);
+assert.equal(priceFromQuote({ price: 990, includesVat: true, vat: 0.05, units: 1 })!.walkin, 1_139);  // 15%
 for (const bad of [{ price: 0, units: 1 }, { price: 100, units: 0 }, { price: NaN, units: 1 }])
   assert.equal(priceFromQuote({ ...bad, includesVat: false, vat: 0.05 }), null);
 
