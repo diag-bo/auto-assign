@@ -556,9 +556,16 @@ These are the things most likely to burn a future agent working on this codebase
     **A PT account is never rostered from MISA** (supervisor, 2026-10-13): the MISA
     sync drops every `PT…` shift row it parses, so a part-timer's Lịch ca comes only
     from their PT pattern or a hand-entered day. MISA still supplies their leave.
+    A PT weekly shift (Bảng ca → ca tuần) can be SPLIT per weekday: `{start, end,
+    start2, end2}` ("Ca 2"), written to Lịch ca as slot 1 + slot 2 by
+    `expandPtPatterns` (2026-12-08). One-tap chấm công treats each shift of a split
+    day as its own in → out (`shiftBlock` in `cham-cong-state.ts`).
 
     **"Cập nhật công" (`pay_day_corrections`).** An APPROVED correction is the day's
-    worked window outright — it replaces the rule, shift or no shift. Drivers ask
+    worked window outright — it replaces the rule, shift or no shift — except a
+    SPLIT day's break: a correction reaching from one rostered shift into a later
+    one never pays the gap between them (`correctionBlocks` in `pay-corrections.ts`,
+    2026-12-08; 08:00–20:30 on 08:00–11:30 + 13:30–20:30 pays 10h30, not 12h30). Drivers ask
     from Thu Nhập (open days only: the running period, plus the previous one until
     the 25th — `openRange`); supervisors approve/reject or correct directly on Lương
     PT. There is NO GPS trail anywhere (Cartrack gives only a current position):

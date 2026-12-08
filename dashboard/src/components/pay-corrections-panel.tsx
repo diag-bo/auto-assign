@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, AlertCircle, AlertTriangle, Check, X, Plus, ImageOff } from "lucide-react";
 import { runningPayMonth } from "@/lib/pay-period";
-import { REASON_LABEL } from "@/lib/pay-corrections";
+import { REASON_LABEL, correctionBreaks } from "@/lib/pay-corrections";
 
 interface Correction {
   id: number;
@@ -35,6 +35,8 @@ interface Correction {
   proof_urls: string[];
   decision_note: string;
   requested_mins: number;
+  /** Breaks between split shifts that the requested window leaves unpaid. */
+  breaks?: { start: string; end: string }[];
   evidence: {
     shifts: { start: string; end: string }[];
     taps: { kind: "in" | "out"; at: string; place: string | null }[];
@@ -157,8 +159,12 @@ function RequestRow({ r, busy, onDecide }: {
   // Partial approval: pay only part of what was asked.
   const [partial, setPartial] = useState(false);
   const [win, setWin] = useState({ in_time: r.in_time, out_time: r.out_time });
-  const winMins = win.in_time && win.out_time ? toMin(win.out_time)! - toMin(win.in_time)! : 0;
   const e = r.evidence;
+  // A split day's break is never paid (correctionBreaks), so it is not counted here either.
+  const breakMins = (ws: { start: string; end: string }[]) => ws.reduce((n, b) => n + toMin(b.end)! - toMin(b.start)!, 0);
+  const winMins = win.in_time && win.out_time
+    ? toMin(win.out_time)! - toMin(win.in_time)! - breakMins(correctionBreaks({ start: win.in_time, end: win.out_time }, e.shifts)) : 0;
+  const breakText = (r.breaks ?? []).map((b) => `${b.start}–${b.end}`).join(", ");
   const delta = r.requested_mins - e.rule_mins;
   const first = toMin(e.first_stop), last = toMin(e.last_stop);
   const early = first != null ? first - toMin(r.in_time)! : 0;
@@ -185,7 +191,8 @@ function RequestRow({ r, busy, onDecide }: {
       <div className="min-w-0 space-y-2">
         <DayTimeline r={r} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
-          <span className="text-slate-700">Đề nghị <b className="text-blue-700">{r.in_time}–{r.out_time} · {fmtH(r.requested_mins)}</b></span>
+          <span className="text-slate-700">Đề nghị <b className="text-blue-700">{r.in_time}–{r.out_time} · {fmtH(r.requested_mins)}</b>
+            {breakText && <span className="text-slate-600"> (không tính nghỉ giữa ca {breakText})</span>}</span>
           <span className="text-slate-700">Đang tính <b className="text-slate-900">{ruleText(e) ? `${ruleText(e)} · ` : ""}{fmtH(e.rule_mins)}</b></span>
           {delta !== 0 && (
             <span className={`font-semibold ${delta > 0 ? "text-amber-800" : "text-slate-700"}`}>
@@ -391,6 +398,7 @@ export function PayCorrectionsPanel({
               {busyId === "new" && <Loader2 className="size-3.5 animate-spin" />} Lưu
             </button>
           </div>
+          <p className="col-span-full text-[11px] text-slate-600">Ngày có 2 ca: giờ nghỉ giữa 2 ca không tính công, kể cả khi giờ vào–ra bao trùm.</p>
         </form>
       )}
 

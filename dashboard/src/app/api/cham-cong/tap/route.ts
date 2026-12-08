@@ -9,7 +9,7 @@ import { acquireCreateLock, releaseCreateLock, getChamCongIds, setChamCongIds, a
 import { vnDate } from "@/lib/time";
 import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
-import { nextPunch, sameNext, shiftMidpoint, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
+import { nextPunch, sameNext, shiftBlock, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
 import { sbSelect } from "@/lib/supabase-rest";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { checkInSources, coverPlaceIds } from "@/lib/cham-cong-places";
@@ -160,19 +160,24 @@ function auth(req: NextRequest) {
   return { s };
 }
 
-/** Middle of today's working day: Lịch ca's windows plus a BO Runner's BO window
- *  (Mon–Sat, as paidDay adds it). Null — no shift — on any failure: the first tap
- *  is then simply the check-in, which is the pre-midpoint behaviour.
+/** Today's working windows: Lịch ca's plus a BO Runner's BO window (Mon–Sat, as
+ *  paidDay adds it). Empty — no shift — on any failure: the first tap is then simply
+ *  the check-in, which is the pre-midpoint behaviour. shiftBlock turns them into the
+ *  middle of the shift being tapped for (per shift on a split day).
  *  ponytail: every working row of the day, where payroll prefers its own file's rows
  *  once imported; a midpoint only needs the rough shape of the day. */
-async function todayMidpoint(driverId: string, driverName: string, today: string): Promise<number | null> {
+async function todayWindows(driverId: string, driverName: string, today: string): Promise<{ start: string; end: string }[]> {
   const rows = await sbSelect<{ start_time: string | null; end_time: string | null }>("driver_shifts",
     `select=start_time,end_time&driver_id=eq.${driverId}&shift_date=eq.${today}&day_type=eq.working`).catch(() => []);
   const windows = rows.filter((r) => r.start_time && r.end_time).map((r) => ({ start: r.start_time!, end: r.end_time! }));
   const bo = BO_RUNNERS[staffCode(driverName)]?.window;
   if (bo && new Date(`${today}T12:00:00+07:00`).getUTCDay() !== 0) windows.push(bo);
-  return shiftMidpoint(windows, today);
+  return windows;
 }
+const punchFor = (tasks: PunchTask[], now: Date, windows: { start: string; end: string }[], today: string) => {
+  const b = shiftBlock(windows, today, now);
+  return nextPunch(tasks, now, b?.midpoint ?? null, b?.opensAt ?? null);
+};
 
 const hhmm = (ts: string | null) => (ts && ts.length >= 16 ? ts.slice(11, 16) : null);
 const shape = (tasks: ReturnType<typeof toTask>[]) =>
@@ -186,14 +191,14 @@ export async function GET(req: NextRequest) {
   if (a.error) return a.error;
   const ms: Ms = {};
   const today = vnDate();
-  const [jobs, midpoint] = await Promise.all([
+  const [jobs, windows] = await Promise.all([
     timed(ms, "tasks", chamCongJobsToday(a.s.driver_id, today, env).catch(() => null)),
-    timed(ms, "shift", todayMidpoint(a.s.driver_id, a.s.driver_name, today)),
+    timed(ms, "shift", todayWindows(a.s.driver_id, a.s.driver_name, today)),
   ]);
   if (!jobs) return NextResponse.json({ error: "Không đọc được chấm công từ Cartrack, vui lòng thử lại." }, { status: 502 });
   const tasks = jobs.map(toTask);
   ms.total = Date.now() - t0;
-  return NextResponse.json({ driver_name: a.s.driver_name, next: nextPunch(tasks, new Date(), midpoint), tasks: shape(tasks), timings: ms });
+  return NextResponse.json({ driver_name: a.s.driver_name, next: punchFor(tasks, new Date(), windows, today), tasks: shape(tasks), timings: ms });
 }
 
 // ── POST { expect } — do the next punch, here and now ─────────────────────
@@ -218,18 +223,18 @@ export async function POST(req: NextRequest) {
   const { expect } = body;
 
   // Everything the tap needs, read at once: the wait is the slowest of them, not the sum.
-  const [jobs, live, places, midpoint] = await Promise.all([
+  const [jobs, live, places, windows] = await Promise.all([
     timed(ms, "tasks", chamCongJobsToday(driverId, today, env).catch(() => null)),
     timed(ms, "position", getLiveDrivers(env).catch(() => null)),
     timed(ms, "places", allowedPlaces(driverId, today, env, ms).catch(() => null)),
-    timed(ms, "shift", todayMidpoint(driverId, a.s.driver_name, today)),
+    timed(ms, "shift", todayWindows(driverId, a.s.driver_name, today)),
   ]);
   ms.read = Date.now() - t0;
   if (!jobs) return reply({ error: "Không đọc được chấm công từ Cartrack, vui lòng thử lại." }, 502);
 
   const tasks = jobs.map(toTask);
   const now = new Date();
-  const next = nextPunch(tasks, now, midpoint);
+  const next = punchFor(tasks, now, windows, today);
   if (!expect || !sameNext(expect, next)) return reply({ error: "Trạng thái đã thay đổi, vui lòng xem lại.", next, tasks: shape(tasks) }, 409);
   if (next.action === "wait") {
     const last = tasks.reduce((x, t) => (t.job_id > x.job_id ? t : x));

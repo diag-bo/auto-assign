@@ -102,7 +102,7 @@ export function expandPtPatterns(patterns, range, skipCodes = new Set()) {
       const p = patternOn(versions, date);
       if (!p) continue; // before they started, or after they left — no row at all
       const win = p.days[d.getUTCDay()];
-      records.push({
+      const base = {
         employee_code: p.employee_code || label,
         driver_id: p.driver_id ?? null,
         full_name: label,
@@ -118,7 +118,10 @@ export function expandPtPatterns(patterns, range, skipCodes = new Set()) {
         leave_end: null,
         leave_gap: false,
         source: "PT",
-      });
+      };
+      records.push(base);
+      // A split day (start2/end2): the second shift is slot 2 of the same day.
+      if (win && win.start2 && win.end2) records.push({ ...base, slot: 2, start_time: win.start2, end_time: win.end2 });
     }
   }
   return records;

@@ -82,3 +82,38 @@ export function checkProof(reason: unknown, files: unknown): string | null {
   if (reason === "system_error" && list.length === 0) return "Lỗi hệ thống cần ảnh chụp màn hình lỗi.";
   return null;
 }
+
+type Window = { start: string; end: string };
+
+/**
+ * The blocks an approved correction pays. A correction is one in/out window, and a
+ * SPLIT day (two rostered shifts with an unpaid break between them, e.g. 08:00–11:30
+ * + 13:30–20:30) would otherwise be paid straight through the break by a request of
+ * 08:00–20:30. So a correction that reaches from one rostered shift into a later one
+ * leaves the break between them out. A correction that does not span a break — inside
+ * one shift, past its edges, or on a day with no shift at all — is paid as typed.
+ *
+ * `shifts` are the day's windows as the rule sees them (DayFacts.shifts: merged, and
+ * gaps of BRIDGE_GAP_MIN or less already closed), so every gap left is a real break.
+ * Overnight windows are left out of the break search: a break is a same-day idea.
+ */
+export function correctionBlocks(c: Window, shifts: Window[]): Window[] {
+  const ws = shifts.filter((w) => w.start < w.end).sort((a, b) => a.start.localeCompare(b.start));
+  let blocks: Window[] = [{ start: c.start.slice(0, 5), end: c.end.slice(0, 5) }];
+  for (let i = 0; i + 1 < ws.length; i++) {
+    const gap = { start: ws[i].end, end: ws[i + 1].start };
+    if (gap.end <= gap.start) continue;
+    blocks = blocks.flatMap((b) => {
+      // Only a block that covers time in BOTH shifts around the break bridges it.
+      if (!(b.start < ws[i].end && b.end > ws[i + 1].start)) return [b];
+      return [{ start: b.start, end: gap.start }, { start: gap.end, end: b.end }];
+    });
+  }
+  return blocks;
+}
+
+/** The breaks a correction leaves unpaid on a split day (see correctionBlocks). */
+export function correctionBreaks(c: Window, shifts: Window[]): Window[] {
+  const blocks = correctionBlocks(c, shifts);
+  return blocks.slice(1).map((b, i) => ({ start: blocks[i].end, end: b.start }));
+}
