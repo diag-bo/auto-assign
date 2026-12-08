@@ -103,6 +103,8 @@ export function sellingUnit(packaging: string): string {
   for (let i = words.length - 1; i >= 0; i--) if (UNITS.includes(words[i])) return words[i] === "tube" ? "tuýp" : words[i];
   return "";
 }
+/** The units offered in the add form's "Đơn vị tính" box (typing another is allowed). */
+export const SELLING_UNITS = UNITS.filter((u) => u !== "tube");
 
 /** DAV writes the dosage form in Vietnamese ("Viên nén bao phim"); our drugs carry
  *  the seed's own words. Suggest one of the forms ALREADY in use, never a new one —
