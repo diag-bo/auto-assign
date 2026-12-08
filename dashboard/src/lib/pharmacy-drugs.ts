@@ -58,7 +58,8 @@ export function davRequestBody(q: string, max = 10) {
 
 export interface DavItem {
   reg_no: string; product: string; ingredient: string; strength: string; dosage_form: string;
-  packaging: string; maker: string; expires: string | null; expired: boolean;
+  packaging: string; maker: string; company: string; country: string;
+  expires: string | null; expired: boolean;
 }
 
 /** DAV often repeats the ingredient inside the strength ("Fenofibrate 200mg") and the
@@ -84,12 +85,24 @@ export function parseDavItems(json: any): DavItem[] {
       dosage_form: String(base.dangBaoChe ?? "").trim(),
       packaging: String(base.dongGoi ?? "").trim(),
       maker: [mk.tenCongTySanXuat, mk.nuocSanXuat].filter(Boolean).join(", "),
+      company: String(mk.tenCongTySanXuat ?? "").trim(),
+      country: String(mk.nuocSanXuat ?? "").trim(),
       expires: exp ? exp.slice(0, 10) : null,
       expired: Boolean(x?.isHetHan),
     };
   }).filter((d) => d.reg_no || d.product);
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** KiotViet's "Đơn vị tính" is the unit sold: the innermost unit in DAV's
+ *  packaging ("Hộp 3 vỉ x 10 viên nang cứng" → viên; "Hộp 10 ống x 5ml" → ống).
+ *  A suggestion for a person to check, "" when none is named. */
+const UNITS = ["viên", "gói", "ống", "chai", "lọ", "tuýp", "tube", "vỉ", "túi", "bình", "bút", "miếng", "cái", "hộp"];
+export function sellingUnit(packaging: string): string {
+  const words = part(packaging).split(/[\s,x×()]+/).filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i--) if (UNITS.includes(words[i])) return words[i] === "tube" ? "tuýp" : words[i];
+  return "";
+}
 
 /** DAV writes the dosage form in Vietnamese ("Viên nén bao phim"); our drugs carry
  *  the seed's own words. Suggest one of the forms ALREADY in use, never a new one —
