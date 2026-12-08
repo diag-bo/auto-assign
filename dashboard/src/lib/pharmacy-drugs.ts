@@ -94,54 +94,6 @@ export function parseDavItems(json: any): DavItem[] {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-// ── DAV cache (pharmacy_dav_products) ───────────────────────────────────────
-// Every DAV row a search brings back is kept, so the next search for it is
-// answered from our own table: instant, accent-blind, by ingredient or maker as
-// well as by name — and DAV is asked only for what nobody has looked up yet.
-// ON DEMAND ONLY (user, 2026-12-08: push back on cost): the registry is never
-// bulk-downloaded, which would hammer an unpublished endpoint and grow storage.
-
-export interface DavCacheRow {
-  reg_no: string; product: string; ingredient: string; strength: string; dosage_form: string;
-  packaging: string; company: string; country: string; expires: string | null; expired: boolean;
-  search_text: string; fetched_at?: string;
-}
-
-export function toCacheRow(it: DavItem): DavCacheRow {
-  return {
-    reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength,
-    dosage_form: it.dosage_form, packaging: it.packaging, company: it.company, country: it.country,
-    expires: it.expires, expired: it.expired,
-    search_text: fold([it.product, it.ingredient, it.strength, it.reg_no, it.company].join(" ")),
-  };
-}
-
-export function fromCacheRow(r: DavCacheRow): DavItem {
-  return {
-    reg_no: r.reg_no, product: r.product, ingredient: r.ingredient, strength: r.strength, dosage_form: r.dosage_form,
-    packaging: r.packaging, maker: [r.company, r.country].filter(Boolean).join(", "), company: r.company, country: r.country,
-    expires: r.expires, expired: r.expired || (r.expires != null && r.expires < new Date().toISOString().slice(0, 10)),
-  };
-}
-
-/** Rows worth caching: a registration number to key on, each one once (an upsert
- *  that meets the same key twice in one batch is refused). */
-export function cacheRows(items: DavItem[]): DavCacheRow[] {
-  const out = new Map<string, DavCacheRow>();
-  for (const it of items) if (it.reg_no.trim()) out.set(it.reg_no.trim().toUpperCase(), toCacheRow(it));
-  return [...out.values()];
-}
-
-/** The PostgREST filter for a cache search: a registration number exactly, else
- *  every word somewhere in search_text. Words keep letters and digits only, so
- *  nothing typed can reach the filter syntax. null = nothing to search. */
-export function cacheFilter(q: string): string | null {
-  if (looksLikeRegNo(q)) return `reg_no=eq.${encodeURIComponent(q.trim().toUpperCase())}`;
-  const words = fold(q).split(" ").map((w) => w.replace(/[^a-z0-9]/g, "")).filter((w) => w.length >= 2).slice(0, 6);
-  if (!words.length) return null;
-  return `and=(${words.map((w) => `search_text.ilike.*${w}*`).join(",")})`;
-}
-
 /** KiotViet's "Đơn vị tính" is the unit sold: the innermost unit in DAV's
  *  packaging ("Hộp 3 vỉ x 10 viên nang cứng" → viên; "Hộp 10 ống x 5ml" → ống).
  *  A suggestion for a person to check, "" when none is named. */

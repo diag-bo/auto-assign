@@ -121,7 +121,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   const [saving, setSaving] = useState(false);
   const [dup, setDup] = useState<DrugRow | null>(null);
   const [davQ, setDavQ] = useState("");
-  const [dav, setDav] = useState<{ items: DavItem[]; total: number; source: "cache" | "dav"; q: string } | null>(null);
+  const [dav, setDav] = useState<{ items: DavItem[]; total: number } | null>(null);
   const [davBusy, setDavBusy] = useState(false);
   const [davError, setDavError] = useState("");
   const [catalogQ, setCatalogQ] = useState("");
@@ -155,13 +155,11 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   }, [data, draft.proposed_product, draft.cost, draft.vat, draft.cost_incl_vat, draft.declared, draft.price_source, draft.proposed_unit_price]);
   const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
 
-  // Our saved DAV rows answer first; `live` asks DAV itself ("Tìm thêm trên DAV").
-  const searchDav = async (q = davQ, live = false) => {
+  const searchDav = async (q = davQ) => {
     if (q.trim().length < 3) { setDavError("Nhập ít nhất 3 ký tự"); return; }
     setDavBusy(true); setDavError(""); setDav(null);
     try {
-      const r = await api<{ items: DavItem[]; total: number; source: "cache" | "dav" }>(`/api/pharmacy/dav?q=${encodeURIComponent(q.trim())}${live ? "&live=1" : ""}`);
-      setDav({ ...r, q: q.trim() });
+      setDav(await api<{ items: DavItem[]; total: number }>(`/api/pharmacy/dav?q=${encodeURIComponent(q.trim())}`));
     }
     catch (e) { setDavError(e instanceof Error ? e.message : String(e)); }
     finally { setDavBusy(false); }
@@ -360,14 +358,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               )}
               {dav && (
                 <div className="mt-2">
-                  <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                    {dav.source === "cache"
-                      ? `${dav.items.length} thuốc đã tra trước đây`
-                      : dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả từ DAV${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}`}
-                    {dav.source === "cache" && (
-                      <button type="button" className="text-sky-700 underline" disabled={davBusy} onClick={() => void searchDav(dav.q, true)}>Tìm thêm trên DAV</button>
-                    )}
-                  </p>
+                  <p className="text-xs text-slate-500">{dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}`}</p>
                   <ul className="mt-1 max-h-64 divide-y divide-slate-100 overflow-auto rounded-md border border-slate-200">
                     {dav.items.map((it) => (
                       <li key={it.reg_no + it.product}>
