@@ -8,13 +8,14 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CalendarPlus, Download, Loader2, PartyPopper, X } from "lucide-react";
-import type { HolidayWorker } from "@/app/api/pay/holidays/route";
+import { AlertTriangle, CalendarPlus, Check, Download, Hand, Loader2, PartyPopper, X } from "lucide-react";
+import type { HolidaySignup, HolidayWorker } from "@/app/api/pay/holidays/route";
+import { windowsText } from "@/lib/shift-day";
 
 interface Holiday { holiday_date: string; name: string; multiplier: number }
 interface Data {
-  holidays: Holiday[]; misa_suggestions: { holiday_date: string; name: string }[];
-  date?: string; multiplier?: number; workers?: HolidayWorker[];
+  holidays: Holiday[]; misa_suggestions: { holiday_date: string; name: string }[]; pending: Record<string, number>;
+  date?: string; multiplier?: number; workers?: HolidayWorker[]; signups?: HolidaySignup[];
 }
 
 const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
@@ -73,7 +74,7 @@ export function HolidayPanel() {
     return () => { current = false; };
   }, [picked, load]);
 
-  const write = async (method: "POST" | "DELETE", body: Record<string, unknown>) => {
+  const write = async (method: "POST" | "DELETE" | "PATCH", body: Record<string, unknown>) => {
     setBusy(true); setError(null);
     try {
       const res = await fetch("/api/pay/holidays", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -111,6 +112,11 @@ export function HolidayPanel() {
               <li key={h.holiday_date} className={`flex items-center rounded-full border text-xs ${picked === h.holiday_date ? "border-indigo-600 bg-indigo-50 text-indigo-900" : "border-slate-300 text-slate-800"}`}>
                 <button type="button" aria-pressed={picked === h.holiday_date} onClick={() => setPicked(h.holiday_date)} className="py-1 pl-3 pr-1.5 tabular-nums">
                   {dmy(h.holiday_date)}{h.name && ` · ${h.name}`} · ×{h.multiplier}
+                  {data.pending[h.holiday_date] > 0 && (
+                    <span className="ml-1.5 inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900" title="Đăng ký chờ duyệt">
+                      <Hand className="size-3" aria-hidden />{data.pending[h.holiday_date]}<span className="sr-only"> đăng ký chờ duyệt</span>
+                    </span>
+                  )}
                 </button>
                 <button type="button" aria-label={`Xoá ngày lễ ${dmy(h.holiday_date)}`} disabled={busy}
                   onClick={() => write("DELETE", { date: h.holiday_date })} className="grid size-6 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-700">
@@ -141,6 +147,34 @@ export function HolidayPanel() {
             <input id="holiday-name" placeholder="Tên (vd. Tết Nguyên đán)" value={newName} onChange={(e) => setNewName(e.target.value)} className={`${input} w-56`} />
             <button type="submit" disabled={busy || !newDate} className={btn}><CalendarPlus className="size-4" aria-hidden /> Thêm ngày lễ</button>
           </form>
+        </section>
+      )}
+
+      {picked && workers && (data?.signups?.length ?? 0) > 0 && (
+        <section aria-label="Đăng ký làm ngày lễ" className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
+          <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Hand className="size-4 text-amber-700" aria-hidden /> Tài xế đăng ký làm</h3>
+          <p className="mb-2 text-xs text-slate-600">Duyệt = ghi giờ đăng ký vào Lịch ca ngày này (thay ca cũ của ngày), Lương PT tính ×{picking?.multiplier ?? 3}.</p>
+          <ul className="divide-y divide-slate-100 text-xs">
+            {data!.signups!.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+                <span className="min-w-40 font-medium text-slate-900">{s.driver_name ?? s.driver_id.slice(0, 8)}</span>
+                <span className="tabular-nums text-slate-800">{windowsText(s.windows)}</span>
+                {s.note && <span className="text-slate-600">“{s.note}”</span>}
+                {s.status === "pending" ? (
+                  <span className="ml-auto flex gap-1.5">
+                    <button type="button" disabled={busy} onClick={() => write("PATCH", { id: s.id, action: "approve" })}
+                      className="inline-flex h-8 items-center gap-1 rounded-md bg-indigo-600 px-2.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"><Check className="size-3.5" aria-hidden /> Duyệt</button>
+                    <button type="button" disabled={busy} onClick={() => { const note = prompt("Lý do không duyệt (không bắt buộc)"); if (note !== null) void write("PATCH", { id: s.id, action: "reject", note }); }}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 px-2.5 font-medium text-slate-800 hover:bg-red-50 hover:text-red-800 disabled:opacity-50"><X className="size-3.5" aria-hidden /> Không duyệt</button>
+                  </span>
+                ) : (
+                  <span className={`ml-auto rounded px-1.5 py-0.5 font-semibold ${s.status === "approved" ? "bg-emerald-50 text-emerald-800" : "bg-slate-100 text-slate-700"}`}>
+                    {s.status === "approved" ? "Đã duyệt" : "Không duyệt"}{s.decided_by && ` · ${s.decided_by}`}{s.decision_note && ` · ${s.decision_note}`}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

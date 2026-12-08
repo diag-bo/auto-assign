@@ -3,6 +3,7 @@ import { cartrackHistoryCutoff, vnDate } from "./time";
 import { UUID } from "./master-reconcile";
 import { employmentOf } from "./driver-label";
 import type { MasterRule } from "./master-store";
+import { checkDayWindows, cleanWindows, type DayWindow } from "./shift-day";
 
 export type DriverShift = {employee_code:string;full_name:string;driver_id:string|null;shift_date:string;slot:number;
  day_type:"working"|"off"|"holiday";start_time:string|null;end_time:string|null;holiday_name:string|null;
@@ -131,4 +132,26 @@ export async function saveDriverShift(input:unknown,pattern=false) {
  if(!["working","off","holiday"].includes(String(data.day_type)) ||
   (data.day_type==="working"?(!hhmm(data.start_time)||!hhmm(data.end_time)||data.start_time===data.end_time):(!!data.start_time||!!data.end_time)))throw new Error("Ca phải đủ giờ bắt đầu và kết thúc");
  return sbRpc("master_write_shift",{data});
+}
+
+/**
+ * Set ONE PT driver-day in Lịch ca by hand: Bảng ca's cell editor, and an approved
+ * holiday sign-up. `windows` = 1–2 shifts, [] = a day off, null = back to the
+ * weekly shift. The day's rows are replaced by `manual` ones (write_shift_day),
+ * which the MISA refresh and a later weekly shift both keep. PT only, like the
+ * weekly shift: an FT day is MISA's.
+ */
+export async function writeShiftDay(driverId: unknown, date: unknown, windows: DayWindow[] | null): Promise<{ slots: number }> {
+ if(typeof driverId!=="string"||!UUID.test(driverId)||!validShiftDate(date)||date<cartrackHistoryCutoff())throw new Error("Tài xế hoặc ngày không hợp lệ");
+ if(windows!==null){const bad=checkDayWindows(windows,true);if(bad)throw new Error(bad);}
+ const driver=(await sbSelect<{driver_id:string;first_name:string|null;last_name:string|null;roster:{employee_code?:string}|null;is_active:boolean}>("master_drivers",`select=driver_id,first_name,last_name,roster,is_active&driver_id=eq.${driverId}`))[0];
+ const name=`${driver?.first_name??""} ${driver?.last_name??""}`.trim();
+ if(!driver||!driver.is_active||employmentOf(name)!=="part-time")throw new Error("Chỉ sửa ca ngày cho tài xế PT đang hoạt động; ca FT lấy từ MISA");
+ const code=driver.roster?.employee_code||`driver:${driver.driver_id}`;
+ const slots=await sbRpc<number>("write_shift_day",{p_driver:driverId,p_code:code,p_name:name,p_day:date,p_windows:windows===null?null:cleanWindows(windows)});
+ if(windows===null){
+  // Hand the day back to the weekly shift. No weekly shift in force → the day stays empty.
+  try{await applyPtPlan(driverId,date);}catch(e){if(!(e instanceof Error&&e.message.startsWith("Chưa có chu kỳ")))throw e;}
+ }
+ return {slots};
 }

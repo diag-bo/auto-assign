@@ -62,7 +62,7 @@ export async function shiftGridRows(from: string, to: string, today: string) {
     const versions = patterns.filter((p) => p.driver_id === id && p.active && !p.review_issues.length && p.days.some(Boolean)
       && (!p.active_from || p.active_from <= today) && (!p.active_to || p.active_to >= today));
     const week = versions.sort((a, b) => (a.active_from ?? "").localeCompare(b.active_from ?? "")).at(-1) ?? null;
-    const cells: Record<string, { p?: string; a?: string; s: string; t?: string[]; sug?: [string, string] }> = {};
+    const cells: Record<string, { p?: string; a?: string; s: string; t?: string[]; sug?: [string, string]; w?: [string, string][] }> = {};
     for (const date of days) {
       const k = dayKey(id, date);
       const plan = inputs.shifts.get(k) ?? [];
@@ -94,6 +94,8 @@ export async function shiftGridRows(from: string, to: string, today: string) {
         s: status,
         ...(tags.length ? { t: tags } : {}),
         ...(status === "noshift" && type === "PT" && actualIn && actualOut ? { sug: [actualIn, actualOut] as [string, string] } : {}),
+        // The day's own shift(s) as rostered — what Bảng ca's day editor opens with.
+        ...(type === "PT" && inputs.rostered.get(k)?.length ? { w: inputs.rostered.get(k)!.map((x) => [x.start, x.end] as [string, string]) } : {}),
       };
     }
     return {
