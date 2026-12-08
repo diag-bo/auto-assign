@@ -7,6 +7,10 @@
  *                       it, FT and PT, with Lịch ca, taps, first/last trip and hours
  *   POST {date, name, multiplier?}   add or rename a holiday (×3 by default)
  *   DELETE {date}       remove one
+ *   PATCH {id, action: "approve"|"reject", note?}   decide a driver's sign-up
+ *                       (Thu Nhập → "Đăng ký làm ngày lễ"). Approving writes its
+ *                       hours into Lịch ca as that day's shift (writeShiftDay), so
+ *                       Lương PT pays it ×3 like any rostered holiday shift.
  *
  * PT hours are Lương PT's own (paidDay, multiplier included), so this page and
  * the payslip can never disagree. FT pay is MISA's: an FT line is a RECORD — the
@@ -15,7 +19,10 @@
  * and nothing runs unless the tab is opened.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { sbDelete, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
+import { sbDelete, sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
+import { writeShiftDay } from "@/lib/driver-shifts";
+import { invalidateShiftCache } from "@/lib/shift-window";
+import type { DayWindow } from "@/lib/shift-day";
 import { masterDriverNames } from "@/lib/master-store";
 import { employmentOf } from "@/lib/driver-label";
 import { staffCode } from "@/lib/display-names";
@@ -33,6 +40,11 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const vnClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false });
 const hhmm = (iso: string | null | undefined) => (iso ? vnClock.format(new Date(iso)) : null);
 const num = (v: number | string | null | undefined) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+export interface HolidaySignup {
+  id: number; holiday_date: string; driver_id: string; driver_name: string | null; windows: DayWindow[];
+  note: string; status: "pending" | "approved" | "rejected"; decided_by: string | null; decision_note: string; created_at: string;
+}
 
 export interface HolidayWorker {
   driver_id: string; name: string; code: string; kind: "PT" | "FT" | "?";
@@ -112,13 +124,20 @@ export async function GET(req: NextRequest) {
   if (date && !DATE.test(date)) return NextResponse.json({ error: "Ngày không hợp lệ" }, { status: 400 });
   try {
     const today = vnDate(new Date());
-    const [holidays, misaRows] = await Promise.all([
+    const [holidays, misaRows, pendingRows, signups] = await Promise.all([
       loadHolidays(true),
       // MISA's own holiday marks on Lịch ca (kept for the two open pay periods).
       sbSelectAll<{ shift_date: string; holiday_name: string | null; employee_code: string }>(
         "driver_shifts", `select=shift_date,holiday_name,employee_code&day_type=eq.holiday&shift_date=gte.${today.slice(0, 4)}-01-01`,
         "shift_date.asc,employee_code.asc"),
+      // Sign-ups still waiting, for the count on each holiday.
+      sbSelectAll<{ holiday_date: string }>("holiday_signups", `select=holiday_date&status=eq.pending&holiday_date=gte.${today}`, "id.asc"),
+      date ? sbSelectAll<HolidaySignup>("holiday_signups",
+        `select=id,holiday_date,driver_id,driver_name,windows,note,status,decided_by,decision_note,created_at&holiday_date=eq.${date}&status=neq.withdrawn`,
+        "id.asc") : Promise.resolve([]),
     ]);
+    const pending: Record<string, number> = {};
+    for (const r of pendingRows) pending[r.holiday_date] = (pending[r.holiday_date] ?? 0) + 1;
     const listed = new Set(holidays.map((h) => h.holiday_date));
     const misa = new Map<string, string>();
     for (const r of misaRows) if (!listed.has(r.shift_date) && !misa.has(r.shift_date)) misa.set(r.shift_date, r.holiday_name ?? "");
@@ -126,7 +145,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       holidays,
       misa_suggestions: [...misa].map(([holiday_date, name]) => ({ holiday_date, name })),
-      ...(date ? { date, multiplier: h?.multiplier ?? 1, workers: await record(date, h?.multiplier ?? 1) } : {}),
+      pending,
+      ...(date ? { date, multiplier: h?.multiplier ?? 1, signups, workers: await record(date, h?.multiplier ?? 1) } : {}),
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
@@ -155,4 +175,30 @@ export async function DELETE(req: NextRequest) {
   await sbDelete("pay_holidays", `holiday_date=eq.${date}`);
   clearHolidayCache();
   return NextResponse.json({ ok: true });
+}
+
+export async function PATCH(req: NextRequest) {
+  if (!supabaseConfigured()) return NextResponse.json({ error: "Supabase chưa cấu hình" }, { status: 503 });
+  const b = (await req.json().catch(() => null)) as { id?: unknown; action?: unknown; note?: unknown } | null;
+  const id = Number(b?.id);
+  const action = b?.action === "approve" || b?.action === "reject" ? b.action : null;
+  const note = typeof b?.note === "string" ? b.note.trim().slice(0, 300) : "";
+  if (!Number.isSafeInteger(id) || id < 1 || !action) return NextResponse.json({ error: "Thiếu đăng ký hoặc thao tác" }, { status: 400 });
+  try {
+    const [s] = await sbSelectAll<HolidaySignup>("holiday_signups", `select=*&id=eq.${id}`, "id.asc");
+    if (!s || s.status !== "pending") return NextResponse.json({ error: "Đăng ký đã được xử lý hoặc đã huỷ" }, { status: 409 });
+    if (action === "approve") {
+      // Lịch ca first: a sign-up marked approved with no shift behind it would pay nothing.
+      await writeShiftDay(s.driver_id, s.holiday_date, s.windows);
+      await invalidateShiftCache();
+    }
+    const done = await sbPatch<{ id: number }>("holiday_signups", `id=eq.${id}&status=eq.pending`, {
+      status: action === "approve" ? "approved" : "rejected",
+      decided_by: adminName(req) || null, decided_at: new Date().toISOString(), decision_note: note,
+    });
+    if (!done.length) return NextResponse.json({ error: "Đăng ký vừa được xử lý ở nơi khác" }, { status: 409 });
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
+  }
 }

@@ -11,7 +11,8 @@
  * can be SPLIT: a second shift after an unpaid break ("Ca 2"), written as slot 2.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Search, Check, X } from "lucide-react";
+import { CalendarOff, ChevronLeft, ChevronRight, Loader2, PartyPopper, Pencil, Plus, RefreshCw, Search, Check, Undo2, X } from "lucide-react";
+import { checkDayWindows, type DayWindow } from "@/lib/shift-day";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { PatternTimeSelect } from "./pattern-time-select";
@@ -19,10 +20,10 @@ import { STATUS_LABEL, periodMonthOf, type CellStatus } from "@/lib/shift-grid";
 import { vnDate } from "@/lib/time";
 import { foldName } from "@/lib/driver-cell";
 
-type Cell = { p?: string; a?: string; s: CellStatus; t?: string[]; sug?: [string, string] };
+type Cell = { p?: string; a?: string; s: CellStatus; t?: string[]; sug?: [string, string]; w?: [string, string][] };
 type Row = { driver_id: string; name: string; code: string; type: "PT" | "FT"; active: boolean;
   week: { from: string | null; days: Day[] } | null; cells: Record<string, Cell> };
-type Grid = { month: string; from: string; to: string; today: string; days: string[]; rows: Row[] };
+type Grid = { month: string; from: string; to: string; today: string; days: string[]; rows: Row[]; holidays?: Record<string, string> };
 type Status = Exclude<CellStatus, "">;
 /** One weekday of the weekly shift; start2/end2 = the second shift of a split day. */
 type Day = { start: string; end: string; start2?: string; end2?: string } | null;
@@ -78,6 +79,8 @@ export function ShiftGrid() {
   const [type, setType] = useState<"all" | "PT" | "FT">("all");
   const [only, setOnly] = useState<Status | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  /** Bảng ca's day editor: one PT driver-day, opened by tapping its cell. */
+  const [dayEdit, setDayEdit] = useState<{ id: string; date: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -172,8 +175,9 @@ export function ShiftGrid() {
               <tr>
                 <th scope="col" className="sticky left-0 z-30 min-w-[15rem] border-b border-r border-slate-200 bg-slate-50 p-2 text-left text-xs font-medium text-slate-600">Tài xế · ca tuần</th>
                 {grid!.days.map((d) => (
-                  <th key={d} scope="col" className={`min-w-[6.75rem] border-b border-slate-200 bg-slate-50 p-1.5 text-center font-medium ${d === grid!.today ? "text-indigo-700" : dow(d) === 0 ? "text-red-600" : "text-slate-600"}`}>
+                  <th key={d} scope="col" className={`min-w-[6.75rem] border-b border-slate-200 p-1.5 text-center font-medium ${grid!.holidays?.[d] ? "bg-rose-50" : "bg-slate-50"} ${d === grid!.today ? "text-indigo-700" : dow(d) === 0 || grid!.holidays?.[d] ? "text-red-600" : "text-slate-600"}`}>
                     <span className="block">{WD[dow(d)]}</span><span className="block text-sm font-semibold tabular-nums">{dm(d)}</span>
+                    {grid!.holidays?.[d] && <span className="mt-0.5 flex items-center justify-center gap-0.5 text-[10px] font-semibold" title={grid!.holidays[d]}><PartyPopper className="size-3" aria-hidden />Lễ</span>}
                   </th>
                 ))}
               </tr>
@@ -181,20 +185,23 @@ export function ShiftGrid() {
             <tbody>
               {rows.map((r) => (
                 <RowView key={r.driver_id} r={r} days={grid!.days} only={only} editing={editing === r.driver_id}
-                  onEdit={() => setEditing((v) => (v === r.driver_id ? null : r.driver_id))} onSaved={() => { setEditing(null); void load(); }} />
+                  onEdit={() => setEditing((v) => (v === r.driver_id ? null : r.driver_id))} onSaved={() => { setEditing(null); setDayEdit(null); void load(); }}
+                  dayDate={dayEdit?.id === r.driver_id ? dayEdit.date : null}
+                  onDay={(date) => setDayEdit((v) => (v?.id === r.driver_id && v.date === date ? null : { id: r.driver_id, date }))} />
               ))}
             </tbody>
           </table>
         )}
       </div>
       <p className="border-t border-slate-200 px-3 py-2 text-xs text-slate-600">
-        Mỗi ô: dòng trên là ca, dòng dưới là giờ chấm công / chuyến thực tế. CN = theo Lịch Chủ nhật · Thay = thay ca người nghỉ. Ca Chủ nhật sửa ở Master Setup → Lịch Chủ nhật.
+        Mỗi ô: dòng trên là ca, dòng dưới là giờ chấm công / chuyến thực tế. CN = theo Lịch Chủ nhật · Thay = thay ca người nghỉ. Bấm một ô của tài xế PT để sửa ca riêng ngày đó (vd. ngày lễ). Ca Chủ nhật sửa ở Master Setup → Lịch Chủ nhật.
       </p>
     </section>
   );
 }
 
-function RowView({ r, days, only, editing, onEdit, onSaved }: { r: Row; days: string[]; only: Status | null; editing: boolean; onEdit: () => void; onSaved: () => void }) {
+function RowView({ r, days, only, editing, onEdit, onSaved, dayDate, onDay }: { r: Row; days: string[]; only: Status | null; editing: boolean; onEdit: () => void; onSaved: () => void;
+  dayDate: string | null; onDay: (date: string) => void }) {
   const wk = weekText(r.week);
   return (
     <>
@@ -216,7 +223,8 @@ function RowView({ r, days, only, editing, onEdit, onSaved }: { r: Row; days: st
           return (
             <td key={d} className={`border-b border-slate-100 p-1.5 align-top ${dow(d) === 0 ? "bg-slate-50/60" : ""} ${dim ? "opacity-30" : ""}`}
               title={c?.s ? STATUS_LABEL[c.s as Status] : undefined}>
-              {c && <>
+              {(() => {
+                const body = c && <>
                 <p className="flex items-center gap-1 font-medium text-slate-800 tabular-nums">
                   {c.s && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${MARK[c.s as Status]}`} />}
                   <span className={c.p ? "" : c.s === "noshift" ? "text-orange-700" : "text-slate-400"}>{c.p ?? (c.s === "leave" ? "Nghỉ phép" : c.s === "off" ? "Nghỉ" : c.s === "noshift" ? "Không ca" : "—")}</span>
@@ -225,7 +233,15 @@ function RowView({ r, days, only, editing, onEdit, onSaved }: { r: Row; days: st
                 {c.s === "absent" && <p className="text-red-700">Chưa chấm công</p>}
                 {c.t?.map((t) => <p key={t} className="truncate text-[10px] text-indigo-700" title={t}>{t}</p>)}
                 {c.s && <span className="sr-only">{STATUS_LABEL[c.s as Status]}</span>}
-              </>}
+                </>;
+                if (r.type !== "PT") return body;
+                return (
+                  <button type="button" onClick={() => onDay(d)} aria-expanded={dayDate === d} aria-label={`Sửa ca ngày ${dm(d)} của ${r.name}`}
+                    className={`block min-h-8 w-full rounded text-left hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-600 ${dayDate === d ? "bg-indigo-50 ring-1 ring-indigo-400" : ""}`}>
+                    {body || <span className="text-slate-300">+</span>}
+                  </button>
+                );
+              })()}
             </td>
           );
         })}
@@ -233,6 +249,11 @@ function RowView({ r, days, only, editing, onEdit, onSaved }: { r: Row; days: st
       {editing && (
         <tr><td colSpan={days.length + 1} className="border-b border-slate-200 bg-slate-50 p-0">
           <WeekEditor r={r} onCancel={onEdit} onSaved={onSaved} />
+        </td></tr>
+      )}
+      {dayDate && (
+        <tr><td colSpan={days.length + 1} className="border-b border-slate-200 bg-indigo-50/40 p-0">
+          <DayEditor key={dayDate} r={r} date={dayDate} onCancel={() => onDay(dayDate)} onSaved={onSaved} />
         </td></tr>
       )}
     </>
@@ -321,6 +342,56 @@ function WeekEditor({ r, onCancel, onSaved }: { r: Row; onCancel: () => void; on
       <div className="flex gap-2 pb-0.5">
         <Button type="button" variant="outline" disabled={saving} onClick={onCancel}><X className="size-4" />Huỷ</Button>
         <Button type="submit" disabled={saving || !valid}>{saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}Lưu ca tuần</Button>
+      </div>
+    </form>
+  );
+}
+
+/** One PT driver-day, set by hand: 1–2 shifts, a day off, or back to the weekly
+ *  shift. Saved as that day's own Lịch ca rows (source manual), which a later
+ *  weekly shift and the MISA refresh both keep. */
+function DayEditor({ r, date, onCancel, onSaved }: { r: Row; date: string; onCancel: () => void; onSaved: () => void }) {
+  const now = r.cells[date]?.w ?? [];
+  const [ws, setWs] = useState<DayWindow[]>(() => now.length ? now.map(([start, end]) => ({ start, end })) : [{ start: "", end: "" }]);
+  const [saving, setSaving] = useState(false);
+  const bad = checkDayWindows(ws);
+  const set = (i: number, k: "start" | "end", v: string) => setWs((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  async function send(windows: DayWindow[] | null, done: string) {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/driver-shifts", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "day", data: { driver_id: r.driver_id, date, windows } }) });
+      const j = await res.json();
+      if (!res.ok || !j.ok) throw new Error(j.error || "Không lưu được ca ngày");
+      toast.success(done);
+      onSaved();
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setSaving(false); }
+  }
+  return (
+    <form className="sticky left-0 flex max-w-[60rem] flex-wrap items-end gap-3 p-3"
+      onSubmit={(e) => { e.preventDefault(); if (!bad) void send(ws, `Đã lưu ca ${WD[dow(date)]} ${dm(date)} cho ${r.name}`); }}>
+      <p className="w-full text-sm font-medium">Ca ngày {WD[dow(date)]} {dm(date)} của {r.name}
+        <span className="ml-2 text-xs font-normal text-slate-600">Chỉ ngày này · giữ nguyên khi đổi ca tuần · Ca 2 = ca gãy, giờ nghỉ giữa 2 ca không tính công</span></p>
+      {ws.map((w, i) => (
+        <fieldset key={i} className="w-32 rounded-md border border-slate-300 bg-white p-2">
+          <legend className="flex w-full items-center justify-between px-0.5 text-[11px] font-medium text-slate-700">{i === 0 ? "Ca 1" : "Ca 2"}
+            {i === 1 && <button type="button" disabled={saving} onClick={() => setWs((xs) => xs.slice(0, 1))} aria-label="Bỏ ca 2"
+              className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="size-3.5" /></button>}</legend>
+          <div className="space-y-1">
+            <PatternTimeSelect label={`Ca ${i + 1} bắt đầu`} value={w.start} onChange={(v) => set(i, "start", v)} disabled={saving} />
+            <PatternTimeSelect label={`Ca ${i + 1} kết thúc`} value={w.end} onChange={(v) => set(i, "end", v)} disabled={saving} />
+          </div>
+        </fieldset>
+      ))}
+      {ws.length < 2 && <button type="button" disabled={saving} onClick={() => setWs((xs) => [...xs, { start: "", end: "" }])}
+        className="mb-1 inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"><Plus className="size-3.5" />Ca 2</button>}
+      {bad && ws.every((w) => w.start && w.end) && <p className="w-full text-xs text-red-700">{bad}</p>}
+      <div className="flex flex-wrap gap-2 pb-0.5">
+        <Button type="button" variant="outline" disabled={saving} onClick={onCancel}><X className="size-4" />Huỷ</Button>
+        <Button type="button" variant="outline" disabled={saving} onClick={() => void send([], `${r.name} nghỉ ${dm(date)}`)}><CalendarOff className="size-4" />Nghỉ ngày này</Button>
+        {r.week && <Button type="button" variant="outline" disabled={saving} onClick={() => void send(null, `${dm(date)} theo ca tuần`)}><Undo2 className="size-4" />Theo ca tuần</Button>}
+        <Button type="submit" disabled={saving || !!bad}>{saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}Lưu ca ngày</Button>
       </div>
     </form>
   );

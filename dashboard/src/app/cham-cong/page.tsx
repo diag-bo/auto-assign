@@ -8,6 +8,7 @@ import { pscAddresses } from "@/lib/sunday-roster-post";
 import { driverDisplayName, placeName } from "@/lib/display-names";
 import { employmentOf } from "@/lib/driver-label";
 import { CorrectionForm, CorrectionChip } from "@/components/correction-form";
+import { HolidaySignup } from "@/components/holiday-signup";
 import { ParkingFeeTab } from "@/components/parking-fee-tab";
 
 interface Location {
@@ -2429,6 +2430,9 @@ export default function ChamCongPage() {
                       <RefreshCw size={16} className={payLoading ? "animate-spin" : ""} />
                     </button>
                   </div>
+
+                  {/* Upcoming public holidays the driver can offer to work. */}
+                  <HolidaySignup />
 
                   {/* Month walker. The server says how far forward the arrow may
                       go (never past the last sealed day), so the client never has
