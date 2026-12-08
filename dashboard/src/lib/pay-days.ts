@@ -23,6 +23,7 @@ import { BRIDGE_GAP_MIN, bridgeGaps, mergeWindows, parseShiftText, type ShiftWin
 import { normalizeDriverName } from "./driver-match";
 import { employmentOf } from "./driver-label";
 import { addDays } from "./time";
+import { holidayMultipliers, loadHolidays } from "./holidays";
 
 export const dayKey = (driverId: string, date: string) => `${driverId}|${date}`;
 const hm = (t: string | null) => (t ?? "").slice(0, 5);
@@ -105,7 +106,7 @@ export async function peopleAccounts(sessions: Account[]): Promise<{ owner: Acco
 
 export async function loadPayDayInputs(from: string, to: string, driverId?: string) {
   const who = driverId ? `&driver_id=eq.${driverId}` : "&driver_id=not.is.null";
-  const [corrections, payrollAny, sunday, leaves, roster] = await Promise.all([
+  const [corrections, payrollAny, sunday, leaves, roster, holidayRows] = await Promise.all([
     sbSelectAll<CorrectionRow>(
       "pay_day_corrections",
       `select=*&trip_date=gte.${from}&trip_date=lte.${to}${driverId ? `&driver_id=eq.${driverId}` : ""}`,
@@ -130,6 +131,8 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     ),
     sbSelectAll<RosterRow>(
       "master_drivers", "select=driver_id,first_name,last_name&is_active=eq.true", "driver_id.asc"),
+    // Ngày lễ — cached in-process, so usually no read at all (lib/holidays.ts).
+    loadHolidays(),
   ]);
   const payrollImported = payrollAny.length > 0;
 
@@ -248,5 +251,7 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     continued,
     /** Payroll's file has been written into Lịch ca for this period. */
     payrollImported,
+    /** Ngày lễ: date → hour multiplier (DayFacts.multiplier). */
+    holidays: holidayMultipliers(holidayRows),
   };
 }

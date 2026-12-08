@@ -267,6 +267,7 @@ export async function GET(req: NextRequest) {
             taskEnds: t?.row.dropoff_ts ?? [],
             lastLegDueAt: t?.row.last_leg_due_ts ?? null,
             correction: inputs.approved.get(dayKey(driver_id, date)) ?? null,
+            multiplier: inputs.holidays.get(date),
           }, code);
           mins += w.minutes;
           boMins += w.bo_minutes;

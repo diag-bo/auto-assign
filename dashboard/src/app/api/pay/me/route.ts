@@ -213,6 +213,7 @@ export async function GET(req: NextRequest) {
         taskEnds: stamps(jobs.map((j) => j.dropoff_completed_ts)),
         lastLegDueAt: dayRow[0]?.last_leg_due_ts ?? null,
         correction: inputs.approved.get(key) ?? null,
+        multiplier: inputs.holidays.get(askedDate),
       };
       const km = jobs.reduce((sum, j) => sum + num(j.distance_km), 0);
       return NextResponse.json({
@@ -312,6 +313,7 @@ export async function GET(req: NextRequest) {
         taskEnds: taskByDay.get(d)?.dropoff_ts ?? [],
         lastLegDueAt: taskByDay.get(d)?.last_leg_due_ts ?? null,
         correction: inputs.approved.get(dayKey(driverId, d)) ?? null,
+        multiplier: inputs.holidays.get(d),
       }, kmByDay.get(d) ?? 0, jobsByDay.get(d) ?? 0, punchesByDay.get(d) ?? [], unpricedByDay.get(d) ?? 0,
         inputs.latest.get(dayKey(driverId, d)) ?? null),
     );
