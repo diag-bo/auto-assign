@@ -18,7 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
 import { getJobsByDate } from "@/lib/cartrack";
 import { addDays, vnDate } from "@/lib/time";
-import { tatByGroup, tatByDriver, tripGroupOf, TRIP_GROUPS, type TripGroup } from "@/lib/daily-report";
+import { tatByGroup, tatByDriver, jobsByDriver, tripGroupOf, TRIP_GROUPS, type TripGroup } from "@/lib/daily-report";
 import { shiftGridRows } from "@/lib/shift-grid-data";
 
 export const runtime = "nodejs";
@@ -28,7 +28,7 @@ export const preferredRegion = "sin1";
 const COMPLETED = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a leg row needs to explain its verdict: both clocks, both targets. */
-const LEG_COLS = "seq,from_name,to_name,departed_ts,arrived_ts,available_at,tat_mins,idle_mins,distance_km,target_mins,eta_mins,benchmark_mins,on_time,long_gap,unscored";
+const LEG_COLS = "seq,from_job_id,to_job_id,from_name,to_name,departed_ts,arrived_ts,available_at,tat_mins,idle_mins,distance_km,target_mins,eta_mins,benchmark_mins,on_time,long_gap,unscored";
 
 export async function GET(req: NextRequest) {
   if (!supabaseConfigured()) {
@@ -55,8 +55,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const [legs, grid, jobs] = await Promise.all([
-      sbSelectAll<{ driver_id: string; driver_name: string | null; on_time: boolean | null }>(
-        "tat_legs", `select=driver_id,driver_name,on_time&trip_date=eq.${date}`, "id.asc"),
+      sbSelectAll<{ driver_id: string; driver_name: string | null; on_time: boolean | null; from_job_id: number | null; to_job_id: number | null }>(
+        "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id&trip_date=eq.${date}`, "id.asc"),
       shiftGridRows(date, date, vnDate()),
       // A Cartrack failure costs the trips table, not the whole report.
       getJobsByDate(date).catch((e) => {
@@ -68,6 +68,8 @@ export async function GET(req: NextRequest) {
     let trips: Record<TripGroup, number> | null = null;
     // The jobs no group claimed — listed so a new label can be given a home.
     const other: { job_id: number; reference: string | null; labels: string[] }[] = [];
+    // The completed jobs the trips table counts, so a driver's "Chuyến" matches it.
+    const tripIds = jobs ? new Set<number>() : null;
     if (jobs) {
       trips = Object.fromEntries(TRIP_GROUPS.map((g) => [g, 0])) as Record<TripGroup, number>;
       for (const j of jobs) {
@@ -75,6 +77,7 @@ export async function GET(req: NextRequest) {
         const g = tripGroupOf(j.labels, j.reference_number);
         if (!g) continue;
         trips[g]++;
+        tripIds!.add(Number(j.job_id));
         if (g === "Khác") other.push({ job_id: j.job_id, reference: j.reference_number ?? null, labels: j.labels ?? [] });
       }
     }
@@ -95,7 +98,12 @@ export async function GET(req: NextRequest) {
       ok: true,
       date,
       tat: tatByGroup(legs),
-      drivers: tatByDriver(legs),
+      // Job_ids and trip counts ride along so search, sort, the Job_id filter and
+      // the CSV all work in the browser on this one response.
+      drivers: (() => {
+        const jb = jobsByDriver(legs, tripIds);
+        return tatByDriver(legs).map((d) => ({ ...d, ...(jb.get(d.driver_id) ?? { jobs: [], trips: tripIds ? 0 : null }) }));
+      })(),
       trips,
       other,
       attendance,

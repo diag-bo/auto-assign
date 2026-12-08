@@ -10,18 +10,26 @@
  * TAT goes driver → their legs (fetched on click, both clocks and both targets
  * shown); attendance goes status → who, with Bảng ca's plan and actual times;
  * "Khác" trips list their labels, so a new label can be given a group.
+ *
+ * The per-driver table can be searched by name or staff code, sorted by any
+ * count, narrowed to one Job_id (the drivers who rode it, and in their legs only
+ * the legs that leave or reach that job's stops), and downloaded as CSV. All of
+ * that runs in the browser on the response already loaded: no extra request.
  */
 
-import { Fragment, useCallback, useEffect, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, ArrowDown, ArrowUp, ArrowUpDown, X } from "lucide-react";
+import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
 
 type Count = { total: number; pass: number; fail: number };
-type DriverTat = Count & { driver_id: string; driver_name: string };
+/** jobs: every Job_id on the driver's legs; trips: how many of them the trips
+ *  table counts as completed trips (null when Cartrack could not be read). */
+type DriverTat = Count & { driver_id: string; driver_name: string; jobs: number[]; trips: number | null };
 type Person = { driver_id: string; name: string; code: string; type: "FT" | "PT"; s: string; p?: string; a?: string; t?: string[] };
 type Leg = {
-  seq: number; from_name: string | null; to_name: string | null; departed_ts: string | null; arrived_ts: string | null;
+  seq: number; from_job_id: number | null; to_job_id: number | null; from_name: string | null; to_name: string | null; departed_ts: string | null; arrived_ts: string | null;
   available_at: string | null; tat_mins: number | null; idle_mins: number; distance_km: number | null;
   target_mins: number | null; eta_mins: number | null; benchmark_mins: number | null;
   on_time: boolean | null; long_gap: boolean; unscored: boolean;
@@ -58,6 +66,33 @@ const hm = (iso: string | null) => (iso ? clock.format(new Date(iso)) : "—");
 const place = (n: string | null) => (n ?? "—").split(" - ").slice(-1)[0];
 const groupOf = (n: string) => (n.startsWith("F - ") ? "FT" : n.startsWith("P - ") ? "PT" : null);
 
+/** Case- and accent-free, so "hung" finds "Hùng" and "dc1003" finds the code. */
+const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+const failShare = (d: Count) => (d.total > 0 ? d.fail / d.total : 0);
+const pct1 = (n: number, d: number) => (d > 0 ? String(Math.round((n / d) * 1000) / 10) : "");
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+/** A CSV the browser saves; the BOM makes Excel read the Vietnamese right. */
+function downloadCsv(name: string, head: string[], rows: unknown[][]) {
+  const cell = (v: unknown) => { const t = v == null ? "" : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const body = [head, ...rows].map((r) => r.map(cell).join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\uFEFF" + body], { type: "text/csv;charset=utf-8" }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+type SortKey = "name" | "trips" | "total" | "pass" | "fail" | "failPct";
+const SORT_VALUE: Record<SortKey, (d: DriverTat) => number | string> = {
+  name: (d) => fold(splitDriverName(d.driver_name).name),
+  trips: (d) => d.trips ?? -1,
+  total: (d) => d.total,
+  pass: (d) => d.pass,
+  fail: (d) => d.fail,
+  failPct: failShare,
+};
+
 const th = "font-semibold px-3 py-2 text-right first:text-left";
 const td = "px-3 py-2 text-right first:text-left";
 const head = "text-slate-600 text-[11px] uppercase tracking-wide";
@@ -93,8 +128,30 @@ function Verdict({ l }: { l: Leg }) {
   return <span className="font-semibold text-red-600">Trễ{over != null ? ` ${over}'` : ""}{l.long_gap ? " · lâu" : ""}</span>;
 }
 
-/** One driver's legs for the day, in the order ridden. */
-function DriverLegs({ driverId, date }: { driverId: string; date: string }) {
+function verdictText(l: Leg): string {
+  if (l.unscored) return "Không chấm";
+  if (l.on_time == null) return "";
+  if (l.on_time) return "Đạt";
+  return l.long_gap ? "Trễ (lâu)" : "Trễ";
+}
+
+/** A Job_id on a leg: tap it to show only that job's legs, tap again to show all. */
+function JobChip({ id, active, onPick }: { id: number | null; active: boolean; onPick: (id: number | null) => void }) {
+  if (id == null) return <span className="text-slate-300">—</span>;
+  return (
+    <button
+      onClick={() => onPick(active ? null : id)} aria-pressed={active}
+      title={active ? "Bỏ lọc Job_id" : "Chỉ xem các chặng của Job_id này"}
+      className={`font-mono rounded px-1 ${active ? "bg-blue-600 text-white" : "text-slate-500 hover:bg-blue-50 hover:text-blue-700"}`}
+    >{id}</button>
+  );
+}
+
+/** One driver's legs for the day, in the order ridden. With a Job_id picked,
+ *  only the legs that leave or reach that job's stops. */
+function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
+  driverId: string; driverName: string; date: string; job: number | null; onPickJob: (id: number | null) => void;
+}) {
   const [legs, setLegs] = useState<Leg[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -108,11 +165,35 @@ function DriverLegs({ driverId, date }: { driverId: string; date: string }) {
 
   if (error) return <p className="px-3 py-2 text-sm text-red-600">{error}</p>;
   if (!legs) return <div className="flex justify-center py-3 text-slate-400"><Loader2 className="size-4 animate-spin" /></div>;
+  const shown = job == null ? legs : legs.filter((l) => l.from_job_id === job || l.to_job_id === job);
+  const exportLegs = () => {
+    const { code, name } = splitDriverName(driverName);
+    downloadCsv(`chang-${code ?? driverId.slice(0, 8)}-${date}${job != null ? `-job${job}` : ""}.csv`,
+      ["Ngày", "Mã NV", "Tài xế", "Chặng", "Từ", "Đến", "Job_id đi", "Job_id đến", "Rời", "Tới", "Km",
+        "Thực tế (phút)", "Chờ chuyến (phút)", "Mục tiêu (phút)", "Quy tắc km (phút)", "Bản đồ (phút)", "Kết quả"],
+      shown.map((l) => [dmy(date), code ?? "", name, l.seq, l.from_name, l.to_name, l.from_job_id, l.to_job_id,
+        l.departed_ts ? hm(l.departed_ts) : "", l.arrived_ts ? hm(l.arrived_ts) : "", l.distance_km, l.tat_mins, l.idle_mins || "",
+        l.benchmark_mins, l.target_mins, l.eta_mins, verdictText(l)]));
+  };
   return (
+    <>
+    <div className="flex items-center justify-between gap-2 px-2 pt-1.5">
+      <p className="text-[11px] text-slate-500">
+        {job != null ? (
+          <>Chỉ các chặng của Job_id <span className="font-mono">{job}</span> · {shown.length}/{legs.length} chặng ·{" "}
+            <button onClick={() => onPickJob(null)} className="text-blue-700 hover:underline">xem tất cả</button></>
+        ) : <>{legs.length} chặng · bấm Job_id để lọc</>}
+      </p>
+      <button onClick={exportLegs} disabled={!shown.length} title="Tải các chặng đang xem (CSV)"
+        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40">
+        <Download className="size-3.5" aria-hidden="true" /> CSV
+      </button>
+    </div>
     <table className="w-full text-xs">
       <thead className={head}>
         <tr>
           <th className="font-semibold px-2 py-1.5 text-left">Chặng</th>
+          <th className="font-semibold px-2 py-1.5 text-left" title="Job_id của điểm rời → điểm tới">Job_id</th>
           <th className="font-semibold px-2 py-1.5 text-right">Giờ</th>
           <th className="font-semibold px-2 py-1.5 text-right">Km</th>
           <th className="font-semibold px-2 py-1.5 text-right" title="Thời gian được chấm: từ lúc rời điểm trước (hoặc lúc chuyến kế tiếp có, nếu muộn hơn) đến lúc tới">Thực tế</th>
@@ -121,13 +202,18 @@ function DriverLegs({ driverId, date }: { driverId: string; date: string }) {
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
-        {legs.map((l) => (
+        {shown.map((l) => (
           <tr key={l.seq} className={l.on_time === false ? "bg-red-50/60" : undefined}>
             <td className="px-2 py-1.5 text-slate-700">
               <span className="text-slate-400 mr-1">{l.seq}</span>
               <span title={l.from_name ?? ""}>{place(l.from_name)}</span>
               <span className="text-slate-400"> → </span>
               <span title={l.to_name ?? ""}>{place(l.to_name)}</span>
+            </td>
+            <td className="px-2 py-1.5 whitespace-nowrap">
+              <JobChip id={l.from_job_id} active={job != null && l.from_job_id === job} onPick={onPickJob} />
+              <span className="text-slate-300"> → </span>
+              <JobChip id={l.to_job_id} active={job != null && l.to_job_id === job} onPick={onPickJob} />
             </td>
             <td className="px-2 py-1.5 text-right text-slate-600 whitespace-nowrap">{hm(l.departed_ts)}–{hm(l.arrived_ts)}</td>
             <td className="px-2 py-1.5 text-right text-slate-600">{l.distance_km ?? "—"}</td>
@@ -148,6 +234,23 @@ function DriverLegs({ driverId, date }: { driverId: string; date: string }) {
         ))}
       </tbody>
     </table>
+    </>
+  );
+}
+
+/** A column head that sorts the driver table; tap again to flip the order. */
+function SortTh({ k, sort, onSort, children, title }: {
+  k: SortKey; sort: { key: SortKey; dir: 1 | -1 }; onSort: (k: SortKey) => void; children: React.ReactNode; title?: string;
+}) {
+  const on = sort.key === k;
+  const Icon = !on ? ArrowUpDown : sort.dir === -1 ? ArrowDown : ArrowUp;
+  return (
+    <th className={th} aria-sort={on ? (sort.dir === -1 ? "descending" : "ascending") : "none"}>
+      <button onClick={() => onSort(k)} title={title} className={`inline-flex items-center gap-0.5 uppercase ${on ? "text-slate-900" : "hover:text-slate-900"}`}>
+        {children}
+        <Icon className={`size-3 shrink-0 ${on ? "" : "text-slate-300"}`} aria-hidden="true" />
+      </button>
+    </th>
   );
 }
 
@@ -160,6 +263,9 @@ export function TatDailyPanel() {
   const [openDriver, setOpenDriver] = useState<string | null>(null);
   const [openStatus, setOpenStatus] = useState<string | null>(null);
   const [openOther, setOpenOther] = useState(false);
+  const [query, setQuery] = useState("");
+  const [jobText, setJobText] = useState("");
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "fail", dir: -1 });
 
   const load = useCallback(async (d: string) => {
     setLoading(true);
@@ -182,7 +288,36 @@ export function TatDailyPanel() {
 
   const tripTotal = data?.trips ? Object.values(data.trips).reduce((a, b) => a + b, 0) : 0;
   const attTotal = (g: "FT" | "PT") => (data ? ATT.reduce((a, st) => a + (data.attendance[g][st] ?? 0), 0) : 0);
-  const drivers = (data?.drivers ?? []).filter((d) => group === "all" || groupOf(d.driver_name) === group);
+  const job = /^\d+$/.test(jobText.trim()) ? Number(jobText.trim()) : null;
+  const drivers = useMemo(() => {
+    const q = fold(query.trim());
+    const rows = (data?.drivers ?? []).filter((d) =>
+      (group === "all" || groupOf(d.driver_name) === group) &&
+      (!q || fold(d.driver_name).includes(q)) &&
+      (job == null || d.jobs.includes(job)));
+    const v = SORT_VALUE[sort.key];
+    // Stable sort: ties keep the server's worst-first order.
+    return rows.sort((a, b) => {
+      const x = v(a), y = v(b);
+      return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
+    });
+  }, [data, group, query, job, sort]);
+  const onSort = (k: SortKey) =>
+    setSort((s) => (s.key === k ? { key: k, dir: s.dir === 1 ? -1 : 1 } : { key: k, dir: k === "name" ? 1 : -1 }));
+  // One driver rode the Job_id typed in: open their legs straight away.
+  const only = job != null && drivers.length === 1 ? drivers[0].driver_id : null;
+  useEffect(() => { if (only) setOpenDriver(only); }, [only]);
+  const exportDrivers = () => {
+    if (!data) return;
+    downloadCsv(`hieu-suat-tai-xe-${data.date}${job != null ? `-job${job}` : ""}.csv`,
+      ["Ngày", "Mã NV", "Tài xế", "Loại", "Chuyến", "Chặng", "Đạt", "Không đạt", "% Đạt", "% Không đạt", "Job_id"],
+      drivers.map((d) => {
+        const { code, name } = splitDriverName(d.driver_name);
+        return [dmy(data.date), code ?? "", name, groupOf(d.driver_name) ?? "", d.trips ?? "", d.total, d.pass, d.fail,
+          pct1(d.pass, d.total), pct1(d.fail, d.total), d.jobs.join(" ")];
+      }));
+  };
+  const field = "h-8 w-full rounded-md border border-slate-300 bg-white pl-7 pr-7 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-blue-600";
   const chip = (on: boolean) => `px-2 py-0.5 rounded-md text-xs font-semibold ${on ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`;
 
   return (
@@ -213,7 +348,7 @@ export function TatDailyPanel() {
               extra={data.drivers.length > 0 && (
                 <div className="border-t border-slate-200">
                   <div className="flex items-center justify-between gap-2 px-3 py-2">
-                    <p className="text-xs font-semibold text-slate-700">Theo tài xế <span className="font-normal text-slate-500">· nhiều chặng không đạt nhất trước · bấm để xem từng chặng</span></p>
+                    <p className="text-xs font-semibold text-slate-700">Theo tài xế <span className="font-normal text-slate-500">· bấm tên để xem từng chặng · bấm tiêu đề cột để sắp xếp</span></p>
                     <div role="group" aria-label="Lọc nhóm tài xế" className="flex gap-1">
                       {(["all", "FT", "PT"] as const).map((g) => (
                         <button key={g} aria-pressed={group === g} onClick={() => setGroup(g)} className={chip(group === g)}>
@@ -222,9 +357,38 @@ export function TatDailyPanel() {
                       ))}
                     </div>
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+                    <div className="relative flex-1 min-w-40">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm tài xế (tên, mã NV)"
+                        aria-label="Tìm tài xế" className={field} />
+                    </div>
+                    <div className="relative w-36">
+                      <Hash className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                      <input value={jobText} onChange={(e) => setJobText(e.target.value.replace(/\D/g, ""))} inputMode="numeric"
+                        placeholder="Job_id" aria-label="Lọc theo Job_id" title="Chỉ tài xế có chặng thuộc Job_id này, và chỉ các chặng đó"
+                        className={`${field} font-mono`} />
+                      {jobText && (
+                        <button onClick={() => setJobText("")} aria-label="Bỏ lọc Job_id" className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700">
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <button onClick={exportDrivers} disabled={!drivers.length} title="Tải bảng tài xế đang xem (CSV)"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40">
+                      <Download className="size-4" aria-hidden="true" /> CSV
+                    </button>
+                  </div>
                   <table className="w-full text-sm">
                     <thead className={head}>
-                      <tr><th className={th}>Tài xế</th><th className={th}>Chặng</th><th className={th}>Đạt</th><th className={th}>Không đạt</th><th className={th}>% Đạt</th></tr>
+                      <tr>
+                        <SortTh k="name" sort={sort} onSort={onSort}>Tài xế</SortTh>
+                        <SortTh k="trips" sort={sort} onSort={onSort} title="Số chuyến đã hoàn thành có trong các chặng của tài xế (cùng cách đếm với bảng Số lượng chuyến)">Chuyến</SortTh>
+                        <SortTh k="total" sort={sort} onSort={onSort}>Chặng</SortTh>
+                        <SortTh k="pass" sort={sort} onSort={onSort}>Đạt</SortTh>
+                        <SortTh k="fail" sort={sort} onSort={onSort}>Không đạt</SortTh>
+                        <SortTh k="failPct" sort={sort} onSort={onSort}>% Không đạt</SortTh>
+                      </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {drivers.map((d) => {
@@ -235,17 +399,26 @@ export function TatDailyPanel() {
                               <OpenCell open={open} onClick={() => setOpenDriver(open ? null : d.driver_id)}>
                                 <DriverName full={d.driver_name} className="font-medium text-slate-800" />
                               </OpenCell>
+                              <td className={td}>{d.trips ?? "—"}</td>
                               <td className={td}>{d.total}</td>
                               <td className={`${td} text-green-700`}>{d.pass}</td>
                               <td className={`${td} ${d.fail ? "font-semibold text-red-600" : "text-slate-400"}`}>{d.fail}</td>
-                              <td className={td}>{pct(d.pass, d.total)}</td>
+                              <td className={`${td} ${d.fail ? "text-red-600" : "text-slate-400"}`}>{pct(d.fail, d.total)}</td>
                             </tr>
                             {open && (
-                              <tr><td colSpan={5} className="bg-slate-50 px-2 pb-2"><DriverLegs driverId={d.driver_id} date={data.date} /></td></tr>
+                              <tr><td colSpan={6} className="bg-slate-50 px-2 pb-2">
+                                <DriverLegs driverId={d.driver_id} driverName={d.driver_name} date={data.date}
+                                  job={job} onPickJob={(id) => setJobText(id == null ? "" : String(id))} />
+                              </td></tr>
                             )}
                           </Fragment>
                         );
                       })}
+                      {!drivers.length && (
+                        <tr><td colSpan={6} className="px-3 py-3 text-sm text-slate-500">
+                          {job != null ? `Không tài xế nào có chặng thuộc Job_id ${job} trong ngày này.` : "Không có tài xế nào khớp."}
+                        </td></tr>
+                      )}
                     </tbody>
                   </table>
                 </div>

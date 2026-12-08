@@ -55,6 +55,29 @@ export function tatByDriver(legs: { driver_id: string; driver_name: string | nul
   return [...by.values()].sort((a, b) => b.fail - a.fail || a.pass / a.total - b.pass / b.total || b.total - a.total);
 }
 
+/** Each driver's Job_ids, in the order first ridden, from every leg (graded or
+ *  not): a leg belongs to the job of the stop it leaves and of the stop it
+ *  reaches. `trips` counts only the ids in `tripIds` (the completed jobs the trips
+ *  table counts), so a driver's "Chuyến" agrees with that table; without the set
+ *  (Cartrack down) it is null. Same rows the route already reads, no extra query. */
+export function jobsByDriver(
+  legs: { driver_id: string; from_job_id?: number | null; to_job_id?: number | null }[],
+  tripIds: Set<number> | null,
+): Map<string, { jobs: number[]; trips: number | null }> {
+  const seen = new Map<string, Set<number>>();
+  for (const l of legs) {
+    const s = seen.get(l.driver_id) ?? new Set<number>();
+    for (const j of [l.from_job_id, l.to_job_id]) if (j != null) s.add(Number(j));
+    seen.set(l.driver_id, s);
+  }
+  const out = new Map<string, { jobs: number[]; trips: number | null }>();
+  for (const [id, s] of seen) {
+    const jobs = [...s];
+    out.set(id, { jobs, trips: tripIds ? jobs.filter((j) => tripIds.has(j)).length : null });
+  }
+  return out;
+}
+
 // ── Report 02: trips by group ──────────────────────────────────────────────
 
 export const TRIP_GROUPS = ["PSC", "C&H", "AHC", "KQ/VT", "Khác"] as const;
