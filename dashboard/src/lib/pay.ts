@@ -32,6 +32,7 @@ import { isChamCong, CHAM_CONG_PREFIX, PSC_RETURN_LABEL, PSC_VIA_LABEL } from ".
 import type { DistanceStats } from "./tat";
 import { vnDate } from "./time";
 import { placeName } from "./display-names";
+import { correctionBlocks } from "./pay-corrections";
 import type { TimelineRoute, TimelineStop } from "./types";
 
 /** Đồng per hour clocked. */
@@ -244,7 +245,8 @@ export interface DayFacts {
   lastLegDueAt?: string | null;
   /** An APPROVED "cập nhật công" for the day, VN wall clock "HH:MM". It is the
    *  day's worked window outright: it replaces everything the rule would compute,
-   *  shift or no shift, because a supervisor has looked at this day. */
+   *  shift or no shift, because a supervisor has looked at this day — except the
+   *  unpaid break of a SPLIT day, which it never pays (correctionBlocks). */
   correction?: ShiftWindow | null;
 }
 
@@ -308,13 +310,16 @@ export function workedMinutes(punches: PayPunch[], day: DayFacts, opts: { tapOut
   const at = (hhmm: string) => `${day.date}T${hhmm.slice(0, 5)}:00+07:00`;
 
   if (day.correction) {
-    const from = Date.parse(at(day.correction.start));
-    const to = Date.parse(at(day.correction.end));
-    const mins = Math.max(0, Math.round((to - from) / 60_000));
     out.corrected = true;
-    out.clocked = mins;
-    out.minutes = mins * multiplier;
-    if (mins > 0) out.spans.push({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), minutes: mins });
+    for (const b of correctionBlocks(day.correction, day.shifts)) {
+      const from = Date.parse(at(b.start));
+      const to = Date.parse(at(b.end));
+      const mins = Math.max(0, Math.round((to - from) / 60_000));
+      if (mins <= 0) continue;
+      out.spans.push({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), minutes: mins });
+      out.clocked += mins;
+    }
+    out.minutes = out.clocked * multiplier;
     return out;
   }
 

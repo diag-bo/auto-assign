@@ -19,7 +19,7 @@ import {
 import { parsePayrollSheet, resolveDriver } from "../src/lib/pay-shifts";
 import { parseShiftText, mergeWindows, bridgeGaps, lateStartMins, tripOverMins, PAY_DISTANCE_OVERRIDES, dayParts } from "../src/lib/pay";
 import { isWeekdayRoleLine } from "../src/lib/pay-days";
-import { openRange, checkTimes, checkProof } from "../src/lib/pay-corrections";
+import { openRange, checkTimes, checkProof, correctionBlocks, correctionBreaks } from "../src/lib/pay-corrections";
 import type { TimelineRoute, TimelineStop } from "../src/lib/types";
 
 let failures = 0;
@@ -444,6 +444,21 @@ console.log("\n9. Cập nhật công (pay-corrections.ts, and the override in wo
   check("…even on a day with no shift and no evidence", noShiftFixed.minutes === 90 && !noShiftFixed.no_shift);
   const holidayFixed = workedMinutes([], { ...facts([], null, null, "2026-09-02"), correction: { start: "07:00", end: "08:00" } });
   check("…and still takes the holiday multiplier", holidayFixed.minutes === 180, String(holidayFixed.minutes));
+
+  // A SPLIT day (08:00–11:30 + 13:30–20:30): a correction never pays the break.
+  const split = facts([["08:00", "11:30"], ["13:30", "20:30"]], null, null);
+  const across = workedMinutes([], { ...split, correction: { start: "08:00", end: "20:30" } });
+  check("split day: 08:00–20:30 pays both shifts, not the 2 h break", across.minutes === 630 && across.spans.length === 2, String(across.minutes));
+  const morning = workedMinutes([], { ...split, correction: { start: "08:00", end: "11:30" } });
+  check("split day: a correction inside one shift is paid as typed", morning.minutes === 210, String(morning.minutes));
+  const overrun = workedMinutes([], { ...split, correction: { start: "08:00", end: "12:30" } });
+  check("split day: running past the first shift (not into the second) is paid as typed", overrun.minutes === 270, String(overrun.minutes));
+  const partly = workedMinutes([], { ...split, correction: { start: "10:00", end: "14:00" } });
+  check("split day: a window reaching into the second shift loses only the break", partly.minutes === 120, String(partly.minutes));
+  const three = correctionBlocks({ start: "06:00", end: "22:00" }, [{ start: "06:00", end: "09:00" }, { start: "12:00", end: "14:00" }, { start: "18:00", end: "22:00" }]);
+  check("three shifts: both breaks left out", three.map((b) => `${b.start}–${b.end}`).join(",") === "06:00–09:00,12:00–14:00,18:00–22:00", JSON.stringify(three));
+  check("the breaks are named for the reviewer", JSON.stringify(correctionBreaks({ start: "08:00", end: "20:30" }, split.shifts)) === JSON.stringify([{ start: "11:30", end: "13:30" }]));
+  check("an overnight shift never makes a break", correctionBlocks({ start: "18:00", end: "23:00" }, [{ start: "18:00", end: "19:00" }, { start: "22:00", end: "02:00" }]).length === 1);
 
   // Open days: the running period; plus the previous one from the 15th to the 25th.
   const r1 = openRange("2026-10-08");

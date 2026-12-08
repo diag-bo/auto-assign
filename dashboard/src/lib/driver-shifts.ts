@@ -1,4 +1,4 @@
-import { sbRpc, sbSelect, sbSelectAll, sbUpsert } from "./supabase-rest";
+import { sbDelete, sbRpc, sbSelect, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { cartrackHistoryCutoff, vnDate } from "./time";
 import { UUID } from "./master-reconcile";
 import { employmentOf } from "./driver-label";
@@ -7,7 +7,10 @@ import type { MasterRule } from "./master-store";
 export type DriverShift = {employee_code:string;full_name:string;driver_id:string|null;shift_date:string;slot:number;
  day_type:"working"|"off"|"holiday";start_time:string|null;end_time:string|null;holiday_name:string|null;
  leave_start:string|null;leave_end:string|null;leave_gap:boolean;source:string;revision:number;synced_at:string};
-export type ShiftPattern = {id:number;driver_id:string|null;employee_code:string;label:string;days:({start:string;end:string}|null)[];
+/** One weekday of a weekly shift. start2/end2 = a SPLIT day's second shift, after an
+ *  unpaid break (08:00–11:30 + 13:30–20:30); written to Lịch ca as slot 2. */
+export type PatternDay = {start:string;end:string;start2?:string;end2?:string};
+export type ShiftPattern = {id:number;driver_id:string|null;employee_code:string;label:string;days:(PatternDay|null)[];
  active_from:string|null;active_to:string|null;active:boolean;note:string;revision:number;review_issues:string[]};
 export type ShiftDriver = {driver_id:string;name:string;employee_code:string;active:boolean};
 export type RuleShiftSuggestion = {start:string;end:string;days:number[];sources:string[]};
@@ -38,6 +41,16 @@ export async function dailyDriverShifts(date:string):Promise<DriverShift[]> {
  if(!validShiftDate(date)||date<cartrackHistoryCutoff())throw new Error("Ngày nằm ngoài kỳ lưu dữ liệu lương");
  return sbSelectAll<DriverShift>("driver_shifts",`select=employee_code,full_name,driver_id,shift_date,slot,day_type,start_time,end_time,holiday_name,leave_start,leave_end,leave_gap,source,revision,synced_at&shift_date=eq.${date}`,"employee_code.asc,shift_date.asc,slot.asc");
 }
+/** A split day's second shift: both times or neither, and it starts after the
+ *  first shift ends (a break between them), all on the same day. Null = fine. */
+export function splitDayError(days:(PatternDay|null)[]):string|null {
+ for(const d of days){
+  if(!d||(!d.start2&&!d.end2))continue;
+  if(!hhmm(d.start2)||!hhmm(d.end2))return "Ca 2: nhập đủ giờ bắt đầu và kết thúc";
+  if(!(d.start<d.end&&d.end<d.start2!&&d.start2!<d.end2!))return "Ca 2 phải bắt đầu sau khi ca 1 kết thúc, trong cùng ngày";
+ }
+ return null;
+}
 export const shiftPatterns=()=>sbSelectAll<ShiftPattern>("driver_shift_patterns","select=id,driver_id,employee_code,label,days,active_from,active_to,active,note,revision,review_issues","id.asc");
 export function visiblePtPatterns(patterns:ShiftPattern[],drivers:ShiftDriver[]) {
  const ids=new Set(drivers.filter(d=>d.active&&employmentOf(d.name)==="part-time").map(d=>d.driver_id));
@@ -63,17 +76,29 @@ export async function applyPtPlan(driverId:unknown,date:unknown) {
  // — so a new cycle takes over from its start. KEPT: every other row (a hand edit,
  // payroll's file, a day off entered by hand).
  const replaceable=(s:DriverShift)=>s.source==="PT"||s.source==="CHƯA CÓ CA";
- const replace=new Map(existing.filter(replaceable).map(s=>[s.shift_date,s.slot]));
+ // Keyed by day AND slot: a split day is two rows (slot 1 and 2).
+ const at=(d:string,slot:number)=>`${d}|${slot}`;
+ const replace=new Set(existing.filter(replaceable).map(s=>at(s.shift_date,s.slot)));
  const covered=new Set(existing.filter(s=>!replaceable(s)).map(s=>s.shift_date));
  const {expandPtPatterns}=await import("../../../misa-fetcher/lib/sheet-read.mjs");
+ const planned=(expandPtPatterns(versions,{monthStart:date,monthEnd:to}) as {shift_date:string;slot:number;day_type:string;start_time:string|null;end_time:string|null}[])
+  .filter(r=>!covered.has(r.shift_date));
  // A day already holding exactly this shift is left alone, so re-applying writes nothing.
- const same=new Set(existing.filter(s=>s.source==="PT").map(s=>`${s.shift_date}|${s.day_type}|${(s.start_time??"").slice(0,5)}|${(s.end_time??"").slice(0,5)}`));
- const rows=expandPtPatterns(versions,{monthStart:date,monthEnd:to}).filter(r=>!covered.has(r.shift_date)&&!same.has(`${r.shift_date}|${r.day_type}|${r.start_time??""}|${r.end_time??""}`)).map(r=>({
-  employee_code:driver.employee_code,full_name:driver.name,driver_id:driverId,shift_date:r.shift_date,slot:replace.get(r.shift_date)??1,
+ const same=new Set(existing.filter(s=>s.source==="PT").map(s=>`${at(s.shift_date,s.slot)}|${s.day_type}|${(s.start_time??"").slice(0,5)}|${(s.end_time??"").slice(0,5)}`));
+ const rows=planned.filter(r=>!same.has(`${at(r.shift_date,r.slot)}|${r.day_type}|${r.start_time??""}|${r.end_time??""}`)).map(r=>({
+  employee_code:driver.employee_code,full_name:driver.name,driver_id:driverId,shift_date:r.shift_date,slot:r.slot,
   day_type:r.day_type,start_time:r.start_time,end_time:r.end_time,source:"PT"}));
  // New days ignore conflicts, so a daily edit made a moment ago is never overwritten.
- await sbUpsert("driver_shifts",rows.filter(r=>!replace.has(r.shift_date)),"employee_code,shift_date,slot",500,true);
- await sbUpsert("driver_shifts",rows.filter(r=>replace.has(r.shift_date)),"employee_code,shift_date,slot",500,false);
+ await sbUpsert("driver_shifts",rows.filter(r=>!replace.has(at(r.shift_date,r.slot))),"employee_code,shift_date,slot",500,true);
+ await sbUpsert("driver_shifts",rows.filter(r=>replace.has(at(r.shift_date,r.slot))),"employee_code,shift_date,slot",500,false);
+ // A split day's second shift that the new cycle no longer has (or a placeholder in a
+ // slot it does not use) goes, or the day would still read as two shifts.
+ const keep=new Set(planned.map(r=>at(r.shift_date,r.slot))),plannedDays=new Set(planned.map(r=>r.shift_date));
+ const stale=existing.filter(s=>replaceable(s)&&plannedDays.has(s.shift_date)&&!keep.has(at(s.shift_date,s.slot)));
+ for(const slot of [...new Set(stale.map(s=>s.slot))]){
+  const days=stale.filter(s=>s.slot===slot).map(s=>s.shift_date);
+  await sbDelete("driver_shifts",`or=(driver_id.eq.${driverId},employee_code.eq.${encodeURIComponent(driver.employee_code)})&slot=eq.${slot}&source=in.(PT,${encodeURIComponent('"CHƯA CÓ CA"')})&shift_date=in.(${days.join(",")})`);
+ }
  return {from:date,to};
 }
 export async function saveDriverShift(input:unknown,pattern=false) {
@@ -95,6 +120,11 @@ export async function saveDriverShift(input:unknown,pattern=false) {
     (data.active_from!==null&&!validShiftDate(data.active_from))||(data.active_to!==null&&!validShiftDate(data.active_to)) ||
     (data.active_from&&data.active_to&&String(data.active_to)<String(data.active_from)))throw new Error("Ngày hiệu lực không hợp lệ");
   if(!Array.isArray(data.days)||data.days.length!==7||data.days.some(d=>d!==null&&(!d||!hhmm(d.start)||!hhmm(d.end)||d.start===d.end)))throw new Error("Nhập đủ giờ bắt đầu và kết thúc cho từng ngày làm việc");
+  // A day with no second shift carries no start2/end2 keys at all (the database
+  // check reads any key as a split day).
+  data.days=(data.days as (PatternDay|null)[]).map(d=>!d||(!d.start2&&!d.end2)?(d&&{start:d.start,end:d.end}):d);
+  const bad=splitDayError(data.days as (PatternDay|null)[]);
+  if(bad)throw new Error(bad);
   return sbRpc("master_write_shift_pattern",{data});
  }
  if(!validShiftDate(data.shift_date)||data.shift_date<cartrackHistoryCutoff()||!Number.isSafeInteger(data.slot)||Number(data.slot)<1||Number(data.slot)>20 ||typeof data.full_name!=="string")throw new Error("Ngày hoặc số ca không hợp lệ");

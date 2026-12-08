@@ -116,6 +116,7 @@ export function CorrectionForm({
           <span className="text-xs text-gray-600">Giờ ra</span>
           <input type="time" className={field} value={outTime} onChange={(e) => setOutTime(e.target.value)} />
         </label>
+        <p className="col-span-2 text-[11px] text-gray-500">Ngày có 2 ca: giờ nghỉ giữa 2 ca không tính công.</p>
       </div>
 
       <label className="block space-y-1">

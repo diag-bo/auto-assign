@@ -12,6 +12,7 @@ import { shiftDrivers, shiftPatterns } from "./driver-shifts";
 import { employmentOf } from "./driver-label";
 import { driverDisplayName } from "./display-names";
 import { cellStatus } from "./shift-grid";
+import { correctionBlocks } from "./pay-corrections";
 import { addDays } from "./time";
 
 const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -87,7 +88,8 @@ export async function shiftGridRows(from: string, to: string, today: string) {
       const approvedWin = inputs.approved.get(k);
       cells[date] = {
         ...(plan.length ? { p: plan.map((x) => `${x.start}–${x.end}`).join(", ") } : {}),
-        ...(approvedWin ? { p: `${approvedWin.start}–${approvedWin.end}` } : {}),
+        // What the correction pays: a split day's break left out, as pay does.
+        ...(approvedWin ? { p: correctionBlocks(approvedWin, plan).map((x) => `${x.start}–${x.end}`).join(", ") } : {}),
         ...(actualIn ? { a: `${actualIn}–${actualOut ?? ""}` } : {}),
         s: status,
         ...(tags.length ? { t: tags } : {}),

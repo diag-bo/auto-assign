@@ -31,7 +31,7 @@ import { payrollPeriod } from "@/lib/pay-period";
 import { loadPayDayInputs, dayKey } from "@/lib/pay-days";
 import { paidDay, punchAt, type PayPunch } from "@/lib/pay";
 import { staffCode } from "@/lib/display-names";
-import { checkTimes } from "@/lib/pay-corrections";
+import { checkTimes, correctionBreaks } from "@/lib/pay-corrections";
 import { vnDate, cartrackHistoryCutoff } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -81,6 +81,9 @@ export async function GET(req: NextRequest) {
       const inT = c.in_time.slice(0, 5), outT = c.out_time.slice(0, 5);
       // Minutes of the requested window that fall outside the day's first→last
       // stop. Null when there were no stops to compare against.
+      // A split day's break is never paid by a correction (correctionBlocks): the
+      // hours shown are the hours approving would pay.
+      const breaks = correctionBreaks({ start: inT, end: outT }, shifts);
       const outside = first && last
         ? Math.max(0, mins(first)! - mins(inT)!) + Math.max(0, mins(outT)! - mins(last)!)
         : null;
@@ -90,7 +93,9 @@ export async function GET(req: NextRequest) {
         date: c.trip_date, reason: c.reason, source: c.source, status: c.status,
         in_time: inT, out_time: outT, note: c.note, proof_urls: c.proof_urls,
         decision_note: c.decision_note, created_at: c.created_at, decided_at: c.decided_at,
-        requested_mins: mins(outT)! - mins(inT)!,
+        requested_mins: mins(outT)! - mins(inT)! - breaks.reduce((n, b) => n + mins(b.end)! - mins(b.start)!, 0),
+        /** Breaks between split shifts left out of the requested window. */
+        breaks,
         evidence: {
           shifts,
           taps: taps

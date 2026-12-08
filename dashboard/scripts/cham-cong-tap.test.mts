@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { positionOf, pickPlace, parseLiveTs, isFreshFix, FIX_MAX_AGE_S, CHAM_CONG_RADIUS_M, type Place } from "../src/lib/cham-cong-geo";
-import { nextPunch, sameNext, shiftMidpoint, type PunchTask } from "../src/lib/cham-cong-state";
+import { nextPunch, sameNext, shiftMidpoint, shiftBlock, type PunchTask } from "../src/lib/cham-cong-state";
 
 const NOW = new Date("2026-11-03T07:20:00+07:00");
 const live = (positionUpdatedTs: string | null, latitude: number | null = 10.77846, longitude: number | null = 106.67974) =>
@@ -89,6 +89,22 @@ assert.deepEqual(nextPunch([t(1, "check-out", true, `${D} 15:05:00`)], at("16:00
 assert.deepEqual(nextPunch([t(1, "check-in", true, `${D} 06:00:00`)], at("09:00"), tuMid), { action: "create", type: "check-out" });
 assert.deepEqual(nextPunch([], at("15:05"), null), { action: "create", type: "check-in" }, "no shift: first tap in, then out");
 assert.deepEqual(nextPunch([t(1, "check-in", true, `${D} 15:05:00`)], at("15:20"), null), { action: "create", type: "check-out" });
+
+// ── A split day: each shift is its own in → out ──
+const splitDay = [{ start: "08:00", end: "11:30" }, { start: "17:00", end: "20:30" }];
+const blk = (hhmm: string) => shiftBlock(splitDay, D, at(hhmm))!;
+const punch = (tasks: PunchTask[], hhmm: string) => nextPunch(tasks, at(hhmm), blk(hhmm).midpoint, blk(hhmm).opensAt);
+assert.deepEqual(blk("07:55"), { midpoint: at("09:45").getTime(), opensAt: null }, "morning: the first shift's middle");
+assert.deepEqual(blk("16:55"), { midpoint: at("18:45").getTime(), opensAt: at("14:15").getTime() }, "after the break's middle: the evening shift");
+assert.deepEqual(punch([], "16:55"), { action: "create", type: "check-in" }, "evening only: the first tap is a check-in, not a check-out");
+const morningDone = [t(1, "check-in", true, `${D} 07:58:00`), t(2, "check-out", true, `${D} 11:32:00`)];
+assert.deepEqual(punch(morningDone, "16:55"), { action: "create", type: "check-in" }, "after the morning's in and out, the evening opens with a check-in");
+assert.deepEqual(punch([...morningDone, t(3, "check-in", true, `${D} 16:57:00`)], "20:31"), { action: "create", type: "check-out" });
+assert.deepEqual(punch([t(1, "check-in", true, `${D} 07:58:00`)], "11:31"), { action: "create", type: "check-out" }, "morning check-out");
+assert.deepEqual(punch([], "11:31"), { action: "create", type: "check-out" }, "forgot the morning check-in: past the morning's middle → check-out");
+assert.deepEqual(shiftBlock([{ start: "06:00", end: "15:00" }, { start: "15:00", end: "21:30" }], D, at("16:00")), { midpoint: shiftMidpoint([{ start: "06:00", end: "15:00" }, { start: "15:00", end: "21:30" }], D), opensAt: null }, "back-to-back shifts are one stretch, as before");
+assert.deepEqual(shiftBlock([{ start: "07:00", end: "15:00" }], D, at("16:00")), { midpoint: hoaMid, opensAt: null }, "one shift: unchanged");
+assert.equal(shiftBlock([], D, at("16:00")), null);
 
 assert.ok(sameNext({ action: "create", type: "check-in" }, { action: "create", type: "check-in" }));
 assert.ok(!sameNext({ action: "create", type: "check-in" }, { action: "create", type: "check-out" }));

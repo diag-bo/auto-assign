@@ -7,10 +7,11 @@
  * Fixes are BULK, not per cell: a status chip filters the grid, and with "Không
  * ca" on, one button approves every listed PT day from its actual check-in/out
  * (a supervisor "cập nhật công"). A PT driver's weekly shift is set from their own
- * row — saved once, its days are written and run until a newer weekly shift.
+ * row — saved once, its days are written and run until a newer weekly shift. A day
+ * can be SPLIT: a second shift after an unpaid break ("Ca 2"), written as slot 2.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Pencil, RefreshCw, Search, Check, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Pencil, Plus, RefreshCw, Search, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { PatternTimeSelect } from "./pattern-time-select";
@@ -20,10 +21,17 @@ import { foldName } from "@/lib/driver-cell";
 
 type Cell = { p?: string; a?: string; s: CellStatus; t?: string[]; sug?: [string, string] };
 type Row = { driver_id: string; name: string; code: string; type: "PT" | "FT"; active: boolean;
-  week: { from: string | null; days: ({ start: string; end: string } | null)[] } | null; cells: Record<string, Cell> };
+  week: { from: string | null; days: Day[] } | null; cells: Record<string, Cell> };
 type Grid = { month: string; from: string; to: string; today: string; days: string[]; rows: Row[] };
 type Status = Exclude<CellStatus, "">;
-type Day = { start: string; end: string } | null;
+/** One weekday of the weekly shift; start2/end2 = the second shift of a split day. */
+type Day = { start: string; end: string; start2?: string; end2?: string } | null;
+const split = (x: NonNullable<Day>) => x.start2 !== undefined || x.end2 !== undefined;
+const dayText = (x: NonNullable<Day>) => `${x.start}–${x.end}${split(x) ? ` + ${x.start2}–${x.end2}` : ""}`;
+/** A day's hours make sense: each shift has both ends, and a second shift starts
+ *  after the first ends, on the same day. */
+const dayValid = (x: NonNullable<Day>) => !!x.start && !!x.end && x.start !== x.end
+  && (!split(x) || (!!x.start2 && !!x.end2 && x.start < x.end && x.end < x.start2 && x.start2 < x.end2));
 
 const WD = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const dow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay();
@@ -40,7 +48,7 @@ const field = "h-9 rounded-md border border-slate-300 bg-white px-3 text-sm text
 const weekText = (w: Row["week"]) => {
   if (!w) return null;
   const groups = new Map<string, number[]>();
-  for (const d of [1, 2, 3, 4, 5, 6, 0]) { const x = w.days[d]; if (x) { const k = `${x.start}–${x.end}`; groups.set(k, [...(groups.get(k) ?? []), d]); } }
+  for (const d of [1, 2, 3, 4, 5, 6, 0]) { const x = w.days[d]; if (x) { const k = dayText(x); groups.set(k, [...(groups.get(k) ?? []), d]); } }
   const span = (ds: number[]) => ds.length > 2 && ds.every((d, i) => i === 0 || d === ds[i - 1] + 1) ? `${WD[ds[0]]}–${WD[ds.at(-1)!]}` : ds.map((d) => WD[d]).join(", ");
   return [...groups].map(([h, ds]) => `${span(ds)} ${h}`).join(" · ") || null;
 };
@@ -243,12 +251,21 @@ function WeekEditor({ r, onCancel, onSaved }: { r: Row; onCancel: () => void; on
     : Array.from({ length: 7 }, (_, d) => ((guess?.days.length ? guess.days : [1, 2, 3, 4, 5, 6]).includes(d) ? { start: guess?.start ?? "", end: guess?.end ?? "" } : null)));
   const [saving, setSaving] = useState(false);
   const on = week.filter((x): x is NonNullable<Day> => !!x);
-  const valid = on.length > 0 && on.every((x) => x.start && x.end && x.start !== x.end) && !!from;
+  const valid = on.length > 0 && on.every(dayValid) && !!from;
   const set = (d: number, x: Day) => setWeek((w) => w.map((y, i) => (i === d ? x : y)));
   // Setting a time on one day also fills every ticked day still blank there: tick
-  // the days, enter the hours once, then change only the day that differs.
-  const setTime = (d: number, k: "start" | "end", v: string) =>
-    setWeek((w) => w.map((y, i) => (!y ? y : i === d || !y[k] ? { ...y, [k]: v } : y)));
+  // the days, enter the hours once, then change only the day that differs. Ca 2
+  // times fill only days that have a Ca 2.
+  const setTime = (d: number, k: "start" | "end" | "start2" | "end2", v: string) =>
+    setWeek((w) => w.map((y, i) => (!y ? y : i === d || (!y[k] && (k === "start" || k === "end" || split(y))) ? { ...y, [k]: v } : y)));
+  // A split day: a second shift after an unpaid break. Adding one copies the Ca 2 of
+  // the nearest split day, so a regular split week is still one entry.
+  const setSplit = (d: number, on: boolean) => setWeek((w) => w.map((y, i) => {
+    if (i !== d || !y) return y;
+    if (!on) return { start: y.start, end: y.end };
+    const near = w.find((z) => z && split(z) && z.start2 && z.end2);
+    return { ...y, start2: near?.start2 ?? "", end2: near?.end2 ?? "" };
+  }));
   // Ticking a day copies the hours of the nearest day before it, so a regular week is still one entry.
   const toggle = (d: number, checked: boolean) => {
     if (!checked) return set(d, null);
@@ -275,7 +292,7 @@ function WeekEditor({ r, onCancel, onSaved }: { r: Row; onCancel: () => void; on
   }
   return (
     <form className="sticky left-0 flex max-w-[60rem] flex-wrap items-end gap-3 p-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <p className="w-full text-sm font-medium">Ca tuần của {r.name}<span className="ml-2 text-xs font-normal text-slate-600">{guess ? "Gợi ý theo giờ đã làm trong kỳ — kiểm tra rồi lưu. " : ""}Chọn ngày, nhập giờ một lần rồi sửa riêng ngày khác giờ · áp dụng từ ngày chọn đến khi có ca tuần mới · ngày sửa tay được giữ lại</span></p>
+      <p className="w-full text-sm font-medium">Ca tuần của {r.name}<span className="ml-2 text-xs font-normal text-slate-600">{guess ? "Gợi ý theo giờ đã làm trong kỳ — kiểm tra rồi lưu. " : ""}Chọn ngày, nhập giờ một lần rồi sửa riêng ngày khác giờ · Ca 2 = ca gãy, giờ nghỉ giữa 2 ca không tính công · áp dụng từ ngày chọn đến khi có ca tuần mới · ngày sửa tay được giữ lại</span></p>
       <label className="text-xs text-slate-700">Từ ngày<input type="date" className={`${field} mt-1 block`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
       <fieldset className="flex w-full flex-wrap gap-2"><legend className="sr-only">Giờ làm từng ngày trong tuần</legend>
         {[1, 2, 3, 4, 5, 6, 0].map((d) => {
@@ -286,6 +303,16 @@ function WeekEditor({ r, onCancel, onSaved }: { r: Row; onCancel: () => void; on
               {x ? <div className="mt-1.5 space-y-1">
                 <PatternTimeSelect label={`${WD[d]} bắt đầu`} value={x.start} onChange={(v) => setTime(d, "start", v)} disabled={saving} />
                 <PatternTimeSelect label={`${WD[d]} kết thúc`} value={x.end} onChange={(v) => setTime(d, "end", v)} disabled={saving} />
+                {split(x) ? <div className="space-y-1 border-t border-dashed border-slate-300 pt-1">
+                  <p className="flex items-center justify-between text-[11px] font-medium text-slate-700">Ca 2
+                    <button type="button" disabled={saving} onClick={() => setSplit(d, false)} aria-label={`Bỏ ca 2 ${WD[d]}`}
+                      className="rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="size-3.5" /></button></p>
+                  <PatternTimeSelect label={`${WD[d]} ca 2 bắt đầu`} value={x.start2 ?? ""} onChange={(v) => setTime(d, "start2", v)} disabled={saving} />
+                  <PatternTimeSelect label={`${WD[d]} ca 2 kết thúc`} value={x.end2 ?? ""} onChange={(v) => setTime(d, "end2", v)} disabled={saving} />
+                  {x.start2 && x.end2 && !dayValid(x) && <p className="text-[11px] text-red-700">Ca 2 phải sau ca 1</p>}
+                </div>
+                : <button type="button" disabled={saving} onClick={() => setSplit(d, true)}
+                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"><Plus className="size-3" />Ca 2</button>}
               </div> : <p className="mt-1.5 text-xs text-slate-500">Nghỉ</p>}
             </div>
           );
