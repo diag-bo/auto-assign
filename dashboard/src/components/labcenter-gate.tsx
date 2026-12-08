@@ -8,9 +8,12 @@ export type LabcenterUser = { email: string; name: string };
  *  (`/api/sales/login`) and the điều phối dashboard (`/api/dashboard-login`). The
  *  server keeps only the confirmed email + name in a signed cookie; this form is the
  *  screen, the API checks are the lock. */
-export function LabcenterGate({ endpoint, label, children }: {
+export function LabcenterGate({ endpoint, label, children, inline, hint }: {
   endpoint: string;
   label: string;
+  /** A section of a page rather than the whole screen (/pharmacy: the calculator above is open). */
+  inline?: boolean;
+  hint?: string;
   children: (user: LabcenterUser, logout: () => void) => ReactNode;
 }) {
   const [user, setUser] = useState<LabcenterUser | null | undefined>(undefined);
@@ -54,16 +57,16 @@ export function LabcenterGate({ endpoint, label, children }: {
     setUser(null);
   };
 
-  if (user === undefined) return <div className="min-h-screen bg-slate-100" />;
+  if (user === undefined) return <div className={inline ? "h-24" : "min-h-screen bg-slate-100"} />;
   if (user) return children(user, logout);
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center p-4">
-      <form onSubmit={login} className="w-full max-w-sm bg-white rounded-2xl shadow border p-6 space-y-4 mt-12">
+    <div className={inline ? "p-3 sm:p-4" : "min-h-screen bg-slate-100 flex flex-col items-center p-4"}>
+      <form onSubmit={login} className={`w-full max-w-sm bg-white rounded-2xl shadow border p-6 space-y-4 ${inline ? "" : "mt-12"}`}>
         <div>
           <p className="text-xs font-medium text-slate-400 uppercase tracking-wide">{label}</p>
           <h1 className="text-xl font-bold text-slate-800 mt-0.5">Đăng nhập Labcenter</h1>
-          <p className="text-xs text-slate-400 mt-1">Dùng tài khoản Labcenter (Sapoche) của bạn!</p>
+          <p className="text-xs text-slate-400 mt-1">{hint ?? "Dùng tài khoản Labcenter (Sapoche) của bạn!"}</p>
         </div>
         <label className="block">
           <span className="block text-sm font-semibold text-slate-700 mb-1">Email</span>

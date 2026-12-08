@@ -135,7 +135,7 @@ export const sellingPrice = (costBeforeVat: number, vat = 0.05) =>
 export const overDeclared = (walkin: number, declared: number | null | undefined) =>
   declared != null && Number.isFinite(declared) && declared > 0 && walkin > declared;
 
-// ── Procurement's calculator (/pharmacy/gia) ─────────────────────────────────
+// ── Procurement's calculator (top of /pharmacy) ─────────────────────────────────
 // Suppliers quote either way, so the person says whether the price includes VAT;
 // a before-VAT quote has VAT added before the markup. The price is for ONE
 // selling unit (viên, gói…) — supervisor, 2026-12-08.
