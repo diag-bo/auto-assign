@@ -6,6 +6,8 @@
  *   GET ?date=YYYY-MM-DD  the list plus that day's record: every driver who worked
  *                       it, FT and PT, with Lịch ca, taps, first/last trip and hours
  *   POST {date, name, multiplier?}   add or rename a holiday (×3 by default)
+ *   PUT {date, shifts}  the shifts the holiday offers drivers ([{name, start, end}],
+ *                       half-hour times; [] = drivers type their own hours)
  *   DELETE {date}       remove one
  *   PATCH {id, action: "approve"|"reject", note?}   decide a driver's sign-up
  *                       (Thu Nhập → "Đăng ký làm ngày lễ"). Approving writes its
@@ -22,7 +24,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sbDelete, sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
 import { writeShiftDay } from "@/lib/driver-shifts";
 import { invalidateShiftCache } from "@/lib/shift-window";
-import type { DayWindow } from "@/lib/shift-day";
+import { checkHolidayShifts, cleanHolidayShifts, type DayWindow, type HolidayShift } from "@/lib/shift-day";
 import { masterDriverNames } from "@/lib/master-store";
 import { employmentOf } from "@/lib/driver-label";
 import { staffCode } from "@/lib/display-names";
@@ -165,6 +167,24 @@ export async function POST(req: NextRequest) {
   await sbUpsert("pay_holidays", [{ holiday_date: date, name, multiplier, created_by: adminName(req) || null }], "holiday_date");
   clearHolidayCache();
   return NextResponse.json({ ok: true });
+}
+
+export async function PUT(req: NextRequest) {
+  if (!supabaseConfigured()) return NextResponse.json({ error: "Supabase chưa cấu hình" }, { status: 503 });
+  const b = (await req.json().catch(() => null)) as { date?: unknown; shifts?: unknown } | null;
+  const date = typeof b?.date === "string" && DATE.test(b.date) ? b.date : null;
+  if (!date) return NextResponse.json({ error: "Cần ngày" }, { status: 400 });
+  const bad = checkHolidayShifts(b?.shifts);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+  try {
+    const rows = await sbPatch<{ holiday_date: string }>("pay_holidays", `holiday_date=eq.${date}`,
+      { shifts: cleanHolidayShifts(b!.shifts as HolidayShift[]) });
+    if (!rows.length) return NextResponse.json({ error: "Không có ngày lễ này" }, { status: 404 });
+    clearHolidayCache();
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
 }
 
 export async function DELETE(req: NextRequest) {

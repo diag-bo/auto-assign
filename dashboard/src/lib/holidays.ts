@@ -12,17 +12,21 @@
  * so an unreadable table fails the pay read like any other pay input.
  */
 import { sbSelectAll } from "./supabase-rest";
+import type { HolidayShift } from "./shift-day";
 
-export interface Holiday { holiday_date: string; name: string; multiplier: number }
+/** `shifts`: what admins offer drivers to sign up for ([] = drivers type their hours). */
+export interface Holiday { holiday_date: string; name: string; multiplier: number; shifts: HolidayShift[] }
 
 const TTL_MS = 10 * 60_000;
 let cache: { at: number; rows: Holiday[] } | null = null;
 
 export async function loadHolidays(fresh = false): Promise<Holiday[]> {
   if (!fresh && cache && Date.now() - cache.at < TTL_MS) return cache.rows;
-  const rows = (await sbSelectAll<{ holiday_date: string; name: string | null; multiplier: number | string }>(
-    "pay_holidays", "select=holiday_date,name,multiplier", "holiday_date.asc"))
-    .map((r) => ({ holiday_date: r.holiday_date, name: r.name ?? "", multiplier: Number(r.multiplier) || 1 }));
+  // select=* so a deploy that lands before the `shifts` column still reads.
+  const rows = (await sbSelectAll<{ holiday_date: string; name: string | null; multiplier: number | string; shifts?: HolidayShift[] | null }>(
+    "pay_holidays", "select=*", "holiday_date.asc"))
+    .map((r) => ({ holiday_date: r.holiday_date, name: r.name ?? "", multiplier: Number(r.multiplier) || 1,
+      shifts: Array.isArray(r.shifts) ? r.shifts : [] }));
   cache = { at: Date.now(), rows };
   return rows;
 }
