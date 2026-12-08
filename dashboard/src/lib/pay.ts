@@ -248,16 +248,10 @@ export interface DayFacts {
    *  shift or no shift, because a supervisor has looked at this day — except the
    *  unpaid break of a SPLIT day, which it never pays (correctionBlocks). */
   correction?: ShiftWindow | null;
+  /** Ngày lễ: the day's hour multiplier from `pay_holidays` (×3 on a public
+   *  holiday), via lib/holidays.ts. Absent = an ordinary day (×1). */
+  multiplier?: number;
 }
-
-/** Public holidays paid at 300%. Payroll's file hard-codes the multiplier per
- *  date, so this list must be extended the same way as holidays are announced.
- *  ponytail: hand-kept list; move to a table once a second year of holidays is known. */
-export const HOLIDAY_MULTIPLIER: Record<string, number> = {
-  "2026-09-01": 3,
-  "2026-09-02": 3,
-  "2026-11-24": 3,
-};
 
 export interface WorkedDay {
   /** PAID minutes: clocked × the holiday multiplier. What the đồng come from,
@@ -303,7 +297,7 @@ export interface WorkedDay {
  * 3 split days in 1,042, so the edges are enough until that changes.
  */
 export function workedMinutes(punches: PayPunch[], day: DayFacts, opts: { tapOutPastShift?: boolean } = {}): WorkedDay {
-  const multiplier = HOLIDAY_MULTIPLIER[day.date] ?? 1;
+  const multiplier = day.multiplier ?? 1;
   const out: WorkedDay = { minutes: 0, clocked: 0, multiplier, spans: [], no_shift: false, corrected: false };
 
   // ponytail: same-day windows only; an overnight shift would need its end on the next date.
@@ -457,7 +451,7 @@ export const hourPayFor = (minutes: number, rate = RATE_PER_HOUR_VND): number =>
  *  BO hours Monday–Saturday, counted only on a day they checked in at `place`
  *  and ran no trip inside it; otherwise (Sundays, holidays, a morning spent
  *  driving) they are drivers at the normal rate. No window = every hour is BO.
- *  ponytail: hand-kept like HOLIDAY_MULTIPLIER; a column on the roster once a third appears. */
+ *  ponytail: hand-kept; a column on the roster once a third appears. */
 export const BO_RATE_PER_HOUR_VND = 35_000;
 export const BO_RUNNERS: Record<string, { window?: ShiftWindow; place?: string }> = {
   PT101705: { window: { start: "06:00", end: "15:00" }, place: "D001" }, // Lê Ngọc Anh Tú — driver after 15:00

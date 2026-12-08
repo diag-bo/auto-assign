@@ -55,6 +55,7 @@ export const config = {
     "/api/overtime/:path*",
     "/api/pay/corrections",
     "/api/pay/gas/:path*",
+    "/api/pay/holidays",
     "/api/pay/parking",
     "/api/pay/shifts",
     "/api/pay/team",

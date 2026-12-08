@@ -19,6 +19,7 @@ import {
 import { parsePayrollSheet, resolveDriver } from "../src/lib/pay-shifts";
 import { parseShiftText, mergeWindows, bridgeGaps, lateStartMins, tripOverMins, PAY_DISTANCE_OVERRIDES, dayParts } from "../src/lib/pay";
 import { isWeekdayRoleLine } from "../src/lib/pay-days";
+import { holidayMultipliers } from "../src/lib/holidays";
 import { openRange, checkTimes, checkProof, correctionBlocks, correctionBreaks } from "../src/lib/pay-corrections";
 import type { TimelineRoute, TimelineStop } from "../src/lib/types";
 
@@ -49,9 +50,12 @@ const punch = (kind: "in" | "out", hhmm: string): PayPunch => ({
 console.log("\n1. Hours — payroll's rule on payroll's shift (pay.ts/workedMinutes)");
 
 const at = (hhmm: string, date = DAY) => `${date}T${hhmm}:00+07:00`;
+// What pay_holidays holds for these dates; readers pass it as DayFacts.multiplier.
+const HOLIDAYS = holidayMultipliers([{ holiday_date: "2026-09-01", name: "", multiplier: 3 }, { holiday_date: "2026-09-02", name: "", multiplier: 3 }]);
 const facts = (shifts: [string, string][], first: string | null, last: string | null, date = DAY) => ({
   date, shifts: shifts.map(([start, end]) => ({ start, end })),
   firstTaskAt: first ? at(first, date) : null, lastTaskAt: last ? at(last, date) : null,
+  multiplier: HOLIDAYS.get(date),
 });
 
 // Bùi Ngọc Thành 15/08: shift 12:00–20:00, tapped in 12:23, last trip 20:02 → 7.65 h.

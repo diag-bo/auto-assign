@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -30,6 +30,7 @@ import { PayTeamPanel } from "./pay-team-panel";
 import { OvertimeReviewPanel } from "./overtime-review-panel";
 import { GasAllowancePanel } from "./gas-allowance-panel";
 import { RideHailPanel } from "./ride-hail-panel";
+import { HolidayPanel } from "./holiday-panel";
 import { ParkingReviewPanel } from "./parking-review-panel";
 import { LocationsPanel, TplMappingsPanel } from "./locations-panel";
 import { ClientBotsPanel } from "./client-bots-panel";
@@ -45,7 +46,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -692,7 +693,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const setupActive = ["config", "schedule", "shifts", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
   const investigateActive = rightTab === "live" || rightTab === "batch";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
-  const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking";
+  const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking" || rightTab === "holidays";
 
   /** Main menu, on the dark header bar. Text and icons SCALE with the screen
    *  (FLUID_TEXT, icons at 1.25em) instead of the icons being dropped below 2xl:
@@ -891,6 +892,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             <button aria-pressed={rightTab === "gas"} onClick={() => setRightTab("gas")} className={tabBtn(rightTab === "gas")}><Fuel aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Phụ cấp xăng</button>
             <button aria-pressed={rightTab === "ridehail"} onClick={() => setRightTab("ridehail")} className={tabBtn(rightTab === "ridehail")}><CarTaxiFront aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Xe công nghệ</button>
             <button aria-pressed={rightTab === "parking"} onClick={() => setRightTab("parking")} className={tabBtn(rightTab === "parking")}><SquareParking aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Gửi xe</button>
+            <button aria-pressed={rightTab === "holidays"} onClick={() => setRightTab("holidays")} className={tabBtn(rightTab === "holidays")}><PartyPopper aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Ngày lễ</button>
           </nav>}
           {syncFailure && (
             <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-900 shrink-0">
@@ -1076,6 +1078,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               <div className="h-[72vh] lg:h-full"><RideHailPanel /></div>
             ) : rightTab === "parking" ? (
               <div className="h-[72vh] lg:h-full"><ParkingReviewPanel /></div>
+            ) : rightTab === "holidays" ? (
+              <div className="h-[72vh] lg:h-full"><HolidayPanel /></div>
             ) : rightTab === "drivers" ? (
               <div className="h-[72vh] lg:h-full"><DriverListPanel /></div>
             ) : rightTab === "newcustomer" ? (
