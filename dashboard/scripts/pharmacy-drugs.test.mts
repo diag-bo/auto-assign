@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { cleanIngredient, cleanStrength, davRequestBody, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { cleanIngredient, cleanStrength, davRequestBody, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -35,7 +35,16 @@ const items = parseDavItems({ result: { totalCount: 1, items: [{
   congTySanXuat: { tenCongTySanXuat: "Recipharm Fontaine", nuocSanXuat: "France" },
 }] } });
 assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg",
-  dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", expires: "2027-12-30", expired: false }]);
+  dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", company: "Recipharm Fontaine", country: "France",
+  expires: "2027-12-30", expired: false }]);
+
+// KiotViet's unit = the innermost unit named in the packaging.
+assert.equal(sellingUnit("Hộp 3 vỉ x 10 viên nang cứng"), "viên");
+assert.equal(sellingUnit("Hộp 10 ống x 5ml"), "ống");
+assert.equal(sellingUnit("Hộp 1 chai 100ml"), "chai");
+assert.equal(sellingUnit("Hộp 1 tube 30g"), "tuýp");
+assert.equal(sellingUnit("Hộp 20 gói x 3g"), "gói");
+assert.equal(sellingUnit(""), "");
 assert.deepEqual(parseDavItems(null), []);
 assert.equal(cleanStrength("145mg"), "145mg");
 assert.equal(cleanStrength("Amoxicilin 500mg; Acid clavulanic 125mg"), "Amoxicilin 500mg; Acid clavulanic 125mg"); // multi: a person tidies
