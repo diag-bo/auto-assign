@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
-import { codePrefix, existingProduct, isCleanCode, nextDrugCode, overDeclared, priceFromQuote, sameFamily, VAT_RATES } from "@/lib/pharmacy-pricing";
+import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
+import { PriceCalc, quoteOf, sellingPriceOf } from "@/components/pharmacy-price-calc";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
@@ -21,20 +22,19 @@ type Draft = {
   ingredient: string; strength: string; form: string; stock_policy: StockPolicy;
   proposed_product: string; proposed_unit_price: string; price_source: string; note: string;
   link_names: UnmappedName[]; link_skus: UnmappedSku[]; dav_form: string;
-  cost: string; vat: string; cost_incl_vat: "" | "yes" | "no"; declared: string;   // for the KiotViet price only: never sent, never stored
+  cost: string; vat: number; cost_incl_vat: "" | "yes" | "no"; declared: string;   // for the KiotViet price only: never stored
   // From the DAV row picked, for KiotViet's product form only (not stored on the drug).
   reg_no: string; packaging: string; company: string; country: string; unit: string;
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
-  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", vat: "0.05", cost_incl_vat: "", declared: "",
+  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", vat: 0.05, cost_incl_vat: "", declared: "",
   reg_no: "", packaging: "", company: "", country: "", unit: "",
 };
 
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
 const input = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 const vnd = (n: number) => `${Math.round(n).toLocaleString("vi-VN")}đ`;
-const pct = (n: number) => `${(n * 100).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
 const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast.success(`Đã chép ${text}`), () => toast.error("Không chép được"));
 const fmtDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "—";
 
@@ -192,9 +192,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       existing,
       code: existing ? existing.code : nextDrugCode(draft.proposed_product, codes.map((c) => c.code)),
       samePrefix: sameFamily(draft.proposed_product, codes).filter((c) => c !== existing),
-      price: draft.cost_incl_vat ? priceFromQuote({ price: Number(draft.cost), includesVat: draft.cost_incl_vat === "yes", vat: Number(draft.vat), units: 1 }) : null,
+      price: quoteOf({ cost: draft.cost, includesVat: draft.cost_incl_vat, vat: draft.vat, declared: draft.declared }),
       // A price recorded as DAV's declared one is the cap; a typed one wins.
-      declared: Number(draft.declared) || (/^DAV declared/i.test(draft.price_source) ? Number(draft.proposed_unit_price) || null : null),
+      declaredFromSource: /^DAV declared/i.test(draft.price_source) ? Number(draft.proposed_unit_price) || null : null,
     };
   }, [data, draft.proposed_product, draft.cost, draft.vat, draft.cost_incl_vat, draft.declared, draft.price_source, draft.proposed_unit_price]);
   const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
@@ -469,7 +469,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 </label>
               </div>
               <fieldset className="rounded-md border border-slate-200 p-2.5">
-                <legend className="px-1 text-xs font-semibold text-slate-700">Khi tạo sản phẩm trên KiotViet</legend>
+                <legend className="px-1 text-xs font-semibold text-slate-700">Giá bán và tạo trên KiotViet</legend>
                 <p className="text-xs text-slate-600">{kv.existing ? "Sản phẩm này đã có trên KiotViet — giữ mã cũ" : "Mã đề xuất (từ “Sản phẩm dự kiến nhập”)"}</p>
                 {kv.code ? (
                   <p className="mt-0.5 flex items-center gap-2">
@@ -484,52 +484,13 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                     {kv.samePrefix.length > 6 && <p>… và {kv.samePrefix.length - 6} mã nữa</p>}
                   </div>
                 )}
-                <div className="mt-2.5 grid grid-cols-[1fr_6rem] gap-2">
-                  <label className="text-xs font-medium text-slate-600">Giá nhập 1 đơn vị bán (đ)
-                    <input className={`${input} mt-1`} inputMode="decimal" value={draft.cost} onChange={(e) => set("cost", e.target.value.replace(/[^\d.]/g, ""))} />
-                  </label>
-                  <label className="text-xs font-medium text-slate-600">VAT
-                    <select className={`${input} mt-1`} value={draft.vat} onChange={(e) => set("vat", e.target.value)}>
-                      {VAT_RATES.map((v) => <option key={v} value={String(v)}>{pct(v)}</option>)}
-                    </select>
-                  </label>
+                <div className="mt-3 border-t border-slate-200 pt-2.5">
+                  <PriceCalc declaredFromSource={kv.declaredFromSource}
+                    value={{ cost: draft.cost, includesVat: draft.cost_incl_vat, vat: draft.vat, declared: draft.declared }}
+                    onChange={(k, v) => set(({ cost: "cost", includesVat: "cost_incl_vat", vat: "vat", declared: "declared" } as const)[k], v as never)} />
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <label className="text-xs font-medium text-slate-600">Giá nhập đã gồm VAT? *
-                    <select className={`${input} mt-1`} value={draft.cost_incl_vat} onChange={(e) => set("cost_incl_vat", e.target.value as Draft["cost_incl_vat"])}>
-                      <option value="">— Chọn —</option><option value="yes">Đã gồm VAT</option><option value="no">Chưa gồm VAT</option>
-                    </select>
-                  </label>
-                  <label className="text-xs font-medium text-slate-600">Giá kê khai DAV (đ)
-                    <input className={`${input} mt-1`} inputMode="numeric" value={draft.declared} placeholder={kv.declared ? String(kv.declared) : "Nếu có"} onChange={(e) => set("declared", e.target.value.replace(/[^\d]/g, ""))} />
-                  </label>
-                </div>
-                {kv.price && (
-                  <div className="mt-2 text-xs text-slate-700">
-                    <p className="flex items-center gap-2">
-                      <span>Giá bán lẻ tối đa (có VAT):</span>
-                      <span className="text-base font-semibold text-slate-900">{vnd(kv.price.walkin)}</span>
-                      <Button type="button" size="xs" variant="outline" onClick={() => void copy(String(kv.price!.walkin))}><Copy aria-hidden="true" /> Chép</Button>
-                    </p>
-                    <p className="mt-0.5 text-slate-600">
-                      Thặng số {pct(kv.price.markup)} trên giá nhập có VAT {vnd(kv.price.purchase)} · chưa VAT {vnd(kv.price.beforeTax)} · VAT {vnd(kv.price.tax)} · lãi gộp {pct(kv.price.margin)}
-                    </p>
-                    {overDeclared(kv.price.walkin, kv.declared) && (
-                      <p role="alert" className="mt-1 flex items-start gap-1 rounded bg-red-50 px-2 py-1 text-red-800">
-                        <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                        Cao hơn giá kê khai DAV ({vnd(kv.declared!)}): chỉ được bán tối đa {vnd(kv.declared!)}.
-                      </p>
-                    )}
-                    {kv.price.margin <= 0.005 && (
-                      <p role="alert" className="mt-1 flex items-start gap-1 rounded bg-red-50 px-2 py-1 text-red-800">
-                        <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-                        {kv.price.margin < 0 ? "Bán giá này là lỗ" : "Bán giá này gần như không lãi"}. Hỏi Tài chính trước khi nhập giá.
-                      </p>
-                    )}
-                  </div>
-                )}
-                <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code} price={kv.price ? (kv.declared && kv.declared < kv.price.walkin ? kv.declared : kv.price.walkin) : null} />
-                <p className="mt-2 text-[11px] text-slate-500">Theo Nghị định 163/2025 (thặng số tối đa): giá bán ≤ giá nhập đã gồm VAT × (1 + 15% đến 1.000đ, 10% đến 5.000đ, 7% đến 100.000đ, 5% đến 1 triệu, 2% trên 1 triệu), và không cao hơn giá kê khai DAV. Mã và giá không được lưu ở đây: bấm “Tạo trong KiotViet” hoặc nhập tay.</p>
+                <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
+                  price={sellingPriceOf(kv.price, Number(draft.declared) || kv.declaredFromSource)} />
               </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
                 <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />
