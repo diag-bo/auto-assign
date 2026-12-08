@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { cleanIngredient, cleanStrength, davRequestBody, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { cacheFilter, cacheRows, cleanIngredient, cleanStrength, davRequestBody, fromCacheRow, sellingUnit, toCacheRow, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -35,7 +35,31 @@ const items = parseDavItems({ result: { totalCount: 1, items: [{
   congTySanXuat: { tenCongTySanXuat: "Recipharm Fontaine", nuocSanXuat: "France" },
 }] } });
 assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg",
-  dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", expires: "2027-12-30", expired: false }]);
+  dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", company: "Recipharm Fontaine", country: "France",
+  expires: "2027-12-30", expired: false }]);
+
+// The DAV cache: a row goes in folded for search and comes back as it went in.
+const row = toCacheRow(items[0]);
+assert.equal(row.reg_no, "VN-17205-13");
+assert.equal(row.search_text, "lipanthyl 200m fenofibrate 200mg vn-17205-13 recipharm fontaine");
+assert.deepEqual(fromCacheRow(row), items[0]);
+assert.equal(fromCacheRow({ ...row, expires: "2020-01-01" }).expired, true); // a stale row still reads as expired
+// Each registration number once (a batch upsert refuses the same key twice); no key, not cached.
+assert.equal(cacheRows([items[0], { ...items[0], reg_no: "vn-17205-13" }, { ...items[0], reg_no: " " }]).length, 1);
+// Search: a registration number exactly, else every word; typed punctuation never reaches the filter.
+assert.equal(cacheFilter("vn-17205-13"), "reg_no=eq.VN-17205-13");
+assert.equal(cacheFilter("Fénofibrate 200"), "and=(search_text.ilike.*fenofibrate*,search_text.ilike.*200*)");
+assert.equal(cacheFilter("a,b)*"), "and=(search_text.ilike.*ab*)");
+assert.equal(cacheFilter("* )"), null);
+assert.equal(cacheFilter("đường(huyết)"), "and=(search_text.ilike.*duonghuyet*)");
+
+// KiotViet's unit = the innermost unit named in the packaging.
+assert.equal(sellingUnit("Hộp 3 vỉ x 10 viên nang cứng"), "viên");
+assert.equal(sellingUnit("Hộp 10 ống x 5ml"), "ống");
+assert.equal(sellingUnit("Hộp 1 chai 100ml"), "chai");
+assert.equal(sellingUnit("Hộp 1 tube 30g"), "tuýp");
+assert.equal(sellingUnit("Hộp 20 gói x 3g"), "gói");
+assert.equal(sellingUnit(""), "");
 assert.deepEqual(parseDavItems(null), []);
 assert.equal(cleanStrength("145mg"), "145mg");
 assert.equal(cleanStrength("Amoxicilin 500mg; Acid clavulanic 125mg"), "Amoxicilin 500mg; Acid clavulanic 125mg"); // multi: a person tidies

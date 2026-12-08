@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { DAV_PAGE, draftFromWritten, matchesDrug, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
+import { DAV_PAGE, draftFromWritten, matchesDrug, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, overDeclared, priceFromQuote, sameFamily, VAT_RATES } from "@/lib/pharmacy-pricing";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
@@ -22,10 +22,13 @@ type Draft = {
   proposed_product: string; proposed_unit_price: string; price_source: string; note: string;
   link_names: UnmappedName[]; link_skus: UnmappedSku[]; dav_form: string;
   cost: string; vat: string; cost_incl_vat: "" | "yes" | "no"; declared: string;   // for the KiotViet price only: never sent, never stored
+  // From the DAV row picked, for KiotViet's product form only (not stored on the drug).
+  reg_no: string; packaging: string; company: string; country: string; unit: string;
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
   price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", vat: "0.05", cost_incl_vat: "", declared: "",
+  reg_no: "", packaging: "", company: "", country: "", unit: "",
 };
 
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
@@ -72,6 +75,44 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Chọn thuốc có s�
   );
 }
 
+/** Everything KiotViet's "Thêm hàng hóa" form asks for, each ready to copy, in the
+ *  order the form shows them. Blank where we have nothing; nothing here is saved. */
+function KiotFields({ draft, code, price }: { draft: Draft; code: string; price: number | null }) {
+  const fields: [string, string][] = [
+    ["Mã hàng", code],
+    ["Tên hàng", draft.proposed_product.trim()],
+    ["Đơn vị tính", draft.unit],
+    ["Giá bán", price ? String(price) : ""],
+    ["Số đăng ký", draft.reg_no],
+    ["Hoạt chất", draft.ingredient.trim()],
+    ["Hàm lượng", draft.strength.trim()],
+    ["Dạng bào chế", draft.dav_form],
+    ["Quy cách đóng gói", draft.packaging],
+    ["Hãng sản xuất", draft.company],
+    ["Nước sản xuất", draft.country],
+  ];
+  const filled = fields.filter(([, v]) => v);
+  if (filled.length < 2) return null;
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-2">
+      <p className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+        Điền vào KiotViet
+        <Button type="button" size="xs" variant="outline" onClick={() => void copy(filled.map(([k, v]) => `${k}: ${v}`).join("\n"))}><Copy aria-hidden="true" /> Chép tất cả</Button>
+      </p>
+      <dl className="mt-1 grid grid-cols-[7.5rem_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
+        {fields.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-slate-500">{k}</dt>
+            <dd className={`min-w-0 break-words ${v ? "text-slate-900" : "text-slate-400"}`}>{v || "—"}{k === "Đơn vị tính" && v ? <span className="text-slate-400"> (đoán từ quy cách)</span> : null}</dd>
+            <dd>{v ? <Button type="button" size="xs" variant="ghost" aria-label={`Chép ${k}`} onClick={() => void copy(v)}><Copy aria-hidden="true" /></Button> : null}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-1 text-[11px] text-slate-500">Chọn thuốc từ DAV ở trên để có số đăng ký, quy cách, hãng và nước sản xuất. Giá vốn do phiếu nhập hàng ghi.</p>
+    </div>
+  );
+}
+
 export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -80,7 +121,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   const [saving, setSaving] = useState(false);
   const [dup, setDup] = useState<DrugRow | null>(null);
   const [davQ, setDavQ] = useState("");
-  const [dav, setDav] = useState<{ items: DavItem[]; total: number } | null>(null);
+  const [dav, setDav] = useState<{ items: DavItem[]; total: number; source: "cache" | "dav"; q: string } | null>(null);
   const [davBusy, setDavBusy] = useState(false);
   const [davError, setDavError] = useState("");
   const [catalogQ, setCatalogQ] = useState("");
@@ -114,10 +155,14 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   }, [data, draft.proposed_product, draft.cost, draft.vat, draft.cost_incl_vat, draft.declared, draft.price_source, draft.proposed_unit_price]);
   const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
 
-  const searchDav = async (q = davQ) => {
+  // Our saved DAV rows answer first; `live` asks DAV itself ("Tìm thêm trên DAV").
+  const searchDav = async (q = davQ, live = false) => {
     if (q.trim().length < 3) { setDavError("Nhập ít nhất 3 ký tự"); return; }
     setDavBusy(true); setDavError(""); setDav(null);
-    try { setDav(await api(`/api/pharmacy/dav?q=${encodeURIComponent(q.trim())}`)); }
+    try {
+      const r = await api<{ items: DavItem[]; total: number; source: "cache" | "dav" }>(`/api/pharmacy/dav?q=${encodeURIComponent(q.trim())}${live ? "&live=1" : ""}`);
+      setDav({ ...r, q: q.trim() });
+    }
     catch (e) { setDavError(e instanceof Error ? e.message : String(e)); }
     finally { setDavBusy(false); }
   };
@@ -130,6 +175,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       form: suggestForm(it.dosage_form, data?.forms ?? []) || d.form,
       dav_form: it.dosage_form,
       proposed_product: it.product,
+      reg_no: it.reg_no, packaging: it.packaging, company: it.company, country: it.country, unit: sellingUnit(it.packaging),
       note: [`SĐK ${it.reg_no}`, it.dosage_form, it.packaging, it.maker, it.expires ? `hết hạn SĐK ${it.expires}` : ""]
         .filter(Boolean).join(" · "),
     }));
@@ -314,7 +360,14 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               )}
               {dav && (
                 <div className="mt-2">
-                  <p className="text-xs text-slate-500">{dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}`}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
+                    {dav.source === "cache"
+                      ? `${dav.items.length} thuốc đã tra trước đây`
+                      : dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả từ DAV${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}`}
+                    {dav.source === "cache" && (
+                      <button type="button" className="text-sky-700 underline" disabled={davBusy} onClick={() => void searchDav(dav.q, true)}>Tìm thêm trên DAV</button>
+                    )}
+                  </p>
                   <ul className="mt-1 max-h-64 divide-y divide-slate-100 overflow-auto rounded-md border border-slate-200">
                     {dav.items.map((it) => (
                       <li key={it.reg_no + it.product}>
@@ -440,6 +493,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                     )}
                   </div>
                 )}
+                <KiotFields draft={draft} code={kv.code} price={kv.price ? (kv.declared && kv.declared < kv.price.walkin ? kv.declared : kv.price.walkin) : null} />
                 <p className="mt-2 text-[11px] text-slate-500">Theo Nghị định 163/2025 (thặng số tối đa): giá bán ≤ giá nhập đã gồm VAT × (1 + 15% đến 1.000đ, 10% đến 5.000đ, 7% đến 100.000đ, 5% đến 1 triệu, 2% trên 1 triệu), và không cao hơn giá kê khai DAV. Mã và giá không được lưu ở đây — nhập vào KiotViet.</p>
               </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
