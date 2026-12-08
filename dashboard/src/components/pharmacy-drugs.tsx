@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
-import { PriceCalc, quoteOf, sellingPriceOf } from "@/components/pharmacy-price-calc";
+import { finalPrice, PriceCalc } from "@/components/pharmacy-price-calc";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
@@ -22,13 +22,13 @@ type Draft = {
   ingredient: string; strength: string; form: string; stock_policy: StockPolicy;
   proposed_product: string; proposed_unit_price: string; price_source: string; note: string;
   link_names: UnmappedName[]; link_skus: UnmappedSku[]; dav_form: string;
-  cost: string; vat: number; cost_incl_vat: "" | "yes" | "no"; declared: string;   // for the KiotViet price only: never stored
+  cost: string;   // buying price of one selling unit, VAT included — for the KiotViet price only, never stored
   // From the DAV row picked, for KiotViet's product form only (not stored on the drug).
   reg_no: string; packaging: string; company: string; country: string; unit: string;
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
-  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", vat: 0.05, cost_incl_vat: "", declared: "",
+  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "",
   reg_no: "", packaging: "", company: "", country: "", unit: "",
 };
 
@@ -192,11 +192,10 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       existing,
       code: existing ? existing.code : nextDrugCode(draft.proposed_product, codes.map((c) => c.code)),
       samePrefix: sameFamily(draft.proposed_product, codes).filter((c) => c !== existing),
-      price: quoteOf({ cost: draft.cost, includesVat: draft.cost_incl_vat, vat: draft.vat, declared: draft.declared }),
-      // A price recorded as DAV's declared one is the cap; a typed one wins.
-      declaredFromSource: /^DAV declared/i.test(draft.price_source) ? Number(draft.proposed_unit_price) || null : null,
+      // A price recorded as DAV's declared one caps the selling price.
+      cap: /^DAV declared/i.test(draft.price_source) ? Number(draft.proposed_unit_price) || null : null,
     };
-  }, [data, draft.proposed_product, draft.cost, draft.vat, draft.cost_incl_vat, draft.declared, draft.price_source, draft.proposed_unit_price]);
+  }, [data, draft.proposed_product, draft.price_source, draft.proposed_unit_price]);
   const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
 
   const searchDav = async (q = davQ) => {
@@ -485,12 +484,10 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </div>
                 )}
                 <div className="mt-3 border-t border-slate-200 pt-2.5">
-                  <PriceCalc declaredFromSource={kv.declaredFromSource}
-                    value={{ cost: draft.cost, includesVat: draft.cost_incl_vat, vat: draft.vat, declared: draft.declared }}
-                    onChange={(k, v) => set(({ cost: "cost", includesVat: "cost_incl_vat", vat: "vat", declared: "declared" } as const)[k], v as never)} />
+                  <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} />
                 </div>
                 <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
-                  price={sellingPriceOf(kv.price, Number(draft.declared) || kv.declaredFromSource)} />
+                  price={finalPrice(draft.cost, kv.cap)?.price ?? null} />
               </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
                 <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />
