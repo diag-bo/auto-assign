@@ -6,7 +6,7 @@ import { Calculator, Copy, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BUY_VAT_RATES, MARKUP_TIERS, overDeclared, priceFromQuote } from "@/lib/pharmacy-pricing";
 
-// /pharmacy/gia — the buying price of ONE selling unit + VAT in (suppliers quote
+// /pharmacy, top section, open without a login — the buying price of ONE selling unit + VAT in (suppliers quote
 // per selling unit, supervisor 2026-12-08), the legal maximum retail price out
 // (Nghị định 163/2025). Nothing is fetched or saved: the rule lives in
 // lib/pharmacy-pricing.ts.
@@ -45,15 +45,12 @@ export function PharmacyPriceCalc() {
   const over = r ? overDeclared(r.walkin, Number(declared)) : false;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="flex items-center justify-between gap-3 bg-slate-900 px-3 py-2 text-white sm:px-4">
-        <h1 className="flex items-center gap-2 text-base font-semibold"><Calculator aria-hidden="true" className="size-5" /> Nhà thuốc Diag · Tính giá bán <span className="font-normal text-slate-300">theo Nghị định 163/2025 (thặng số tối đa)</span></h1>
-      </header>
-
-      <main className="mx-auto grid max-w-4xl gap-4 p-3 sm:p-4 md:grid-cols-2 md:items-start">
+    <div id="tinh-gia" className="scroll-mt-2">
+      <h2 className="flex flex-wrap items-center gap-x-2 px-3 pt-3 text-base font-semibold sm:px-4"><Calculator aria-hidden="true" className="size-5" /> Tính giá bán <span className="font-normal text-slate-500">theo Nghị định 163/2025 (thặng số tối đa)</span></h2>
+      <div className="grid max-w-5xl gap-4 p-3 sm:p-4 md:grid-cols-2 md:items-start">
         <section className="flex flex-col gap-4 rounded-lg border border-slate-200 bg-white p-4">
           <label className="text-sm font-medium text-slate-700">Giá mua 1 đơn vị bán (viên, gói, chai…) (đ)
-            <input className={`${input} mt-1`} inputMode="numeric" autoFocus placeholder="12.713" value={grouped(price)} onChange={(e) => setPrice(digits(e.target.value))} />
+            <input className={`${input} mt-1`} inputMode="numeric" placeholder="12.713" value={grouped(price)} onChange={(e) => setPrice(digits(e.target.value))} />
           </label>
 
           <div className="text-sm font-medium text-slate-700">
@@ -123,7 +120,7 @@ export function PharmacyPriceCalc() {
         </section>
 
         <section className="rounded-lg border border-slate-200 bg-white p-4 text-sm md:col-span-2">
-          <h2 className="font-semibold">Thặng số bán lẻ tối đa — Nghị định 163/2025</h2>
+          <h3 className="font-semibold">Thặng số bán lẻ tối đa — Nghị định 163/2025</h3>
           <p className="mt-1 text-slate-600">Giá bán lẻ ≤ giá mua 1 đơn vị (đã gồm VAT) × (1 + thặng số), làm tròn đến đồng, và không cao hơn giá kê khai trên DAV. Áp dụng cho nhà thuốc trong cơ sở khám, chữa bệnh.</p>
           <table className="mt-2 w-full max-w-md text-left tabular-nums">
             <thead className="text-xs text-slate-500"><tr><th className="py-1">Giá mua 1 đơn vị, đã gồm VAT</th><th className="py-1 text-right">Thặng số tối đa</th><th className="py-1 text-right">Lãi gộp còn lại sau VAT</th></tr></thead>
@@ -142,7 +139,7 @@ export function PharmacyPriceCalc() {
             </tbody>
           </table>
         </section>
-      </main>
+      </div>
     </div>
   );
 }

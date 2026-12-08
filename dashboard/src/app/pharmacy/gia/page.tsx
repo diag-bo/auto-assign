@@ -1,9 +1,8 @@
-import { PharmacyPriceCalc } from "@/components/pharmacy-price-calc";
+import { redirect } from "next/navigation";
 
-// /pharmacy/gia — Procurement's selling-price calculator. Open without a login
-// for now (supervisor, 2026-12-08): it reads and writes nothing — no API call,
-// no database — every number is worked out in the browser from the rule in
-// lib/pharmacy-pricing.ts (Nghị định 163/2025 ceiling). The rest of /pharmacy stays behind the dashboard login.
+// /pharmacy/gia was Procurement's calculator on its own page. It is now the top
+// of /pharmacy (one screen, supervisor 2026-12-08), still open without a login;
+// old links and bookmarks land there.
 export default function PharmacyPricePage() {
-  return <PharmacyPriceCalc />;
+  redirect("/pharmacy#tinh-gia");
 }

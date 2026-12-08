@@ -9,7 +9,7 @@ import { DAV_PAGE, draftFromWritten, matchesDrug, STOCK_POLICIES, suggestForm, t
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, overDeclared, priceFromQuote, sameFamily, VAT_RATES } from "@/lib/pharmacy-pricing";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
-// /pharmacy — add a drug (prefilled from DAV when it answers) and point the
+// /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
 // prescribed names and KiotViet products nobody has matched yet at a drug.
 
 const POLICY_LABEL: Record<StockPolicy, string> = {
@@ -190,19 +190,18 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   const catalog = useMemo(() => (data ? (catalogQ.trim() ? data.drugs.filter((d) => matchesDrug(d, catalogQ)) : data.drugs) : []), [data, catalogQ]);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-base font-semibold"><Pill aria-hidden="true" className="size-5" /> Nhà thuốc Diag · Danh mục thuốc</h1>
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-4 sm:px-4">
+        <h2 className="flex items-center gap-2 text-base font-semibold"><Pill aria-hidden="true" className="size-5" /> Danh mục thuốc</h2>
         <div className="flex items-center gap-2">
-          <a href="/pharmacy/gia" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-600 px-3 text-sm text-slate-200 hover:bg-slate-800 hover:text-white">Tính giá bán</a>
-          <Button variant="outline" size="sm" onClick={() => void load()} className="h-9 border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800 hover:text-white">
+          <Button variant="outline" size="sm" onClick={() => void load()} className="h-9">
             <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
           </Button>
-          <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`} className="h-9 border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800 hover:text-white">
+          <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`} className="h-9">
             <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span><LogOut aria-hidden="true" /><span className="sr-only">Đăng xuất</span>
           </Button>
         </div>
-      </header>
+      </div>
 
       {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}</p>}
       {!data && !loadError && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
