@@ -5,9 +5,10 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { DAV_PAGE, draftFromWritten, matchesDrug, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
+import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
 import { finalPrice, PriceCalc } from "@/components/pharmacy-price-calc";
+import { DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
@@ -127,7 +128,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
         {fields.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-slate-500">{k}</dt>
-            <dd className={`min-w-0 break-words ${v ? "text-slate-900" : "text-slate-400"}`}>{v || "—"}{k === "Đơn vị tính" && v ? <span className="text-slate-400"> (đoán từ quy cách)</span> : null}</dd>
+            <dd className={`min-w-0 break-words ${v ? "text-slate-900" : "text-slate-400"}`}>{v || "—"}{k === "Đơn vị tính" && v && v === sellingUnit(draft.packaging) ? <span className="text-slate-400"> (đoán từ quy cách)</span> : null}</dd>
             <dd>{v ? <Button type="button" size="xs" variant="ghost" aria-label={`Chép ${k}`} onClick={() => void copy(v)}><Copy aria-hidden="true" /></Button> : null}</dd>
           </div>
         ))}
@@ -216,7 +217,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       form: suggestForm(it.dosage_form, data?.forms ?? []) || d.form,
       dav_form: it.dosage_form,
       proposed_product: it.product,
-      reg_no: it.reg_no, packaging: it.packaging, company: it.company, country: it.country, unit: sellingUnit(it.packaging),
+      reg_no: it.reg_no, packaging: it.packaging, company: it.company, country: it.country, unit: sellingUnit(it.packaging) || d.unit,
       note: [`SĐK ${it.reg_no}`, it.dosage_form, it.packaging, it.maker, it.expires ? `hết hạn SĐK ${it.expires}` : ""]
         .filter(Boolean).join(" · "),
     }));
@@ -231,7 +232,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
     document.getElementById("add-drug")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   const startFromSku = (s: UnmappedSku) => {
-    setDraft({ ...EMPTY, ingredient: s.active_element || s.name, strength: s.content, proposed_product: s.name, link_skus: [s] });
+    setDraft({ ...EMPTY, ingredient: s.active_element || s.name, strength: s.content, proposed_product: s.name, unit: (s.unit || "").toLowerCase(), link_skus: [s] });
     setDup(null); setDav(null); setDavQ(s.name);
     document.getElementById("add-drug")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -390,8 +391,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
           <section id="add-drug" className="rounded-lg border border-slate-200 bg-white lg:sticky lg:top-4">
             <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">Thêm thuốc mới</h2>
 
-            <div className="border-b border-slate-200 p-3">
-              <label className="text-xs font-medium text-slate-600" htmlFor="dav-q">Tra Cục Quản lý Dược (tên thuốc hoặc số đăng ký)</label>
+            <details className="border-b border-slate-200 p-3">
+              <summary className="cursor-pointer text-xs font-medium text-slate-600">Không thấy trong danh sách? Tra trực tiếp Cục Quản lý Dược</summary>
+              <label className="sr-only" htmlFor="dav-q">Tên thuốc hoặc số đăng ký</label>
               <form className="mt-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); void searchDav(); }}>
                 <input id="dav-q" className={input} value={davQ} onChange={(e) => setDavQ(e.target.value)} placeholder="Lipanthyl hoặc VN-17205-13" />
                 <Button type="submit" size="sm" className="h-9" disabled={davBusy}>{davBusy ? <Loader2 className="motion-safe:animate-spin" /> : <Search aria-hidden="true" />}<span className="sr-only">Tra</span></Button>
@@ -416,7 +418,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </ul>
                 </div>
               )}
-            </div>
+            </details>
 
             <form className="flex flex-col gap-3 p-3" onSubmit={save}>
               {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
@@ -430,6 +432,16 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </ul>
                 </div>
               )}
+              <div className="grid grid-cols-[1fr_7rem] gap-2">
+                <label className="text-xs font-medium text-slate-600">Tên thuốc
+                  <DrugNameBox className={input} value={draft.proposed_product} onChange={(v) => set("proposed_product", v)} onPick={applyDav} />
+                </label>
+                <label className="text-xs font-medium text-slate-600">Đơn vị tính
+                  <input className={`${input} mt-1`} list="selling-units" value={draft.unit} onChange={(e) => set("unit", e.target.value)} placeholder="viên" />
+                  <datalist id="selling-units">{SELLING_UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+                </label>
+              </div>
+              <DavRefresh />
               <label className="text-xs font-medium text-slate-600">Hoạt chất *
                 <input className={`${input} mt-1`} required value={draft.ingredient} onChange={(e) => set("ingredient", e.target.value)} placeholder="Fenofibrate" />
               </label>
@@ -455,9 +467,6 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   {STOCK_POLICIES.map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
                 </select>
               </label>
-              <label className="text-xs font-medium text-slate-600">Sản phẩm dự kiến nhập
-                <input className={`${input} mt-1`} value={draft.proposed_product} onChange={(e) => set("proposed_product", e.target.value)} placeholder="Lipanthyl NT 145mg" />
-              </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-xs font-medium text-slate-600">Giá / đơn vị kê (đ)
                   <input className={`${input} mt-1`} inputMode="numeric" value={draft.proposed_unit_price} onChange={(e) => set("proposed_unit_price", e.target.value.replace(/[^\d.]/g, ""))} />
@@ -469,13 +478,13 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               </div>
               <fieldset className="rounded-md border border-slate-200 p-2.5">
                 <legend className="px-1 text-xs font-semibold text-slate-700">Giá bán và tạo trên KiotViet</legend>
-                <p className="text-xs text-slate-600">{kv.existing ? "Sản phẩm này đã có trên KiotViet — giữ mã cũ" : "Mã đề xuất (từ “Sản phẩm dự kiến nhập”)"}</p>
+                <p className="text-xs text-slate-600">{kv.existing ? "Sản phẩm này đã có trên KiotViet — giữ mã cũ" : "Mã đề xuất (từ “Tên thuốc”)"}</p>
                 {kv.code ? (
                   <p className="mt-0.5 flex items-center gap-2">
                     <span className="font-mono text-base font-semibold">{kv.code}</span>
                     <Button type="button" size="xs" variant="outline" onClick={() => void copy(kv.code)}><Copy aria-hidden="true" /> Chép</Button>
                   </p>
-                ) : <p className="mt-0.5 text-xs text-slate-500">Nhập tên sản phẩm để có mã.</p>}
+                ) : <p className="mt-0.5 text-xs text-slate-500">Nhập tên thuốc để có mã.</p>}
                 {kv.samePrefix.length > 0 && (
                   <div className="mt-1 text-xs text-slate-600">
                     Đã có sản phẩm cùng đầu mã — nếu là cùng một sản phẩm, dùng mã cũ:
