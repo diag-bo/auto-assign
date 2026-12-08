@@ -3,7 +3,7 @@
  *
  *   npx tsx scripts/daily-report.test.mts
  */
-const { tatByGroup, tatByDriver, tripGroupOf } = await import("../src/lib/daily-report");
+const { tatByGroup, tatByDriver, jobsByDriver, tripGroupOf } = await import("../src/lib/daily-report");
 
 let failures = 0;
 function check(label: string, cond: boolean, detail = "") {
@@ -30,6 +30,17 @@ const per = tatByDriver([L("a", true), L("a", false), L("b", false), L("b", fals
 check("worst first", per.map((d) => d.driver_id).join() === "b,a,e,c", per.map((d) => d.driver_id).join());
 check("driver counts", per[0].total === 3 && per[0].fail === 2 && per[0].pass === 1);
 check("ungraded driver left out", !per.some((d) => d.driver_id === "d"));
+
+// Job_ids per driver: both ends of every leg, once each; trips only count listed ids.
+const jb = jobsByDriver([
+  { driver_id: "a", from_job_id: null, to_job_id: 10 },
+  { driver_id: "a", from_job_id: 10, to_job_id: 11 },
+  { driver_id: "a", from_job_id: 11, to_job_id: 12 },
+  { driver_id: "b", from_job_id: 20, to_job_id: null },
+], new Set([10, 11]));
+check("jobs in ride order, distinct", jb.get("a")!.jobs.join() === "10,11,12", jb.get("a")!.jobs.join());
+check("trips count only trip jobs", jb.get("a")!.trips === 2 && jb.get("b")!.trips === 0);
+check("no trip set → null", jobsByDriver([{ driver_id: "a", to_job_id: 1 }], null).get("a")!.trips === null);
 
 // Trip groups, emoji and all.
 check("PSC", tripGroupOf(["🛵 Vận chuyển mẫu PSC"], "x") === "PSC");
