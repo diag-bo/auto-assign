@@ -77,7 +77,31 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Chọn thuốc có s�
 
 /** Everything KiotViet's "Thêm hàng hóa" form asks for, each ready to copy, in the
  *  order the form shows them. Blank where we have nothing; nothing here is saved. */
-function KiotFields({ draft, code, price }: { draft: Draft; code: string; price: number | null }) {
+function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string; price: number | null; exists: boolean }) {
+  const [rx, setRx] = useState(false);
+  const [stage, setStage] = useState<"idle" | "confirm" | "busy">("idle");
+  const [made, setMade] = useState<{ code: string; name: string; basePrice: number } | null>(null);
+  const [fail, setFail] = useState("");
+  const name = draft.proposed_product.trim();
+  const ready = Boolean(name && draft.unit && price && !exists);
+  const create = async () => {
+    setStage("busy"); setFail("");
+    try {
+      const r = await api<{ product: { code: string; name: string; basePrice: number } }>("/api/pharmacy/kiotviet", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code, name, unit: draft.unit, base_price: price, reg_no: draft.reg_no, ingredient: draft.ingredient.trim(),
+          strength: draft.strength.trim(), packaging: draft.packaging, manufacturer: draft.company, country: draft.country, prescription: rx,
+        }),
+      });
+      setMade(r.product);
+      toast.success(`Đã tạo ${r.product.code} trong KiotViet`);
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStage("idle");
+    }
+  };
   const fields: [string, string][] = [
     ["Mã hàng", code],
     ["Tên hàng", draft.proposed_product.trim()],
@@ -109,6 +133,26 @@ function KiotFields({ draft, code, price }: { draft: Draft; code: string; price:
         ))}
       </dl>
       <p className="mt-1 text-[11px] text-slate-500">Chọn thuốc từ DAV ở trên để có số đăng ký, quy cách, hãng và nước sản xuất. Giá vốn do phiếu nhập hàng ghi.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+        <label className="flex items-center gap-1 text-slate-700">
+          <input type="checkbox" checked={rx} onChange={(e) => { setRx(e.target.checked); setStage("idle"); }} /> Thuốc kê đơn
+        </label>
+        {made ? (
+          <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-800">Đã tạo {made.code} · {made.name} · {vnd(made.basePrice)}</span>
+        ) : stage === "confirm" ? (
+          <>
+            <span className="text-slate-700">Tạo {code} “{name}” giá {vnd(price ?? 0)}{rx ? ", kê đơn" : ""}?</span>
+            <Button type="button" size="xs" onClick={() => void create()}>Tạo thật</Button>
+            <Button type="button" size="xs" variant="ghost" onClick={() => setStage("idle")}>Huỷ</Button>
+          </>
+        ) : (
+          <Button type="button" size="xs" disabled={!ready || stage === "busy"} onClick={() => setStage("confirm")}
+            title={exists ? "Sản phẩm này đã có trong KiotViet" : !ready ? "Cần tên, đơn vị tính và giá bán" : undefined}>
+            {stage === "busy" ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Plus aria-hidden="true" />} Tạo trong KiotViet
+          </Button>
+        )}
+      </div>
+      {fail && <p role="alert" className="mt-1 rounded bg-red-50 px-2 py-1 text-xs text-red-800">{fail}</p>}
     </div>
   );
 }
@@ -484,8 +528,8 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                     )}
                   </div>
                 )}
-                <KiotFields draft={draft} code={kv.code} price={kv.price ? (kv.declared && kv.declared < kv.price.walkin ? kv.declared : kv.price.walkin) : null} />
-                <p className="mt-2 text-[11px] text-slate-500">Theo Nghị định 163/2025 (thặng số tối đa): giá bán ≤ giá nhập đã gồm VAT × (1 + 15% đến 1.000đ, 10% đến 5.000đ, 7% đến 100.000đ, 5% đến 1 triệu, 2% trên 1 triệu), và không cao hơn giá kê khai DAV. Mã và giá không được lưu ở đây — nhập vào KiotViet.</p>
+                <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code} price={kv.price ? (kv.declared && kv.declared < kv.price.walkin ? kv.declared : kv.price.walkin) : null} />
+                <p className="mt-2 text-[11px] text-slate-500">Theo Nghị định 163/2025 (thặng số tối đa): giá bán ≤ giá nhập đã gồm VAT × (1 + 15% đến 1.000đ, 10% đến 5.000đ, 7% đến 100.000đ, 5% đến 1 triệu, 2% trên 1 triệu), và không cao hơn giá kê khai DAV. Mã và giá không được lưu ở đây: bấm “Tạo trong KiotViet” hoặc nhập tay.</p>
               </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
                 <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />

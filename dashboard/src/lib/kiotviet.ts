@@ -1,5 +1,6 @@
 import { sharedRedis } from "./redis";
 import { vnDate, addDays } from "./time";
+import { addManyParts, type NewKiotDrug } from "./kiotviet-drug";
 
 // ── KiotViet sales stats (revenue + order count) ─────────────────────────────
 // Auth is the internal web session, obtained one of two ways:
@@ -353,6 +354,45 @@ export async function listProducts(): Promise<KiotProduct[]> {
       if (rows.length < 100) return out;
     }
   });
+}
+
+/** The retailer id inside the session JWT (kvrid), which the product form sends back. */
+function retailerIdOf(jwt: string): number {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split(".")[1], "base64").toString());
+    return Number(payload.kvrid) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export interface CreatedProduct { id: number; code: string; name: string; basePrice: number }
+
+/** Create one drug the way KiotViet's own "+ Tạo mới > Thuốc" form does
+ *  (kiotviet-drug.ts has the layout), then read the product list back: the answer
+ *  of addmany is undocumented, so the product being THERE is the proof. */
+export async function createDrugProduct(drug: NewKiotDrug): Promise<CreatedProduct> {
+  const created = await withSession(async (token) => {
+    const form = new FormData();
+    for (const [k, v] of addManyParts(drug, retailerIdOf(token))) form.append(k, v);
+    const res = await fetch(`${INTERNAL_API_URL}/api/products/addmany?apiversion=5`, {
+      method: "POST",
+      headers: kiotHeaders(token),   // fetch sets the multipart boundary itself
+      body: form,
+    });
+    await assertKiotOk(res);
+    const text = await res.text();
+    console.log("[kiotviet] addmany", res.status, text.slice(0, 300));
+    return text;
+  });
+
+  const want = drug.code || null;
+  const products = await listProducts();
+  const hit = products.find((p) => (want ? p.code === want : p.name.trim() === drug.name.trim()));
+  if (!hit) {
+    throw new Error(`KiotViet không báo lỗi nhưng không thấy sản phẩm mới trong danh sách. Trả lời: ${created.slice(0, 200)}`);
+  }
+  return { id: hit.id, code: hit.code, name: hit.name, basePrice: hit.basePrice };
 }
 
 /** Run a KiotViet call with a session token, logging in again once if it was refused. */
