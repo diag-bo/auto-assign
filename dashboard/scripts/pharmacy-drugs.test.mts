@@ -129,7 +129,7 @@ assert.equal(unitsPerBox("Hộp 1 lọ 30 viên"), 30);
 assert.equal(unitsPerBox("Hộp 20 gói x 3g"), 20);
 assert.equal(unitsPerBox("Chai 100ml"), 1);
 assert.equal(unitsPerBox("Tuýp 15g"), 1);
-// several box sizes: none is guessed, all are offered (12% of DAV's top 100, 2026-12-09)
+// several box sizes: none is guessed, all are offered (32% of DAV drugs, 2026-12-09)
 assert.equal(unitsPerBox("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), 0);
 assert.deepEqual(boxOptions("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), [28, 100]);
 assert.deepEqual(boxOptions("Hộp 03 vỉ x 10 viên, Hộp 05 vỉ x 10 viên, Hộp 10 vỉ x 10 viên"), [30, 50, 100]);
@@ -148,8 +148,36 @@ assert.equal(unitsPerBox("Hộp 1 lọ x 5ml"), 1);
 assert.equal(unitsPerBox("Hộp 1 tuýp x 10g"), 1);
 assert.equal(unitsPerBox("Hộp 10 gói"), 10);
 assert.equal(unitsPerBox("Túi PE hàn kín chứa 50g, 100g, 250g, 500g, 1kg"), 1);
+// misreads found on the whole registry (20,184 packagings, 2026-12-09)
+// a point or a line break separates sizes; it never multiplies them together
+assert.equal(unitsPerBox("Hộp 10 vỉ x 10 viên. Chai 100 viên"), 100);
+assert.deepEqual(boxOptions("Hộp 3 vỉ x 10 viên\nHộp 10 vỉ x 10 viên"), [30, 100]);
+assert.deepEqual(boxOptions("Hộp 3 vỉ x 10 viên Hộp 6 vỉ x 10 viên"), [30, 60]);
+assert.deepEqual(boxOptions("Chai 500 viên và chai 1000 viên"), [500, 1000]);
+// a decimal comma is a size, not a separator
+assert.equal(unitsPerBox("Hộp 24 gói x 1,5g"), 24);
+assert.equal(unitsPerBox("Hộp 5 ống x 2,5ml"), 5);
+// a note in brackets is not a count
+assert.equal(unitsPerBox("Hộp 1 vỉ 21 viên (11 viên trắng và 10 viên hồng)"), 21);
+// a bare number takes the units of the next size
+assert.deepEqual(boxOptions("Hộp 2, 3, 5, 10 vỉ x 10 viên"), [20, 30, 50, 100]);
+assert.deepEqual(boxOptions("Hộp 10 vỉ x 10 viên; Chai 100, 200, 500 viên"), [100, 200, 500]);
+// shorthand borrows from the next size naming that unit, not from the last one
+assert.deepEqual(boxOptions("Hộp 2 vỉ, 3 vỉ x 10 viên; Hộp 1 chai 30 viên, 60 viên"), [20, 30, 60]);
+// a kit counts its main pack only
+assert.equal(unitsPerBox("Hộp 1 lọ bột + 1 ống nước cất pha tiêm 5ml"), 1);
+assert.equal(sellingUnit("Hộp 1 lọ bột + 1 ống nước cất pha tiêm 5ml"), "lọ");
+// no spaces, DAV's typos and English
+assert.equal(unitsPerBox("Hộp 10vỉ x 10viên"), 100);
+assert.equal(unitsPerBox("hop 10 vi x 10 vien"), 100);
+assert.equal(unitsPerBox("Hộp 6 bơm tiêm x 0,5ml"), 6);
+assert.equal(unitsPerBox("Hộp, 3 vỉ x 10 viên"), 30);
+// sizes in another unit are another product: only the first unit's sizes
+assert.deepEqual(boxOptions("Hộp 20 ống, hộp 24 ống x 5ml, hộp 1 chai x 60ml"), [20, 24]);
+assert.equal(sellingUnit("Hộp 3 vỉ x 10 viên, vỉ Alu - PVC"), "viên");
 assert.equal(unitsPerBox("Đóng theo lô"), 0);
 assert.equal(unitsPerBox(""), 0);
 assert.equal(unitCostFromBox(381390, 30), 12713);
 assert.equal(unitCostFromBox(381390, 0), 0);
 console.log("units per box: ok");
+assert.equal(unitsPerBox("Hộp 10 hoàn mềm x 9g"), 10);
