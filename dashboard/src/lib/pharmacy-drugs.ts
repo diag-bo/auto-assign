@@ -58,6 +58,7 @@ export function davRequestBody(q: string, max = 10) {
 
 export interface DavItem {
   reg_no: string; product: string; ingredient: string; strength: string; dosage_form: string;
+  active: string;   // DAV's raw "Hoạt chất chính": ingredients WITH amounts, as written
   packaging: string; maker: string; company: string; country: string;
   expires: string | null; expired: boolean;
 }
@@ -82,6 +83,7 @@ export function parseDavItems(json: any): DavItem[] {
       product: String(x?.tenThuoc ?? "").trim(),
       ingredient: cleanIngredient(String(base.hoatChatChinh ?? "")),
       strength: cleanStrength(String(base.hamLuong ?? "")),
+      active: String(base.hoatChatChinh ?? "").trim(),
       dosage_form: String(base.dangBaoChe ?? "").trim(),
       packaging: String(base.dongGoi ?? "").trim(),
       maker: [mk.tenCongTySanXuat, mk.nuocSanXuat].filter(Boolean).join(", "),
@@ -108,7 +110,7 @@ export function davPageBody(skip: number, max = REFRESH_PAGE) {
 
 export function davRegistryRow(it: DavItem, at: string) {
   return {
-    reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength,
+    reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength, active: it.active,
     dosage_form: it.dosage_form, packaging: it.packaging, company: it.company, country: it.country,
     expires: it.expires && /^\d{4}-\d{2}-\d{2}$/.test(it.expires) ? it.expires : null, expired: it.expired,
     search: fold([it.product, it.reg_no, it.ingredient].join(" ")), refreshed_at: at,

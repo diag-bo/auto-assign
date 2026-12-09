@@ -1,0 +1,351 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
+import { toast } from "sonner";
+import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DrugNameBox } from "@/components/pharmacy-dav-registry";
+import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
+import { sellingUnit, type DavItem } from "@/lib/pharmacy-drugs";
+import { nextDrugCode } from "@/lib/pharmacy-pricing";
+import {
+  costExVat, emptyRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
+  type ImportRow, type PasteColumn, type Vendor,
+} from "@/lib/pharmacy-import";
+import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
+
+// /pharmacy, top: "Nhập nhiều thuốc" — a table to type or paste from Excel, one row
+// per new item. Submitting creates every row in KiotViet, one at a time, then saves
+// the batch and downloads the ERP import file (lib/pharmacy-import.ts). The table
+// is kept in this browser until submitted, so a reload loses nothing.
+
+type Row = ImportRow & { _done?: string; _error?: string };
+interface Batch { id: number; name: string; row_count: number; created_by: string; created_at: string }
+
+const DRAFT_KEY = "pharmacy-import-draft-v1";
+const PAUSE_MS = 1000;
+const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
+const ADD_VENDOR = -1;
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { body, status: res.status });
+  return body as T;
+}
+const post = (url: string, body: unknown, method = "POST") =>
+  ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) satisfies RequestInit;
+function download(name: string, csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: `${name}.csv` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const strip = ({ _done, _error, ...r }: Row): ImportRow => { void _done; void _error; return r; };
+
+const COLS: { key: PasteColumn; label: string; w: string }[] = [
+  { key: "name", label: "Tên thuốc *", w: "min-w-56" },
+  { key: "code", label: "Mã hàng *", w: "min-w-28" },
+  { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-56" },
+  { key: "unit", label: "Đơn vị *", w: "min-w-20" },
+  { key: "packaging", label: "Quy cách *", w: "min-w-40" },
+  { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-56" },
+  { key: "cost", label: "Giá mua gồm VAT *", w: "min-w-28" },
+  { key: "vat", label: "VAT % *", w: "min-w-16" },
+  { key: "reg_no", label: "SĐK", w: "min-w-28" },
+  { key: "rx", label: "Kê đơn", w: "min-w-14" },
+];
+
+export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
+  const [rows, setRows] = useState<Row[]>(() => [emptyRow(), emptyRow(), emptyRow()]);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [vendorError, setVendorError] = useState("");
+  const [batches, setBatches] = useState<Batch[] | null>(null);
+  const [stage, setStage] = useState<"idle" | "confirm" | "busy">("idle");
+  const [progress, setProgress] = useState("");
+  const [newVendor, setNewVendor] = useState<{ row: number; name: string } | null>(null);
+  const [codes, setCodes] = useState<Record<number, string>>({});
+  const loaded = useRef(false);
+
+  // The table survives a reload: kept in this browser until it is submitted.
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Row[] | null;
+      if (Array.isArray(saved) && saved.length) setRows(saved.map((r) => ({ ...emptyRow(), ...r })));
+    } catch { /* a broken draft is dropped */ }
+    loaded.current = true;
+  }, []);
+  useEffect(() => { if (loaded.current) localStorage.setItem(DRAFT_KEY, JSON.stringify(rows)); }, [rows]);
+
+  const loadVendors = useCallback(async () => {
+    try { setVendors((await getJson<{ vendors: Vendor[] }>("/api/pharmacy/vendors")).vendors); setVendorError(""); }
+    catch (e) { setVendorError(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  const loadBatches = useCallback(async () => {
+    try { setBatches((await getJson<{ batches: Batch[] }>("/api/pharmacy/imports")).batches); } catch { setBatches([]); }
+  }, []);
+  useEffect(() => { void loadVendors(); void loadBatches(); }, [loadVendors, loadBatches]);
+
+  const live = rows.filter((r) => !isBlank(r));
+  const busy = stage === "busy";
+  // A code may be used once: across KiotViet and across this table.
+  const takenElsewhere = useCallback((i: number, list: Row[]) =>
+    [...skuCodes.map((c) => c.code), ...list.filter((_, j) => j !== i).map((r) => r.code).filter(Boolean)], [skuCodes]);
+  const withCode = useCallback((list: Row[], i: number): Row[] => {
+    const r = list[i];
+    if (!r || r.code.trim() || !r.name.trim() || r._done) return list;
+    const code = nextDrugCode(r.name, takenElsewhere(i, list));
+    return code ? list.map((x, j) => (j === i ? { ...x, code } : x)) : list;
+  }, [takenElsewhere]);
+
+  const problems = useMemo(() => rows.map((r, i) => {
+    if (isBlank(r) || r._done) return [];
+    const p = rowProblems(r, vendors);
+    if (r.code.trim() && rows.some((x, j) => j !== i && x.code.trim() === r.code.trim())) p.push("mã trùng dòng khác");
+    if (r.code.trim() && skuCodes.some((c) => c.code === r.code.trim())) p.push("mã đã có trên KiotViet");
+    return p;
+  }), [rows, vendors, skuCodes]);
+  const ready = live.length > 0 && problems.every((p) => p.length === 0);
+
+  const edit = (i: number, patch: Partial<Row>) => { setStage("idle"); setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch, _error: undefined } : r))); };
+  const pick = (i: number, it: DavItem) => setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : {
+    ...r, name: it.product, active: it.active || [it.ingredient, it.strength].filter(Boolean).join(" "),
+    unit: sellingUnit(it.packaging) || r.unit, packaging: it.packaging || r.packaging, reg_no: it.reg_no,
+    ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country, _error: undefined,
+  })), i));
+
+  // Excel: tab between cells, newline between rows. Fills right and down from the
+  // cell pasted into, adding rows as needed; a single value pastes normally.
+  const paste = (i: number, col: PasteColumn) => (e: ClipboardEvent) => {
+    const text = e.clipboardData.getData("text/plain");
+    if (!/[\t\n]/.test(text.replace(/\n$/, ""))) return;
+    e.preventDefault();
+    const grid = parseClipboard(text);
+    const c0 = PASTE_COLUMNS.indexOf(col);
+    setStage("idle");
+    setRows((rs) => {
+      let next = [...rs];
+      while (next.length < i + grid.length) next.push(emptyRow());
+      grid.forEach((vals, dr) => {
+        if (next[i + dr]._done) return;
+        let r: Row = { ...next[i + dr], _error: undefined };
+        vals.forEach((v, dc) => { const k = PASTE_COLUMNS[c0 + dc]; if (k) r = setPasted(r, k, v, vendors); });
+        next[i + dr] = r;
+      });
+      for (let k = i; k < i + grid.length; k++) next = withCode(next, k);
+      return next;
+    });
+    toast.success(`Đã dán ${grid.length} dòng`);
+  };
+
+  const addVendor = async () => {
+    if (!newVendor) return;
+    try {
+      const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { name: newVendor.name }));
+      await loadVendors();
+      if (newVendor.row >= 0) edit(newVendor.row, { vendor_id: vendor.id });
+      setNewVendor(null);
+      toast.success(`Đã thêm ${vendor.name} — cần điền mã nhà cung cấp`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
+  const saveVendorCode = async (v: Vendor) => {
+    try {
+      await getJson("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { id: v.id, code: codes[v.id] ?? "" }, "PATCH"));
+      setCodes((c) => { const n = { ...c }; delete n[v.id]; return n; });
+      await loadVendors();
+      toast.success("Đã lưu mã nhà cung cấp");
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const submit = async () => {
+    setStage("busy");
+    let list = rows;
+    const order = list.map((r, i) => i).filter((i) => !isBlank(list[i]) && !list[i]._done);
+    try {
+      for (const [n, i] of order.entries()) {
+        const r = list[i];
+        setProgress(`Đang tạo trên KiotViet ${n + 1} / ${order.length}: ${r.name}`);
+        const price = finalPrice(String(Number(r.cost) || ""), null)?.price ?? 0;
+        let done = "", error = "";
+        try {
+          const res = await getJson<{ product: { code: string } }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
+            code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: r.reg_no.trim(),
+            ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
+            manufacturer: r.company, country: r.country, prescription: r.rx,
+          }));
+          done = res.product.code;
+        } catch (e) {
+          const body = (e as { body?: { code?: string } }).body;
+          if ((e as { status?: number }).status === 409 && body?.code) done = body.code;   // already in KiotViet: keep its code
+          else error = e instanceof Error ? e.message : String(e);
+        }
+        list = list.map((x, j) => (j === i ? { ...x, code: done || x.code, _done: done || undefined, _error: error || undefined } : x));
+        setRows(list);
+        if (error) { toast.error(`Dừng ở dòng ${i + 1}: ${error}`); return; }
+        if (n < order.length - 1) await new Promise((ok) => setTimeout(ok, PAUSE_MS));
+      }
+      setProgress("Đang lưu và xuất file…");
+      const out = await getJson<{ name: string; csv: string }>("/api/pharmacy/imports",
+        post("/api/pharmacy/imports", { rows: list.filter((r) => !isBlank(r)).map(strip) }));
+      download(out.name, out.csv);
+      toast.success(`Đã tạo ${order.length} thuốc và tải ${out.name}`);
+      setRows([emptyRow(), emptyRow(), emptyRow()]);
+      void loadBatches();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStage("idle"); setProgress("");
+    }
+  };
+
+  const redownload = async (b: Batch) => {
+    try { const r = await getJson<{ name: string; csv: string }>(`/api/pharmacy/imports?id=${b.id}`); download(r.name, r.csv); }
+    catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
+
+  const noCode = vendors.filter((v) => !v.code);
+  const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
+        <h2 className="text-sm font-semibold">Nhập nhiều thuốc → KiotViet + file ERP</h2>
+        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá bán = giá tối đa theo Nghị định 163.</p>
+      </div>
+
+      {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
+      {noCode.length > 0 && (
+        <div className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+          <p className="font-semibold">Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa gửi được:</p>
+          <ul className="mt-1 flex flex-col gap-1">
+            {noCode.map((v) => (
+              <li key={v.id} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-48">{v.name}</span>
+                <input className={`${cell} w-28`} placeholder="V001234" value={codes[v.id] ?? ""} aria-label={`Mã của ${v.name}`}
+                  onChange={(e) => setCodes((c) => ({ ...c, [v.id]: e.target.value.toUpperCase().trim() }))} />
+                <Button type="button" size="xs" variant="outline" disabled={!codes[v.id]} onClick={() => void saveVendorCode(v)}>Lưu mã</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {newVendor && (
+        <form className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs"
+          onSubmit={(e) => { e.preventDefault(); void addVendor(); }}>
+          <label htmlFor="new-vendor" className="font-medium">Nhà cung cấp mới</label>
+          <input id="new-vendor" autoFocus className={`${cell} w-80`} value={newVendor.name} placeholder="Tên công ty"
+            onChange={(e) => setNewVendor({ ...newVendor, name: e.target.value })} />
+          <Button type="submit" size="xs" disabled={newVendor.name.trim().length < 3}>Thêm</Button>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setNewVendor(null)}>Huỷ</Button>
+          <span className="text-slate-500">Mã nhà cung cấp điền sau, ở danh sách “Cần mã”.</span>
+        </form>
+      )}
+
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr className="text-left text-slate-600">
+              <th className="sticky left-0 bg-white px-1.5 py-1 font-medium">#</th>
+              {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.label}</th>)}
+              <th className="min-w-24 px-1 py-1 text-right font-medium">Trước VAT</th>
+              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá bán</th>
+              <th className="min-w-40 px-1 py-1 font-medium">Tình trạng</th>
+              <th className="px-1 py-1"><span className="sr-only">Xoá</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const off = busy || Boolean(r._done);
+              const price = finalPrice(r.cost, null)?.price;
+              const p = problems[i];
+              const field = (k: "code" | "active" | "unit" | "packaging" | "cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
+                <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
+                  onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "cost" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
+                  {...extra} />
+              );
+              return (
+                <tr key={i} className={r._done ? "bg-emerald-50/60" : r._error ? "bg-red-50" : ""}>
+                  <td className="sticky left-0 bg-inherit px-1.5 text-slate-400">{i + 1}</td>
+                  <td className="px-0.5 py-0.5">
+                    <DrugNameBox compact className={cell} value={r.name} disabled={off} placeholder="Tên hoặc SĐK"
+                      onChange={(v) => edit(i, { name: v })} onPick={(it) => pick(i, it)} onPaste={paste(i, "name")} />
+                  </td>
+                  <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
+                  <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
+                  <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
+                  <td className="px-0.5 py-0.5">{field("packaging")}</td>
+                  <td className="px-0.5 py-0.5">
+                    <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (v === ADD_VENDOR) setNewVendor({ row: i, name: "" });
+                        else edit(i, { vendor_id: v || null });
+                      }}>
+                      <option value="">— chọn —</option>
+                      {vendors.map((v) => <option key={v.id} value={v.id}>{v.code ? vendorLabel(v) : `${v.name} (chưa có mã)`}</option>)}
+                      <option value={ADD_VENDOR}>+ Thêm nhà cung cấp mới…</option>
+                    </select>
+                  </td>
+                  <td className="px-0.5 py-0.5">{field("cost", { inputMode: "numeric", className: `${cell} text-right` })}</td>
+                  <td className="px-0.5 py-0.5">{field("vat", { inputMode: "decimal", className: `${cell} text-right` })}</td>
+                  <td className="px-0.5 py-0.5">{field("reg_no")}</td>
+                  <td className="px-0.5 py-0.5 text-center">
+                    <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${i + 1}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
+                  </td>
+                  <td className="px-1 text-right tabular-nums text-slate-600">{Number(r.cost) > 0 ? vnd(costExVat(r)) : ""}</td>
+                  <td className="px-1 text-right font-semibold tabular-nums">{price ? vnd(price) : ""}</td>
+                  <td className="px-1">
+                    {r._done ? <span className="text-emerald-800">✓ Đã tạo {r._done}</span>
+                      : r._error ? <span className="text-red-800">{r._error}</span>
+                      : isBlank(r) ? null
+                      : p.length ? <span className="text-amber-800">Thiếu: {p.join(", ")}</span>
+                      : <span className="text-slate-500">Sẵn sàng</span>}
+                  </td>
+                  <td className="px-0.5">
+                    <Button type="button" size="xs" variant="ghost" disabled={off} aria-label={`Xoá dòng ${i + 1}`}
+                      onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((_, j) => j !== i) : [emptyRow()]))}><Trash2 aria-hidden="true" /></Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRows((rs) => [...rs, emptyRow()])}><Plus aria-hidden="true" /> Thêm dòng</Button>
+        <span className="text-xs text-slate-500">{live.length} dòng có dữ liệu</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {busy ? (
+            <span aria-live="polite" className="flex items-center gap-2 text-xs text-slate-700"><Loader2 className="size-4 motion-safe:animate-spin" /> {progress}</span>
+          ) : stage === "confirm" ? (
+            <>
+              <span className="text-xs text-slate-700">Tạo {live.filter((r) => !r._done).length} thuốc trên KiotViet rồi tải file ERP?</span>
+              <Button type="button" size="sm" onClick={() => void submit()}>Tạo thật</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setStage("idle")}>Huỷ</Button>
+            </>
+          ) : (
+            <Button type="button" size="sm" disabled={!ready} onClick={() => setStage("confirm")}
+              title={ready ? undefined : "Điền đủ các cột có dấu * ở mọi dòng"}><Upload aria-hidden="true" /> Tạo trên KiotViet và xuất file</Button>
+          )}
+        </div>
+      </div>
+
+      <details className="border-t border-slate-200 px-3 py-2">
+        <summary className="cursor-pointer text-xs font-medium text-slate-600">Các lần đã xuất {batches ? `(${batches.length})` : ""}</summary>
+        {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-500">Chưa có lần nào.</p>}
+        {batches && batches.length > 0 && (
+          <ul className="mt-1 divide-y divide-slate-100 text-xs">
+            {batches.map((b) => (
+              <li key={b.id} className="flex flex-wrap items-center gap-2 py-1">
+                <span className="font-medium">{b.name}</span>
+                <span className="text-slate-500">{b.row_count} thuốc · {when(b.created_at)}{b.created_by ? ` · ${b.created_by}` : ""}</span>
+                <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={() => void redownload(b)}><Download aria-hidden="true" /> Tải lại</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </section>
+  );
+}

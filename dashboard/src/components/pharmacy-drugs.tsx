@@ -8,7 +8,8 @@ import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
 import { finalPrice, PriceCalc } from "@/components/pharmacy-price-calc";
-import { DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
+import { ActiveLine, DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
+import { PharmacyImport } from "@/components/pharmacy-import";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
@@ -294,6 +295,8 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}</p>}
       {!data && !loadError && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
 
+      {data && <div className="px-3 pt-3 sm:px-4"><PharmacyImport skuCodes={data.skuCodes} /></div>}
+
       {data && (
         <main className="grid gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_28rem] lg:items-start">
           <div className="flex min-w-0 flex-col gap-4">
@@ -410,7 +413,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                         <button type="button" onClick={() => applyDav(it)} className="w-full px-2.5 py-1.5 text-left text-sm hover:bg-sky-50 focus-visible:bg-sky-50 outline-none">
                           <span className="font-medium">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}</span>
                           {it.expired && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span>}
-                          <span className="block text-xs text-slate-600">{[it.ingredient, it.strength, it.dosage_form].filter(Boolean).join(" · ")}</span>
+                          <ActiveLine it={it} />
                           {it.maker && <span className="block text-xs text-slate-500">{it.maker}</span>}
                         </button>
                       </li>
