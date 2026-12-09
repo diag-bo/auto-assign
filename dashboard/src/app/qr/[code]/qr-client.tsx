@@ -747,6 +747,18 @@ function D001Receivers() {
   );
 }
 
+/** When the trip was requested, as a chip beside its route — the time a branch looks
+ *  for first ("we asked at 10:02, where is it?"). */
+function RequestTime({ at, big = false }: { at: string | null; big?: boolean }) {
+  if (!at) return null;
+  return (
+    <span title={`Yêu cầu lúc ${at}`}
+      className={`ml-1.5 inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 align-middle font-bold tabular-nums text-blue-800 ring-1 ring-blue-200 ${big ? "text-[13px]" : "text-[12px]"}`}>
+      <Clock aria-hidden className="h-3 w-3" /><span className="font-semibold text-blue-700">Yêu cầu</span>{at}
+    </span>
+  );
+}
+
 /** Minutes from "HH:MM" to a Cartrack timestamp the same day; null if it makes no sense. */
 function minsBetween(hm: string | null, ts?: string | null): number | null {
   if (!hm || !ts) return null;
@@ -773,10 +785,10 @@ function PscDoneRow({ job: j, code, notes, onOpen }: { job: Job; code: string; n
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-semibold text-slate-800">
             {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-3.5 h-3.5 text-slate-500 mx-0.5 shrink-0" /> {placeLabel(d?.customer_name ?? "")}
+            {sent && <RequestTime at={requestedAt(j)} />}
           </span>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px]">
             <span className={`font-semibold ${sent ? "text-blue-700" : "text-green-700"}`}>{sent ? "Gửi đi" : "Nhận về"}</span>
-            {sent && <span className="text-slate-500">Yêu cầu {requestedAt(j) ?? "—"}</span>}
             <span className="text-slate-500">{threePl ? `Qua ${THREE_PL_LABEL}` : driverText(j.driver?.last_name)}</span>
             {waited != null && (
               <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
@@ -956,9 +968,9 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
           <div className="min-w-0">
             <p className="text-sm font-bold tracking-tight text-slate-800">
               {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-4 h-4 text-slate-500 mx-0.5 shrink-0" /> {destName}
+              <RequestTime at={requestedAt(job)} />
             </p>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
-              <span className="text-[11px] font-semibold text-slate-500">Yêu cầu lúc {requestedAt(job) ?? "—"}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 empty:hidden">
               {win && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
                   <Clock aria-hidden className="w-3 h-3" />Hẹn {win}
@@ -1054,8 +1066,8 @@ function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendV
         <div className="min-w-0">
           <p className="text-base font-extrabold tracking-tight text-slate-800">
             {from} <ArrowRight aria-hidden className="inline w-4 h-4 text-slate-500 mx-0.5 shrink-0" /> {to}
+            <RequestTime at={req.created_ts} big />
           </p>
-          <p className="text-[11px] font-semibold text-slate-500 mt-0.5">Yêu cầu lúc {req.created_ts}</p>
         </div>
         {/* A trip created with its driver already on it has been dispatched — saying
             "chờ điều phối" next to that driver's name contradicts itself. */}
@@ -1145,6 +1157,8 @@ export default function QrPage() {
   // Set when the sheet is opened from D001's gallery: brief view, led by this photo.
   const [briefPhotos, setBriefPhotos] = useState<string[] | null>(null);
   const [doneQuery, setDoneQuery] = useState("");
+  // Today's finished runs INTO this branch, folded away until asked for.
+  const [showReceived, setShowReceived] = useState(false);
   const dateRef = useRef<HTMLInputElement>(null);
   const openDatePicker = () => {
     const el = dateRef.current;
@@ -1614,6 +1628,8 @@ export default function QrPage() {
   // their own block; "Đã xong" stays the clients' samples. (The lab lists clients only.)
   const isPscRun = (j: Job) => /^\s*BRA\b/i.test(pickupOf(j)?.customer_name ?? "");
   const pscDone = isLab ? [] : listJobs.filter((j) => stateOf(j) === 3 && isPscRun(j));
+  const pscSent = pscDone.filter((j) => pickupOf(j)?.customer_id === code);
+  const pscReceived = pscDone.filter((j) => pickupOf(j)?.customer_id !== code);
   const done = listJobs.filter((j) => stateOf(j) === 3 && inScope(j) && !(!isLab && isPscRun(j)));
   const q = norm(doneQuery);
   const doneShown = q
@@ -1839,7 +1855,18 @@ export default function QrPage() {
               <p className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-[12px] font-semibold text-slate-600">
                 <Route aria-hidden className="h-3.5 w-3.5" />Chuyến PSC {isToday ? "hôm nay" : "ngày này"} đã xong ({pscDone.length})
               </p>
-              {pscDone.map((j) => <PscDoneRow key={j.job_id} job={j} code={code} notes={notes[j.job_id]} onOpen={() => setSheetJob(j)} />)}
+              {pscSent.map((j) => <PscDoneRow key={j.job_id} job={j} code={code} notes={notes[j.job_id]} onOpen={() => setSheetJob(j)} />)}
+              {/* Runs that came back to this branch: kept, but behind a button — the
+                  branch's own question is about what it sent. */}
+              {pscReceived.length > 0 && (
+                <button onClick={() => setShowReceived((v) => !v)} aria-expanded={showReceived}
+                  className="w-full flex items-center justify-center gap-1.5 border-t border-slate-100 px-4 py-2.5 text-[12px] font-semibold text-green-700 hover:bg-slate-50 active:bg-slate-100">
+                  <ArrowDownLeft aria-hidden className="h-3.5 w-3.5" />
+                  {showReceived ? "Ẩn chuyến nhận về" : `Xem chuyến nhận về (${pscReceived.length})`}
+                  <ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${showReceived ? "rotate-180" : ""}`} />
+                </button>
+              )}
+              {showReceived && pscReceived.map((j) => <PscDoneRow key={j.job_id} job={j} code={code} notes={notes[j.job_id]} onOpen={() => setSheetJob(j)} />)}
             </div>
           )}
           {done.length > 0 && (
