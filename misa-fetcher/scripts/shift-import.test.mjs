@@ -5,11 +5,16 @@ import { importShiftFile, importConflicts, cookiePage } from "../lib/misa.mjs";
 const calls = [];
 let validate = { Success: 2, Error: 0, Total: 2, Data: [] };
 let importReply = null; // null = Success; else the whole body MISA sends back
+let mappingFails = 0;    // how many mapping calls answer "Có lỗi trong quá trình xử lý" first
 globalThis.fetch = async (url, opt) => {
   const path = new URL(url).pathname.split("/").slice(-2).join("/");
   calls.push({ path, body: typeof opt.body === "string" ? JSON.parse(opt.body) : opt.body, cookie: opt.headers?.Cookie });
   const data = path.startsWith("BaseImport/load-info") ? { FileName: "srv.xlsx" }
     : path === "BaseImport/validate" ? validate : path === "api/BaseImport" ? { ok: 1 } : { ColumnMappings: [] };
+  if (path === "BaseImport/mapping" && mappingFails > 0) {
+    mappingFails--;
+    return { status: 200, text: async () => JSON.stringify({ Success: false, UserMessage: "Có lỗi trong quá trình xử lý" }) };
+  }
   if (path === "api/BaseImport" && importReply) return { status: 200, text: async () => JSON.stringify(importReply) };
   return { status: 200, text: async () => JSON.stringify({ Success: true, Data: data }) };
 };
@@ -76,6 +81,22 @@ assert.deepEqual(calls[3].body.CustomParam, { ...calls[2].body.CustomParam, Skip
 importReply = { Success: false };
 r = await importShiftFile(page, { ...args, apply: true });
 assert.match(r.error, /HTTP 200, MISA không nói lý do: \{"Success":false\}/);
+
+// MISA's mapping hiccup: a fresh upload + mapping again, then on as normal
+importReply = null;
+calls.length = 0;
+mappingFails = 1;
+r = await importShiftFile(page, { ...args, apply: false, retryWaitsMs: [1, 1] });
+assert.deepEqual(calls.map((c) => c.path), ["BaseImport/load-info", "BaseImport/mapping", "BaseImport/load-info", "BaseImport/mapping", "BaseImport/validate"]);
+assert.equal(r.check.Success, 2);
+
+// still refusing after the retries: stops before validate, nothing imported
+calls.length = 0;
+mappingFails = 3;
+await assert.rejects(importShiftFile(page, { ...args, apply: true, retryWaitsMs: [1, 1] }), /mapping failed.*Có lỗi/);
+assert.equal(calls.filter((c) => c.path === "BaseImport/mapping").length, 3);
+assert.ok(!calls.some((c) => c.path === "BaseImport/validate" || c.path === "api/BaseImport"));
+mappingFails = 0;
 
 // blocking codes
 assert.equal(importConflicts([{ Code: "IMPORT_MIN_REST_HOURS", AdditionInfo: { MinRestHoursViolation: { Action: 1 } } }])[0].blocking, true);

@@ -573,6 +573,18 @@ const okData = (resp, step) => {
   return resp.data.Data;
 };
 
+const MAPPING_RETRY_WAITS_MS = [20_000, 30_000];
+
+const shiftImportBody = (SUB, serverFileName, captions, keepBlank) => ({
+  ImportType: 0, SheetIndex: 0, FileName: serverFileName, HeaderIndex: 5, SubsystemCode: SUB, EntityTypeName: SUB,
+  CustomParam: { CheckValidateImport: true, IsNotUpdateEmptyValue: !!keepBlank },
+  ColumnMappings: [
+    { DatabaseField: "EmployeeCode", DatabaseFieldCaption: "Mã nhân viên (*)", ImportFieldIndex: 1, ImportFieldCaption: "Mã nhân viên", ImportFields: [] },
+    { DatabaseField: "ListDate", DatabaseFieldCaption: "Danh sách ngày (*)", ImportFieldIndex: null, ImportFieldCaption: null,
+      ImportFields: captions.map((c, i) => ({ ImportFieldCaption: c, ImportFieldIndex: 6 + i })) },
+  ],
+});
+
 /**
  * Put a "Bảng phân ca tổng hợp" file through MISA's own import: upload → map →
  * validate, and only with `apply` the import itself. The file must have its
@@ -591,19 +603,21 @@ const okData = (resp, step) => {
  * SkipConflictCheck (TimeWorking page, proceedImportAfterConflict). Here they come
  * back as `conflicts`; `skipConflicts` is that second send.
  */
-export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, skipConflicts = false, beforeSend }) {
+export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, skipConflicts = false, beforeSend, retryWaitsMs = MAPPING_RETRY_WAITS_MS }) {
   const SUB = "ShiftPlanEmployee";
-  const up = okData(await uploadFile(page, `${URLS.shiftImport}/load-info?subsystemCode=${SUB}`, bytes, fileName), "upload");
-  const body = {
-    ImportType: 0, SheetIndex: 0, FileName: up.FileName, HeaderIndex: 5, SubsystemCode: SUB, EntityTypeName: SUB,
-    CustomParam: { CheckValidateImport: true, IsNotUpdateEmptyValue: !!keepBlank },
-    ColumnMappings: [
-      { DatabaseField: "EmployeeCode", DatabaseFieldCaption: "Mã nhân viên (*)", ImportFieldIndex: 1, ImportFieldCaption: "Mã nhân viên", ImportFields: [] },
-      { DatabaseField: "ListDate", DatabaseFieldCaption: "Danh sách ngày (*)", ImportFieldIndex: null, ImportFieldCaption: null,
-        ImportFields: captions.map((c, i) => ({ ImportFieldCaption: c, ImportFieldIndex: 6 + i })) },
-    ],
-  };
-  okData(await pageFetch(page, `${URLS.shiftImport}/mapping`, { method: "POST", body }), "mapping");
+  // MISA's mapping step now and then answers Success false "Có lỗi trong quá trình
+  // xử lý" for about a minute (2026-12-09, twice; a press a minute later passed).
+  // Upload + mapping write nothing, so they are simply tried again on a fresh upload.
+  let body;
+  for (let attempt = 0; ; attempt++) {
+    const up = okData(await uploadFile(page, `${URLS.shiftImport}/load-info?subsystemCode=${SUB}`, bytes, fileName), "upload");
+    body = shiftImportBody(SUB, up.FileName, captions, keepBlank);
+    const mapped = await pageFetch(page, `${URLS.shiftImport}/mapping`, { method: "POST", body });
+    if (mapped.status === 200 && mapped.data?.Success) break;
+    if (attempt >= retryWaitsMs.length) okData(mapped, "mapping");
+    log(`mapping refused (${mapped.data?.UserMessage || mapped.status}) — retry in ${retryWaitsMs[attempt] / 1000}s`);
+    await page.waitForTimeout(retryWaitsMs[attempt]);
+  }
   const check = okData(await pageFetch(page, `${URLS.shiftImport}/validate`, { method: "POST", body }), "validate");
   if (!apply || Number(check?.Error) > 0 || !Number(check?.Success)) return { check, imported: false };
   if (beforeSend) await beforeSend(check);
