@@ -160,6 +160,18 @@ ever named, which is how a warning stops being read.
   read and nothing goes. It is a plain delete, not the panel's: no tombstone, so a
   day MISA charges again is simply written back.
   `misa-fetcher/scripts/leave-withdraw.test.mjs`.
+- **A driver can retract their own đơn nghỉ** (Đơn Nghỉ tab → "Đơn nghỉ của bạn",
+  `GET|POST /api/nghi-phep/mine`, rules in `leave-retract.ts`, 2026-12-10). Leave is live
+  on filing (no approval step), so retracting switches the rows off. Only what has not
+  started: a whole day from tomorrow, a half day before its start time, a resignation
+  before it takes effect. Both accounts of a DC/PT pair are listed; consecutive whole
+  days are one request. MISA rows are shown but locked (cancel in MISA, or the sync
+  writes them back); Thay ca rows and resignation covers are never listed. A day with a
+  substitute CAN be retracted: Thay ca is reconciled and the admin Zalo message names
+  the substitute. No tombstone, on purpose: a day MISA still charges should come back.
+  If a retracted Sunday's line no longer names the person (someone claimed it), the
+  driver and điều phối are told. GET is the cached leave list on tab open, no polling.
+  `scripts/leave-retract.test.mts`.
 - **A partly-approved request can still leave rows behind** where the sync cannot
   see it (a hand-split row, a day MISA charges in another window). `DELETE /api/leave-status` removes ONE record, identified the
   way `editMasterLeaveSubs` identifies one (driver + `leave_from` + window, plus

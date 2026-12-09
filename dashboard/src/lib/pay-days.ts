@@ -74,6 +74,14 @@ function twinPairs(roster: RosterRow[]): [Account, Account][] {
   return [...byPerson.values()].filter((g) => g.pt.length === 1 && g.ft.length === 1).map((g) => [g.pt[0], g.ft[0]]);
 }
 
+/** `personAccounts` off a roster the caller already holds (`loadDrivers`, cached
+ *  in-process), so a driver screen that only needs the ids costs no extra read. */
+export function personIdsIn(session: Account, roster: readonly { driver_id: string; name: string }[]): string[] {
+  const pairs = twinPairs(roster.map((r) => ({ driver_id: r.driver_id, first_name: r.name, last_name: "" })));
+  const pair = pairs.find(([pt, ft]) => pt.driver_id === session.driver_id || ft.driver_id === session.driver_id);
+  return pair ? [pair[1].driver_id, pair[0].driver_id] : [session.driver_id];
+}
+
 /** The account whose part-time pay a signed-in driver sees: their own when it is
  *  PT, the same person's PT account when they signed in on their DC one, else
  *  null. The id comes from the caller's session, never from the request. */
