@@ -4,7 +4,7 @@
  *   npx tsx scripts/psc-wait.test.mts
  */
 import type { TimelineRoute, TimelineStop } from "../src/lib/types";
-const { pscWaits, WAIT_STOP_MINS } = await import("../src/lib/psc-wait");
+const { pscWaits, rideMins, WAIT_STOP_MINS } = await import("../src/lib/psc-wait");
 
 let failed = 0;
 function ok(label: string, cond: boolean, detail?: string) {
@@ -39,8 +39,8 @@ console.log("\nwhere the driver is and what is ahead");
   const w = pscWaits([r]).get(3)!;
   eq("from = the last stop reached", w.from, { name: "50873452 - D3 - PK An Khang", ts: "2026-12-09 10:05:00", left: true });
   eq("one stop ahead", [w.aheadCount, w.ahead], [1, ["1234 - Q1 - PK X"]]);
-  // two hops of 1.11 km × 1.3 road × 4 min/km ≈ 5.8 each, plus one stop worked.
-  ok("minutes = two hops + one stop", w.mins === Math.round(2 * 1.11 * 1.3 * 4 + WAIT_STOP_MINS), `got ${w.mins}`);
+  // two hops of ~1.11 km off our own history curve, plus one stop worked.
+  ok("minutes = two hops + one stop", w.mins === Math.round(2 * rideMins(1.112) + WAIT_STOP_MINS), `got ${w.mins} want ~${2 * rideMins(1.112) + WAIT_STOP_MINS}`);
   ok("a client pickup gets no wait", !pscWaits([r]).has(2));
 }
 
@@ -55,7 +55,7 @@ console.log("\nedge cases");
 
   const standing = route(stop(1, 1, "PK A", "c1", 0, { activityArrivedTs: "2026-12-09 10:00:00", stopStatusId: 3 }), stop(3, 1, "BRA - D010", "b10", 1));
   const s = pscWaits([standing]).get(3)!;
-  ok("still at a stop → left=false, its own work counted", s.from?.left === false && s.mins === Math.round(1.11 * 1.3 * 4 + WAIT_STOP_MINS), `got ${JSON.stringify(s)}`);
+  ok("still at a stop → left=false, its own work counted", s.from?.left === false && s.mins === Math.round(rideMins(1.112) + WAIT_STOP_MINS), `got ${JSON.stringify(s)}`);
 
   const twice = route(
     stop(1, 1, "PK A", "c1", 0, done("2026-12-09 09:00:00")),
@@ -77,6 +77,11 @@ console.log("\nedge cases");
   const proxy = { routeId: "driver_proxy", orderedStops: [stop(3, 1, "BRA - D010", "b10", 0)] };
   ok("a skipped driver (proxy) gives no wait", !pscWaits([proxy], (d) => d === "proxy").has(3));
 }
+
+console.log("\nride minutes follow our history");
+eq("the measured medians", [0.6, 1.9, 4, 7.35, 12.5].map((k) => Math.round(rideMins(k) * 10) / 10), [5, 10.8, 20.5, 31.1, 43.5]);
+ok("in between is in between", rideMins(3) > 10.8 && rideMins(3) < 20.5);
+ok("past the last point keeps climbing", rideMins(20) > 43.5);
 
 console.log("\nmerged stops (several jobs at one place)");
 {
