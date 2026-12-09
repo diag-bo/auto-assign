@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { boxOptions, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -129,7 +129,25 @@ assert.equal(unitsPerBox("Hộp 1 lọ 30 viên"), 30);
 assert.equal(unitsPerBox("Hộp 20 gói x 3g"), 20);
 assert.equal(unitsPerBox("Chai 100ml"), 1);
 assert.equal(unitsPerBox("Tuýp 15g"), 1);
-assert.equal(unitsPerBox("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), 28);
+// several box sizes: none is guessed, all are offered (12% of DAV's top 100, 2026-12-09)
+assert.equal(unitsPerBox("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), 0);
+assert.deepEqual(boxOptions("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), [28, 100]);
+assert.deepEqual(boxOptions("Hộp 03 vỉ x 10 viên, Hộp 05 vỉ x 10 viên, Hộp 10 vỉ x 10 viên"), [30, 50, 100]);
+// DAV's shorthand: the inner count belongs to every option
+assert.deepEqual(boxOptions("Hộp 3 vỉ, 10 vỉ x 10 viên"), [30, 100]);
+assert.deepEqual(boxOptions("Hộp 3 vỉ, 6 vỉ, 10 vỉ x 10 viên"), [30, 60, 100]);
+assert.deepEqual(boxOptions("Hộp 1 lọ, 10 lọ"), [1, 10]);
+// two packagings that hold the same count are one size
+assert.equal(unitsPerBox("Hộp 10 vỉ x 10 viên; Chai 100 viên"), 100);
+// real DAV spellings
+assert.equal(unitsPerBox("Hộp 03 vỉ x 10 viên"), 30);
+assert.equal(unitsPerBox("Hộp 1 vỉ  x 10 viên"), 10);
+assert.equal(unitsPerBox("Hộp 1 Lọ"), 1);
+assert.equal(unitsPerBox("Hộp 10 lọ"), 10);
+assert.equal(unitsPerBox("Hộp 1 lọ x 5ml"), 1);
+assert.equal(unitsPerBox("Hộp 1 tuýp x 10g"), 1);
+assert.equal(unitsPerBox("Hộp 10 gói"), 10);
+assert.equal(unitsPerBox("Túi PE hàn kín chứa 50g, 100g, 250g, 500g, 1kg"), 1);
 assert.equal(unitsPerBox("Đóng theo lô"), 0);
 assert.equal(unitsPerBox(""), 0);
 assert.equal(unitCostFromBox(381390, 30), 12713);

@@ -78,15 +78,16 @@ export function finalPrice(cost: string, cap: number | null): { price: number; m
 export const unitCostOf = (boxCost: string, perBox: string, autoPerBox: number) =>
   unitCostFromBox(Number(boxCost) || 0, Number(perBox) || autoPerBox);
 
-export function PriceCalc({ cost, onChange, perBox, onPerBox, autoPerBox, unit, cap }: {
+export function PriceCalc({ cost, onChange, perBox, onPerBox, boxSizes, unit, cap }: {
   cost: string;                      // one BOX, VAT included
   onChange: (cost: string) => void;
   perBox: string;                    // typed units per box; "" = autoPerBox
   onPerBox: (perBox: string) => void;
-  autoPerBox: number;                // read from the packaging, 0 = unknown
+  boxSizes: number[];                // read from the packaging (boxOptions): one = used, several = offered
   unit: string;                      // the selling unit, "viên"
   cap: number | null;                // "DAV declared" recorded in the drug's price source
 }) {
+  const autoPerBox = boxSizes.length === 1 ? boxSizes[0] : 0;
   const unitCost = unitCostOf(cost, perBox, autoPerBox);
   const r = finalPrice(unitCost ? String(unitCost) : "", cap);
   const u = unit || "đơn vị";
@@ -102,11 +103,22 @@ export function PriceCalc({ cost, onChange, perBox, onPerBox, autoPerBox, unit, 
         </label>
         <label className="w-24 text-xs font-medium text-slate-600">Số {u} / hộp
           <input className={`${field} mt-1 text-right`} inputMode="numeric" value={perBox} placeholder={autoPerBox ? String(autoPerBox) : "?"}
-            title={autoPerBox ? `Đọc từ quy cách: ${autoPerBox}. Gõ số khác để sửa.` : "Không đọc được từ quy cách — gõ số."}
+            title={autoPerBox ? `Đọc từ quy cách: ${autoPerBox}. Gõ số khác để sửa.` : boxSizes.length > 1 ? `Quy cách có nhiều loại hộp: ${boxSizes.join(", ")} — chọn hộp nhà cung cấp bán.` : "Không đọc được từ quy cách — gõ số."}
             onChange={(e) => onPerBox(digits(e.target.value))} />
         </label>
       </div>
-      {Number(cost) > 0 && !(Number(perBox) || autoPerBox) && <p className="text-xs text-amber-800">Gõ số {u} trong 1 hộp để tính giá 1 {u}.</p>}
+      {boxSizes.length > 1 && (
+        <p className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
+          Quy cách có nhiều loại hộp — hộp nhà cung cấp bán có:
+          {boxSizes.map((n) => (
+            <button key={n} type="button" onClick={() => onPerBox(String(n))} aria-pressed={Number(perBox) === n}
+              className={`rounded border px-1.5 py-0.5 tabular-nums ${Number(perBox) === n ? "border-sky-600 bg-sky-50 text-sky-800" : "border-slate-300 hover:bg-slate-50"}`}>
+              {n} {u}
+            </button>
+          ))}
+        </p>
+      )}
+      {Number(cost) > 0 && !(Number(perBox) || autoPerBox) && <p className="text-xs text-amber-800">{boxSizes.length > 1 ? "Chọn" : "Gõ"} số {u} trong 1 hộp để tính giá 1 {u}.</p>}
       <div aria-live="polite" className="rounded-md bg-slate-50 px-3 py-2.5">
         <p className="flex items-center gap-1 text-xs text-slate-600">
           Giá bán cho khách, 1 {u} <TierCard markup={r?.markup ?? null} />

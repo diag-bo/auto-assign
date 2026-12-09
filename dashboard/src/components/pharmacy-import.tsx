@@ -6,7 +6,7 @@ import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
-import type { DavItem } from "@/lib/pharmacy-drugs";
+import { boxOptions, type DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
@@ -256,6 +256,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               const unitCost = costInclVat(r);
               const price = finalPrice(String(unitCost || ""), null)?.price;
               const autoPerBox = perBox({ ...r, per_box: "" });
+              const sizes = autoPerBox ? [] : boxOptions(r.packaging);
               const p = problems[i];
               const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
@@ -274,8 +275,9 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
                   <td className="px-0.5 py-0.5">{field("packaging")}</td>
                   <td className="px-0.5 py-0.5">{field("per_box", {
-                    inputMode: "numeric", className: `${cell} text-right`, placeholder: autoPerBox ? String(autoPerBox) : "?",
-                    title: autoPerBox ? `Đọc từ quy cách: ${autoPerBox} ${r.unit || "đơn vị"} / hộp. Gõ số khác để sửa.` : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp.",
+                    inputMode: "numeric", className: `${cell} text-right`, placeholder: autoPerBox ? String(autoPerBox) : sizes.length ? sizes.join("/") : "?",
+                    title: autoPerBox ? `Đọc từ quy cách: ${autoPerBox} ${r.unit || "đơn vị"} / hộp. Gõ số khác để sửa.`
+                      : sizes.length ? `Quy cách có nhiều loại hộp (${sizes.join(", ")}) — gõ số của hộp nhà cung cấp bán.` : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp.",
                   })}</td>
                   <td className="px-0.5 py-0.5">
                     <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}

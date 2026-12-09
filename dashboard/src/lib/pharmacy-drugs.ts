@@ -178,22 +178,51 @@ export function sellingUnit(packaging: string): string {
   for (let i = words.length - 1; i >= 0; i--) if (UNITS.includes(words[i])) return words[i] === "tube" ? "tuýp" : words[i];
   return "";
 }
-/** How many selling units one box holds, from DAV's packaging: every count in the
- *  FIRST packaging listed multiplied ("Hộp 3 vỉ x 10 viên nang cứng" → 30; "Hộp 10
- *  ống x 5ml" → 10 — ml, g and mg are sizes, not counts). A pack that IS the selling
- *  unit ("Chai 100ml", "Tuýp 15g") → 1. 0 = cannot tell: a person types it. Vendors
- *  quote a price per box; the price per selling unit is that ÷ this (user, 2026-12-09). */
-export function unitsPerBox(packaging: string): number {
-  const first = part(packaging).split(/[;,\n]|\bhoặc\b/)[0] ?? "";
-  let n = 0;
-  for (const m of first.matchAll(/(\d+)\s*([a-zà-ỹđ]+)/g)) {
-    if (!UNITS.includes(m[2])) continue;
-    const k = Number(m[1]);
-    if (k > 0) n = (n || 1) * k;
+/** One packaging DAV lists, as (count, unit) pairs: "hộp 3 vỉ x 10 viên" →
+ *  [[3,"vỉ"],[10,"viên"]]. Sizes (ml, g, mg, kg, %) are not units and drop out. */
+function countTokens(piece: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (const m of piece.matchAll(/(\d+)\s*([a-zà-ỹđ]+)/g)) {
+    const unit = m[2] === "tube" ? "tuýp" : m[2];
+    if (UNITS.includes(unit) && Number(m[1]) > 0) out.push([Number(m[1]), unit]);
   }
-  if (n) return n;
-  const head = first.split(/[\s,x×()]+/).filter(Boolean)[0] ?? "";
-  return UNITS.includes(head) && sellingUnit(first) === (head === "tube" ? "tuýp" : head) ? 1 : 0;
+  return out;
+}
+
+/** Every box size DAV's packaging names, in selling units, distinct and in order.
+ *  DAV often lists several: "Hộp 3 vỉ x 10 viên; Hộp 10 vỉ x 10 viên" → [30, 100].
+ *  Its shorthand "Hộp 3 vỉ, 10 vỉ x 10 viên" means each vỉ holds 10 viên → [30, 100]:
+ *  an option that stops at an outer unit takes the rest from the last option.
+ *  A pack that IS the selling unit ("Chai 100ml", "Hộp 1 lọ") → [1]. Checked against
+ *  DAV's 100 most common packagings, 2026-12-09. */
+export function boxOptions(packaging: string): number[] {
+  const pieces = part(packaging).split(/[;,\n]|\s+hoặc\s+/).map((x) => x.trim()).filter(Boolean);
+  const tokens = pieces.map(countTokens);
+  const last = [...tokens].reverse().find((t) => t.length) ?? [];
+  const out: number[] = [];
+  pieces.forEach((piece, i) => {
+    let t = tokens[i];
+    if (t.length && t !== last) {
+      const k = last.findIndex(([, u]) => u === t[t.length - 1][1]);
+      if (k >= 0 && k < last.length - 1) t = [...t, ...last.slice(k + 1)];
+    }
+    let n = t.reduce((a, [c]) => a * c, t.length ? 1 : 0);
+    if (!n) {   // no count at all: "Chai 100ml", "Túi PE hàn kín chứa 50g" — the pack is the unit
+      const head = piece.split(/[\s,x×()]+/).filter(Boolean)[0] ?? "";
+      if (UNITS.includes(head === "tube" ? "tuýp" : head) && i === 0) n = 1;
+    }
+    if (n && !out.includes(n)) out.push(n);
+  });
+  return out;
+}
+
+/** How many selling units one box holds, from DAV's packaging; 0 = DAV names no
+ *  size or several different ones, so a person types the box the vendor sells.
+ *  Vendors quote a price per box; the price per selling unit is that ÷ this
+ *  (user, 2026-12-09). */
+export function unitsPerBox(packaging: string): number {
+  const o = boxOptions(packaging);
+  return o.length === 1 ? o[0] : 0;
 }
 
 /** Buying price of ONE selling unit from the box price; 0 when either is missing. */

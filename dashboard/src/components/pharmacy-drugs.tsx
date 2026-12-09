@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
+import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
 import { finalPrice, PriceCalc, unitCostOf } from "@/components/pharmacy-price-calc";
 import { ActiveLine, DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
@@ -499,7 +499,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 )}
                 <div className="mt-3 border-t border-slate-200 pt-2.5">
                   <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} unit={draft.unit}
-                    perBox={draft.per_box} onPerBox={(v) => set("per_box", v)} autoPerBox={unitsPerBox(draft.packaging)} />
+                    perBox={draft.per_box} onPerBox={(v) => set("per_box", v)} boxSizes={boxOptions(draft.packaging)} />
                 </div>
                 <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
                   price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />
