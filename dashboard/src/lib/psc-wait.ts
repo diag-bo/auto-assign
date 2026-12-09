@@ -40,6 +40,8 @@ const STOP_DONE = new Set([4, 5]); // completed, rejected
 export interface PscWait {
   /** The driver is at the branch now (arrived, samples not yet handed over). */
   here?: true;
+  /** When they reached it, if known (a merged stop at the branch). */
+  hereSince?: string;
   /** The last place the driver reached today, and when. Absent = not started yet. */
   from?: { name: string; ts: string; left: boolean };
   /** Minutes from `from.ts` (left) / from finishing there (still at it) to the branch. */
@@ -83,6 +85,12 @@ function legMins(a: TimelineStop, b: TimelineStop): number {
 
 const isBranch = (name: string | null | undefined) => /^\s*BRA\b/i.test(name ?? "");
 
+/** Two stops are one PLACE when they are the same customer or the same spot. Cartrack
+ *  merges several jobs at one clinic (or two requests from one branch) into one stop on
+ *  the driver's screen, but the timeline still lists each job's stop on its own. */
+const samePlace = (a: TimelineStop, b: TimelineStop) =>
+  (!!a.customerId && a.customerId === b.customerId) || (km(a, b) ?? 1) < SAME_PLACE_KM;
+
 /** One route: the wait at every branch pickup still ahead on it. */
 function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
   const work = stops.filter((s) => s?.jobId != null && !isChamCong(s));
@@ -101,15 +109,27 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
     const target = work[i];
     if (target.stopTypeId !== 1 || !isBranch(target.customerName) || isDone(target)) continue;
     if (target.jobStatusId != null && target.jobStatusId !== 4) continue;
-    if (target.activityArrivedTs) { out.set(target.jobId, { here: true, ahead: [], aheadCount: 0 }); continue; }
+    // At the branch: this stop arrived, or the last place the driver reached IS the
+    // branch — a merged stop, where they finished another job there and are on this one.
+    if (target.activityArrivedTs || (origin && samePlace(origin, target))) {
+      out.set(target.jobId, { here: true, ahead: [], aheadCount: 0, ...(originAt && origin && samePlace(origin, target) ? { hereSince: originAt } : {}) });
+      continue;
+    }
+
+    // Still working the place they last reached: another job merged into that stop is
+    // not done yet, planned before this pickup.
+    const atOrigin = !!origin && (!isDone(origin)
+      || work.slice(0, i).some((s) => !isDone(s) && samePlace(s, origin!)));
 
     // Everything planned before this pickup that is not yet worked, one visit per place.
+    // Stops at the driver's current place are that place's work (counted once, above);
+    // stops at the branch itself are the same visit as this pickup.
     const ahead: TimelineStop[] = [];
     for (let k = 0; k < i; k++) {
       const s = work[k];
-      if (isDone(s) || s === origin) continue;
+      if (isDone(s) || (origin && samePlace(s, origin)) || samePlace(s, target)) continue;
       const prev = ahead.at(-1);
-      if (prev && (prev.customerId === s.customerId || (km(prev, s) ?? 1) < SAME_PLACE_KM)) continue;
+      if (prev && samePlace(prev, s)) continue;
       ahead.push(s);
     }
     const names = ahead.map((s) => s.customerName ?? "");
@@ -120,8 +140,8 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
       let mins = 0;
       for (let k = 1; k < chain.length; k++) mins += legMins(chain[k - 1], chain[k]);
       // Each stop ahead is worked; so is the one they are standing at, if unfinished.
-      mins += ahead.length * WAIT_STOP_MINS + (isDone(origin) ? 0 : WAIT_STOP_MINS);
-      wait.from = { name: origin.customerName ?? "", ts: originAt, left: isDone(origin) };
+      mins += ahead.length * WAIT_STOP_MINS + (atOrigin ? WAIT_STOP_MINS : 0);
+      wait.from = { name: origin.customerName ?? "", ts: originAt, left: !atOrigin };
       wait.mins = Math.round(mins);
     }
     out.set(target.jobId, wait);

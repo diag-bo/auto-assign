@@ -841,7 +841,7 @@ function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
   if (wait.here) {
     return (
       <p className="mt-2.5 flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13px] font-bold text-green-800">
-        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Giao Nhận Mẫu đã đến chi nhánh
+        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Giao Nhận Mẫu đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
       </p>
     );
   }

@@ -47,7 +47,7 @@ console.log("\nwhere the driver is and what is ahead");
 console.log("\nedge cases");
 {
   const arrived = route(stop(3, 1, "BRA - D010", "b10", 0, { activityArrivedTs: "2026-12-09 10:30:00", stopStatusId: 3 }));
-  eq("driver at the branch → here", pscWaits([arrived]).get(3), { here: true, ahead: [], aheadCount: 0 });
+  eq("driver at the branch → here", pscWaits([arrived]).get(3), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-09 10:30:00" });
 
   const fresh = route(stop(9, 1, "PK Y", "c9", 0), stop(3, 1, "BRA - D010", "b10", 1));
   const w = pscWaits([fresh]).get(3)!;
@@ -76,6 +76,37 @@ console.log("\nedge cases");
 
   const proxy = { routeId: "driver_proxy", orderedStops: [stop(3, 1, "BRA - D010", "b10", 0)] };
   ok("a skipped driver (proxy) gives no wait", !pscWaits([proxy], (d) => d === "proxy").has(3));
+}
+
+console.log("\nmerged stops (several jobs at one place)");
+{
+  // Two clinic jobs merged at PK A: one finished, the other still being worked.
+  const r = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 10:00:00")),
+    stop(2, 1, "PK A", "c1", 0),
+    stop(7, 1, "PK B", "c7", 1),
+    stop(3, 1, "BRA - D010", "b10", 2),
+  );
+  const w = pscWaits([r]).get(3)!;
+  ok("still at the merged clinic → left=false", w.from?.left === false, JSON.stringify(w.from));
+  eq("the clinic's other job is not a stop ahead", w.ahead, ["PK B"]);
+
+  // Two requests from the same branch merged into one stop.
+  const two = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 10:00:00")),
+    stop(3, 1, "BRA - D010", "b10", 1),
+    stop(4, 1, "BRA - D010", "b10", 1),
+  );
+  const a = pscWaits([two]).get(3)!, b = pscWaits([two]).get(4)!;
+  ok("both requests get the same wait", JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+  eq("the branch is not ahead of itself", b.aheadCount, 0);
+
+  // Driver finished a drop-off at the branch; the branch's pickup is merged into it.
+  const atBranch = route(
+    stop(8, 2, "BRA - D010", "b10", 0, done("2026-12-09 10:10:00")),
+    stop(3, 1, "BRA - D010", "b10", 0),
+  );
+  eq("merged with a stop just done at the branch → here", pscWaits([atBranch]).get(3), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-09 10:10:00" });
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
