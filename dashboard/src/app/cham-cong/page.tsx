@@ -1579,12 +1579,15 @@ export default function ChamCongPage() {
             was clipped by the card's overflow-hidden. Stacking drops each tab's
             width to its label alone, which fits with room to spare.
 
-            A part-time driver gets a fifth tab (Thu Nhập), which is why each tab
-            carries a min-width and the row may scroll. */}
+            A part-time driver gets a fifth tab (Thu Nhập). Labels WRAP onto two
+            lines instead of staying on one: on a phone with a large system font,
+            five one-line labels ran into each other ("Chấm CôngĐơn Nghỉ").
+            Equal widths (basis-0) plus a little padding keep them apart; the row
+            still scrolls as a last resort. */}
         <div className="flex border-b border-gray-200 overflow-x-auto">
           <button
             onClick={() => setTab("cham-cong")}
-            className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "cham-cong"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1595,7 +1598,7 @@ export default function ChamCongPage() {
           </button>
           <button
             onClick={() => setTab("nghi-phep")}
-            className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "nghi-phep"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1606,7 +1609,7 @@ export default function ChamCongPage() {
           </button>
           <button
             onClick={() => setTab("nhan-viec")}
-            className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "nhan-viec"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1621,7 +1624,7 @@ export default function ChamCongPage() {
           {nvLoggedIn && showPay && (
             <button
               onClick={() => setTab("thu-nhap")}
-              className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+              className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
                 tab === "thu-nhap"
                   ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                   : "text-gray-500 hover:text-gray-700"
@@ -1634,7 +1637,7 @@ export default function ChamCongPage() {
           {nvLoggedIn && (
             <button
               onClick={() => setTab("gui-xe")}
-              className={`flex-1 min-w-[54px] shrink-0 py-2.5 text-[11px] font-semibold transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap ${
+              className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
                 tab === "gui-xe"
                   ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                   : "text-gray-500 hover:text-gray-700"
