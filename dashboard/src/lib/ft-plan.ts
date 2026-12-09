@@ -9,6 +9,8 @@
  */
 
 /** One weekday: a window, or null = day off. */
+import * as XLSX from "xlsx";
+
 export type FtDay = { start: string; end: string } | null;
 /** One version of a person's week. days[0..6] = Sunday..Saturday (getUTCDay). */
 export type FtPlan = {
@@ -173,4 +175,26 @@ export function misaExportRows(plans: FtPlan[], from: string, to: string, holida
     rows.push({ code, name: latest.full_name, unit: latest.unit, position: latest.position, labor_type: latest.labor_type, cells: days.map(misaCode) });
   }
   return { dates, rows: rows.sort((a, b) => a.code.localeCompare(b.code)) };
+}
+
+export const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+export const monthBounds = (month: string) => ({ from: `${month}-01`,
+  to: new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10) });
+
+/** MISA's "Bảng phân ca tổng hợp" for [from, to], laid out like the file MISA
+ *  exports: header on row 5, staff code in column B, dates from column G. The
+ *  MISA push (/api/ft-plan/misa) maps exactly these positions. */
+export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: string, to: string) {
+  const { dates, rows } = misaExportRows(plans, from, to, holidays);
+  const captions = dates.map(dmy);
+  const head = ["STT", "Mã nhân viên", "Họ và tên", "Đơn vị công tác", "Vị trí công việc", "Tính chất lao động", ...captions];
+  const aoa = [[], ["BẢNG PHÂN CA TỔNG HỢP"], [`Tất cả đơn vị - Từ ${dmy(from)} đến ${dmy(to)}`], [], head,
+    ...rows.map((r, i) => [i + 1, r.code, r.name, r.unit, r.position, r.labor_type, ...r.cells])];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!merges"] = [1, 2].map((r) => ({ s: { r, c: 0 }, e: { r, c: head.length - 1 } }));
+  ws["!cols"] = [{ wch: 5 }, { wch: 12 }, { wch: 24 }, { wch: 36 }, { wch: 16 }, { wch: 10 }, ...dates.map(() => ({ wch: 10 }))];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Bảng phân ca tổng hợp");
+  const f = (d: string) => `${d.slice(8, 10)}_${d.slice(5, 7)}_${d.slice(0, 4)}`;
+  return { wb, captions, rows, fileName: `Bảng phân ca tổng hợp_Tất cả đơn vị_${f(from)}-${f(to)}.xlsx` };
 }

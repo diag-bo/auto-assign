@@ -7,7 +7,7 @@ import serverChromium from "@sparticuz/chromium-min";
 const CHROMIUM_PACK = "https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.x64.tar";
 import { chromium } from "playwright-core";
 import { authenticator } from "otplib";
-import { runMisaSync, readPendingOvertime, approvePendingOvertime } from "../../../misa-fetcher/lib/run.mjs";
+import { runMisaSync, readPendingOvertime, approvePendingOvertime, pushShiftPlan, type ShiftImportCheck } from "../../../misa-fetcher/lib/run.mjs";
 import { sharedRedis } from "./redis";
 import { findLeaveConflict, loadLeaveEntriesStrict } from "./leave-config";
 import { deleteMasterLeaves, masterLeaveRows } from "./master-leave";
@@ -91,4 +91,11 @@ export async function runNativeMisa(months:string[]) {
     await new Promise((r) => setTimeout(r, 20_000));
     return run(months);
   }
+}
+
+/** Push a month of the year shift plan into MISA. Guarded by /api/ft-plan/misa —
+ *  nothing else may call this with `apply`. */
+export async function pushMisaShiftPlan(args: { bytes: Uint8Array; fileName: string; captions: string[]; keepBlank: boolean;
+  apply: boolean; month: string; beforeSend?: (check: ShiftImportCheck) => Promise<void> }) {
+  return pushShiftPlan({ ...browserOptions(), session, ...args });
 }

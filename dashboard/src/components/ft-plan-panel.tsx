@@ -10,21 +10,23 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, UserMinus, X } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, Upload, UserMinus, X } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, FINDING_TEXT, fmtDay, groupByWeek, misaExportRows, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, FINDING_TEXT, fmtDay, groupByWeek, dmy, misaWorkbook, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
 import { PatternTimeSelect } from "./pattern-time-select";
 
 type FtDriver = { driver_id: string; employee_code: string; name: string };
 type Check = { checked_at: string; range_from: string; range_to: string; findings: FtFinding[] };
+type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
+  errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null; findings: FtFinding[] | null };
+
 type Data = { plans: FtPlan[]; drivers: FtDriver[]; holidays: { date: string; name: string }[]; check: Check | null };
 
 const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
-const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 const input = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600";
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 const primary = "inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50";
@@ -57,19 +59,9 @@ export async function handOffShift(fromCode: string, to: { driver_id: string; em
   return true;
 }
 
-/** MISA's "Bảng phân ca tổng hợp" for [from, to], laid out like the file MISA exports. */
 function downloadMisaFile(plans: FtPlan[], holidays: Set<string>, from: string, to: string) {
-  const { dates, rows } = misaExportRows(plans, from, to, holidays);
-  const head = ["STT", "Mã nhân viên", "Họ và tên", "Đơn vị công tác", "Vị trí công việc", "Tính chất lao động", ...dates.map(dmy)];
-  const aoa = [[], ["BẢNG PHÂN CA TỔNG HỢP"], [`Tất cả đơn vị - Từ ${dmy(from)} đến ${dmy(to)}`], [], head,
-    ...rows.map((r, i) => [i + 1, r.code, r.name, r.unit, r.position, r.labor_type, ...r.cells])];
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!merges"] = [1, 2].map((r) => ({ s: { r, c: 0 }, e: { r, c: head.length - 1 } }));
-  ws["!cols"] = [{ wch: 5 }, { wch: 12 }, { wch: 24 }, { wch: 36 }, { wch: 16 }, { wch: 10 }, ...dates.map(() => ({ wch: 10 }))];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Bảng phân ca tổng hợp");
-  const f = (d: string) => `${d.slice(8, 10)}_${d.slice(5, 7)}_${d.slice(0, 4)}`;
-  XLSX.writeFile(wb, `Bảng phân ca tổng hợp_Tất cả đơn vị_${f(from)}-${f(to)}.xlsx`);
+  const { wb, rows, fileName } = misaWorkbook(plans, holidays, from, to);
+  XLSX.writeFile(wb, fileName);
   return rows.length;
 }
 
@@ -110,6 +102,7 @@ export function FtPlanPanel() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [push, setPush] = useState<{ busy: boolean; code: string; result: MisaPush | null; error: string | null }>({ busy: false, code: "", result: null, error: null });
   const [viewDate, setViewDate] = useState(today);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -158,10 +151,21 @@ export function FtPlanPanel() {
 
   const exportMonth = () => {
     if (!data) return;
-    const from = `${month}-01`;
-    const to = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const { from, to } = monthBounds(month);
     const n = downloadMisaFile(data.plans, holidays, from, to);
     toast.success(`Đã xuất ${n} tài xế cho tháng ${month.slice(5, 7)}/${month.slice(0, 4)}`);
+  };
+
+  const pushToMisa = async (apply: boolean) => {
+    setPush((p) => ({ ...p, busy: true, error: null, ...(apply ? {} : { result: null }) }));
+    try {
+      const r = await fetch("/api/ft-plan/misa", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(apply ? { month, apply, code: push.code } : { month }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setPush({ busy: false, code: "", result: j as MisaPush, error: null });
+      if (apply && j.imported) { toast.success(`Đã đẩy tháng ${month.slice(5, 7)}/${month.slice(0, 4)} lên MISA`); void reload(); }
+    } catch (e) { setPush((p) => ({ ...p, busy: false, error: e instanceof Error ? e.message : String(e) })); }
   };
 
   const findings = useMemo(() => data?.check?.findings ?? [], [data]);
@@ -196,9 +200,47 @@ export function FtPlanPanel() {
               <input type="month" className={`${input} ml-1`} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
             </label>
             <button className={primary} onClick={exportMonth}><Download className="h-4 w-4" />Tải file MISA</button>
+            <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
+              {push.busy && !push.code ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
+            </button>
             <span className="text-sm text-slate-600">
               {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Tháng này chưa có ngày lễ trong Ngày lễ"}
             </span>
+            {push.error && <p className="w-full text-sm text-red-700">{push.error}</p>}
+            {push.result && push.result.month === month && (
+              <div className="w-full rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900">
+                {push.result.imported ? (
+                  <p className="font-medium text-emerald-800">
+                    Đã đẩy {push.result.drivers} tài xế lên MISA.{" "}
+                    {push.result.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
+                      : push.result.findings.length ? `MISA đọc lại còn lệch ${push.result.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
+                  </p>
+                ) : push.result.import_error ? (
+                  <p className="font-medium text-red-700">MISA từ chối khi nhập: {push.result.import_error}</p>
+                ) : push.result.invalid ? (
+                  <p className="font-medium text-red-700">MISA báo {push.result.invalid}/{push.result.total} dòng lỗi — chưa đẩy gì:</p>
+                ) : (
+                  <>
+                    <p>MISA kiểm: {push.result.valid}/{push.result.total} dòng hợp lệ ({push.result.drivers} tài xế). Ô trống sẽ <b>xoá</b> ca trong MISA ngày đó.</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+                        value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
+                      <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true)}>
+                        {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Đẩy lên MISA
+                      </button>
+                    </div>
+                  </>
+                )}
+                {!!push.result.errors.length && (
+                  <ul className="mt-1 list-disc pl-5">{push.result.errors.map((e, i) => <li key={i}>{[e.code, e.row && `dòng ${e.row}`].filter(Boolean).join(" · ")} {e.message}</li>)}</ul>
+                )}
+                {!!push.result.findings?.length && (
+                  <ul className="mt-1 list-disc pl-5">{push.result.findings.slice(0, 30).map((f, i) => (
+                    <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {FINDING_TEXT[f.kind]}{f.plan || f.misa ? ` (lịch ${f.plan || "—"}, MISA ${f.misa || "—"})` : ""}</li>
+                  ))}</ul>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Plan vs MISA */}
