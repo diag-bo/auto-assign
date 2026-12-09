@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -23,6 +23,7 @@ import { SheetAlarmBanner } from "./sheet-alarm-banner";
 import { TatTeamPanel } from "./tat-team-panel";
 import { IdleTeamPanel } from "./idle-team-panel";
 import { ShiftGrid } from "./shift-grid";
+import { FtPlanPanel } from "./ft-plan-panel";
 import { SundayRosterPanel } from "./sunday-roster-panel";
 import { SalesTool } from "./sales-tool";
 import { DriverListPanel } from "./driver-list-panel";
@@ -46,7 +47,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -94,6 +95,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const [syncingMisa, setSyncingMisa] = useState(false);
   const [failed, setFailed] = useState<FailedJob[]>([]);
   const [sheetAlarms, setSheetAlarms] = useState<SheetAlarm[]>([]);
+  /** Lịch ca năm vs MISA, from the last MISA sync (morning-issues). */
+  const [shiftCheckCount, setShiftCheckCount] = useState(0);
   const [syncFailure, setSyncFailure] = useState<{at:string; daily:boolean; phase:string|null; misaDone:boolean; error:string} | null>(null);
   const [unfinished, setUnfinished] = useState<UnfinishedConfigRow[]>([]);
   const [gaps, setGaps] = useState<CoverageGap[]>([]);
@@ -442,6 +445,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       .then((r) => r.json())
       .then((d) => {
         setSyncFailure(d.sync_failure ?? null);
+        setShiftCheckCount(Array.isArray(d.shift_check?.findings) ? d.shift_check.findings.length : 0);
         if (!Array.isArray(d.issues) || !d.issues.length) return;
         setMetadataReport((prev) => prev ?? {matched:0, owners:0, errors:0, totalCodes:0, processed:0, nextCursor:null,
           issues:d.issues, state:"complete", morningAt:d.checked_at ?? ""});
@@ -690,7 +694,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     // honoured, so it is a tidy-up, not something to handle today.
     leave.invalid.filter((r) => !r.recovered).length;
 
-  const setupActive = ["config", "schedule", "shifts", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
+  const setupActive = ["config", "schedule", "shifts", "ftplan", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
   const investigateActive = rightTab === "live" || rightTab === "batch";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking" || rightTab === "holidays";
@@ -867,7 +871,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
           {setupActive && <nav aria-label="Master Setup" className="flex flex-wrap items-center gap-1 shrink-0">
             {([
               ["config", ClipboardList, "Config"], ["schedule", CalendarClock, "Lịch cố định"],
-              ["shifts", Clock3, "Bảng ca"], ["drivers", Contact, "Tài xế"], ["sunday", CalendarDays, "Lịch Chủ nhật"], ["locations", MapPin, "Địa điểm PSC"],
+              ["shifts", Clock3, "Bảng ca"], ["ftplan", CalendarRange, "Lịch ca năm"], ["drivers", Contact, "Tài xế"], ["sunday", CalendarDays, "Lịch Chủ nhật"], ["locations", MapPin, "Địa điểm PSC"],
               ["tpl", Truck, "3PL Mapping"], ["bots", Bot, "Bot khách hàng"], ["newcustomer", UserPlus, "Tạo Mới KH"],
             ] as const).map(([tab, Icon, label]) => <button key={tab} aria-pressed={rightTab === tab} onClick={() => setRightTab(tab)} className={tabBtn(rightTab === tab)}>
               <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> {label}
@@ -906,6 +910,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 : "Lịch ca và ngày nghỉ từ MISA chưa được cập nhật — "}
               chọn Đồng Bộ Thông Tin → MISA để chạy lại.
             </p>
+          )}
+          {shiftCheckCount > 0 && (
+            <button onClick={() => setRightTab("ftplan")} className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-relaxed text-amber-900 shrink-0 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-blue-600">
+              <span className="font-semibold">Lệch ca MISA: {shiftCheckCount} mục</span> — ca trong MISA khác Lịch ca năm. Mở Lịch ca năm để xem.
+            </button>
           )}
           <RemovedCartrackClients refreshKey={configRefreshKey} onDeleted={async()=>{await syncSettings();setConfigRefreshKey(key=>key+1);}} />
           {metadataReport && (
@@ -1061,6 +1070,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               </div>
             ) : rightTab === "shifts" ? (
               <div className="h-[72vh] min-h-0 lg:h-full"><ShiftGrid /></div>
+            ) : rightTab === "ftplan" ? (
+              <div className="h-[72vh] min-h-0 lg:h-full"><FtPlanPanel /></div>
             ) : rightTab === "sunday" ? (
               <div className="h-[72vh] lg:h-full"><SundayRosterPanel drivers={drivers} /></div>
             ) : rightTab === "pay" ? (

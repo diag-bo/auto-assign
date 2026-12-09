@@ -1,9 +1,10 @@
-import { sbDelete, sbRpc, sbSelect, sbSelectAll, sbUpsert } from "./supabase-rest";
+import { sbDelete, sbPatch, sbRpc, sbSelect, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { cartrackHistoryCutoff, vnDate } from "./time";
 import { UUID } from "./master-reconcile";
 import { employmentOf } from "./driver-label";
 import type { MasterRule } from "./master-store";
 import { checkDayWindows, cleanWindows, type DayWindow } from "./shift-day";
+import { loadHolidays } from "./holidays";
 
 export type DriverShift = {employee_code:string;full_name:string;driver_id:string|null;shift_date:string;slot:number;
  day_type:"working"|"off"|"holiday";start_time:string|null;end_time:string|null;holiday_name:string|null;
@@ -82,7 +83,8 @@ export async function applyPtPlan(driverId:unknown,date:unknown) {
  const replace=new Set(existing.filter(replaceable).map(s=>at(s.shift_date,s.slot)));
  const covered=new Set(existing.filter(s=>!replaceable(s)).map(s=>s.shift_date));
  const {expandPtPatterns}=await import("../../../misa-fetcher/lib/sheet-read.mjs");
- const planned=(expandPtPatterns(versions,{monthStart:date,monthEnd:to}) as {shift_date:string;slot:number;day_type:string;start_time:string|null;end_time:string|null}[])
+ const holidays=new Map((await loadHolidays(true)).map(h=>[h.holiday_date,h.name]));
+ const planned=(expandPtPatterns(versions,{monthStart:date,monthEnd:to},new Set(),holidays) as {shift_date:string;slot:number;day_type:string;start_time:string|null;end_time:string|null}[])
   .filter(r=>!covered.has(r.shift_date));
  // A day already holding exactly this shift is left alone, so re-applying writes nothing.
  const same=new Set(existing.filter(s=>s.source==="PT").map(s=>`${at(s.shift_date,s.slot)}|${s.day_type}|${(s.start_time??"").slice(0,5)}|${(s.end_time??"").slice(0,5)}`));
@@ -154,4 +156,36 @@ export async function writeShiftDay(driverId: unknown, date: unknown, windows: D
   try{await applyPtPlan(driverId,date);}catch(e){if(!(e instanceof Error&&e.message.startsWith("Chưa có chu kỳ")))throw e;}
  }
  return {slots};
+}
+
+/**
+ * Ngày lễ added: every PT day the weekly pattern (or MISA's "CHƯA CÓ CA"
+ * placeholder) put on that date becomes a holiday — nobody is rostered on a
+ * public holiday by default. Hand-entered days stay, which is exactly where an
+ * approved holiday sign-up lives. Full-time days are MISA's and are not touched.
+ */
+export async function markPtHoliday(date:string,name:string):Promise<number> {
+ if(!validShiftDate(date)||date<cartrackHistoryCutoff())return 0;
+ const src=`source=in.(PT,${encodeURIComponent('"CHƯA CÓ CA"')})&shift_date=eq.${date}`;
+ await sbDelete("driver_shifts",`${src}&slot=gt.1`);
+ const rows=await sbPatch<unknown>("driver_shifts",`${src}&slot=eq.1`,{day_type:"holiday",start_time:null,end_time:null,holiday_name:name||null});
+ return rows.length;
+}
+
+/** Ngày lễ removed: the PT days it blanked go back to each driver's weekly pattern.
+ *  Only rows the holiday wrote (source PT, day_type holiday) are replaced. */
+export async function restorePtDay(date:string):Promise<number> {
+ if(!validShiftDate(date)||date<cartrackHistoryCutoff())return 0;
+ const [drivers,patterns,blanked]=await Promise.all([shiftDrivers(),shiftPatterns(),
+  sbSelectAll<{employee_code:string}>("driver_shifts",`select=employee_code&source=eq.PT&day_type=eq.holiday&shift_date=eq.${date}`,"employee_code.asc")]);
+ if(!blanked.length)return 0;
+ const codes=new Set(blanked.map(r=>r.employee_code)),byId=new Map(drivers.map(d=>[d.driver_id,d]));
+ const versions=visiblePtPatterns(patterns,drivers).flatMap(p=>{const d=byId.get(p.driver_id!);return d&&codes.has(d.employee_code)?[{...p,employee_code:d.employee_code,label:d.name}]:[];});
+ const {expandPtPatterns}=await import("../../../misa-fetcher/lib/sheet-read.mjs");
+ const rows=(expandPtPatterns(versions,{monthStart:date,monthEnd:date}) as {employee_code:string;full_name:string;driver_id:string|null;shift_date:string;slot:number;day_type:string;start_time:string|null;end_time:string|null}[])
+  .map(r=>({employee_code:r.employee_code,full_name:r.full_name,driver_id:r.driver_id,shift_date:r.shift_date,slot:r.slot,day_type:r.day_type,start_time:r.start_time,end_time:r.end_time,holiday_name:null,source:"PT"}));
+ await sbDelete("driver_shifts",`source=eq.PT&day_type=eq.holiday&shift_date=eq.${date}`);
+ // Ignore conflicts: a day someone set by hand since then is never overwritten.
+ await sbUpsert("driver_shifts",rows,"employee_code,shift_date,slot",500,true);
+ return rows.length;
 }

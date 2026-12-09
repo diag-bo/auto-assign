@@ -8,6 +8,7 @@ import {
   loadDrivers,
   driversByEmployeeCode,
   loadPtPatterns,
+  loadHolidayMap,
   expandPtPatterns,
   loadSheetLeave,
   PT_PATTERN_SHEET,
@@ -156,8 +157,8 @@ export async function runMisaSync({creds,chromium,launchOptions,month,flags=[],s
       r.label = byCode.get(r.employee_code)?.label || r.full_name;
     }
 
-    const patterns = await loadPtPatterns();
-    const ptRecords = expandPtPatterns(patterns, range, rosteredInMisa);
+    const [patterns, holidays] = await Promise.all([loadPtPatterns(), loadHolidayMap()]);
+    const ptRecords = expandPtPatterns(patterns, range, rosteredInMisa, holidays);
     const ptPeople = new Set(ptRecords.map((r) => r.employee_code));
     console.log(`[run] part-time: ${patterns.length} pattern(s) → ${ptPeople.size} people, ${ptRecords.length} day rows`);
 

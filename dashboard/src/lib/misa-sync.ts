@@ -118,6 +118,9 @@ export async function runMisaSyncStep(id:number,hop=MAX_SELF_CALLS) {
       const result=await runNativeMisa(run.months);
       run.shiftRows+=result?.shiftRows??0;run.monthIndex=run.months.length;
       await Promise.all([invalidateShiftCache(),invalidateLeaveCache(),invalidateConfigCache()]);
+      // Lịch ca năm vs what MISA just returned → Cần xử lý. Never fails the sync.
+      try{const {saveMisaCheck}=await import("./ft-plan-store");await saveMisaCheck();}
+      catch(e){console.warn(`[misa] ft plan check skipped: ${e instanceof Error?e.message:e}`);}
       run.phase=run.daily?"metadata":"cache";
     }else {
       invalidateDriversCache();await Promise.all([invalidateConfigCache(),invalidateShiftCache(),invalidateLeaveCache()]);
