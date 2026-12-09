@@ -103,6 +103,41 @@ export function parseDavItems(json: any): DavItem[] {
 export const REFRESH_PAGE = 500;
 export const REFRESH_PAUSE_MS = 1500;
 
+/** A copy run that did not finish, kept in the browser so the next press goes on
+ *  from it instead of from page one (user, 2026-12-09). `next` = the first page not
+ *  yet asked for; `failed` = pages that still failed after their retries, asked again
+ *  first. No database row, no cost: it lives only in the browser that ran it. */
+export type RefreshState = { at: string; next: number; total: number; failed: number[] };
+export const REFRESH_RETRY_WAITS_MS = [3_000, 8_000];   // a page is tried 1 + 2 times
+export const REFRESH_GIVE_UP = 3;                       // this many pages failing IN A ROW = DAV is down: stop
+
+export function newRefresh(at: string): RefreshState { return { at, next: 0, total: 0, failed: [] }; }
+
+/** The run is complete only when every page was read and none is left to retry. */
+export function refreshDone(s: RefreshState): boolean {
+  return s.failed.length === 0 && s.total > 0 && s.next >= s.total;
+}
+
+/** A page that failed after its retries: remember it and move past it, unless the last
+ *  REFRESH_GIVE_UP pages in a row all failed — then DAV is down, so those pages are put
+ *  back as not-yet-asked (the run resumes at the first of them) and the run stops. */
+export function pageFailed(s: RefreshState, skip: number, streak: number): { state: RefreshState; stop: boolean } {
+  if (streak + 1 >= REFRESH_GIVE_UP) {
+    const back = skip - streak * REFRESH_PAGE;
+    return { state: { ...s, next: Math.min(s.next, back), failed: s.failed.filter((f) => f < back || f > skip) }, stop: true };
+  }
+  return { state: { ...s, next: Math.max(s.next, skip + REFRESH_PAGE), failed: [...new Set([...s.failed, skip])].sort((a, b) => a - b) }, stop: false };
+}
+
+/** Parse what the browser kept; anything malformed is treated as no saved run. */
+export function readRefreshState(raw: string | null): RefreshState | null {
+  try {
+    const s = JSON.parse(raw ?? "null");
+    if (!s || typeof s.at !== "string" || !Number.isFinite(s.next) || !Number.isFinite(s.total) || !Array.isArray(s.failed)) return null;
+    return { at: s.at, next: s.next, total: s.total, failed: s.failed.filter((f: unknown) => Number.isInteger(f) && (f as number) >= 0) };
+  } catch { return null; }
+}
+
 /** The request for one page of the WHOLE registry: no name, no number. */
 export function davPageBody(skip: number, max = REFRESH_PAGE) {
   return { KichHoat: true, skipCount: Math.max(0, Math.floor(skip)), maxResultCount: max, sorting: null, SoDangKyThuoc: {} };

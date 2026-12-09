@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -89,3 +89,35 @@ assert.equal(registryFilter("VN-17205"), "search=ilike.*vn-17205*");
 assert.equal(registryFilter("a"), "");
 
 console.log("pharmacy-drugs: ok");
+
+// ── "Cập nhật DAV" resume point (2026-12-09) ──
+{
+  const P = REFRESH_PAGE;
+  let s = { ...newRefresh("2026-12-09T00:00:00.000Z"), next: 2 * P, total: 10 * P };
+  // a lone failed page is remembered and skipped
+  let f = pageFailed(s, 2 * P, 0);
+  assert.equal(f.stop, false);
+  assert.deepEqual(f.state.failed, [2 * P]);
+  assert.equal(f.state.next, 3 * P);
+  // three in a row: DAV is down — those pages go back to "not asked", resume at the first
+  s = f.state;
+  f = pageFailed(s, 3 * P, 1); s = f.state; assert.equal(f.stop, false);
+  f = pageFailed(s, 4 * P, 2);
+  assert.equal(f.stop, true);
+  assert.equal(f.state.next, 2 * P);
+  assert.deepEqual(f.state.failed, []);
+  // an earlier, separate failure survives the roll-back
+  const t = pageFailed({ ...newRefresh("x"), next: 5 * P, total: 10 * P, failed: [P] }, 5 * P, 0).state;
+  const t3 = pageFailed(pageFailed(t, 6 * P, 1).state, 7 * P, 2);
+  assert.deepEqual(t3.state.failed, [P]);
+  assert.equal(t3.state.next, 5 * P);
+  // done = every page read and nothing to retry
+  assert.equal(refreshDone({ at: "x", next: 10 * P, total: 10 * P, failed: [] }), true);
+  assert.equal(refreshDone({ at: "x", next: 10 * P, total: 10 * P, failed: [P] }), false);
+  assert.equal(refreshDone({ at: "x", next: 0, total: 0, failed: [] }), false);
+  // what the browser kept
+  assert.equal(readRefreshState("garbage"), null);
+  assert.equal(readRefreshState(null), null);
+  assert.deepEqual(readRefreshState(JSON.stringify({ at: "x", next: 500, total: 9000, failed: [0, "a", -1] })), { at: "x", next: 500, total: 9000, failed: [0] });
+}
+console.log("refresh resume: ok");
