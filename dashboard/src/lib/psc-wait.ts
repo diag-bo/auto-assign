@@ -8,11 +8,8 @@
  *
  * FREE BY CONSTRUCTION. Computed while the day snapshot is assembled, from the payload
  * already in hand: no Cartrack call, no road-distance lookup (a billed request on a
- * cache miss), no live GPS, no extra Redis read. Legs are straight-line km between the
- * stops' own coordinates, stretched to road km and priced at the TAT rule's 4 min/km
- * (15 km/h with traffic, parking and the walk in — tat.ts). eta-sync.ts walks the same
- * route for Labcenter with billed road distances; a branch's "about 25 minutes" does
- * not need that precision, and it is shown as an estimate.
+ * cache miss), no live GPS, no extra Redis read. Cartrack gives only WHERE the driver
+ * has been and the ORDER of what is left; the minutes are OURS — see RIDE_CURVE.
  *
  * STABLE ROWS. Nothing here reads the clock: the answer is "this many minutes after the
  * driver left / reached that stop", and the phone adds its own now. So a publish that
@@ -21,15 +18,33 @@
 import { isChamCong } from "./job-filters";
 import type { TimelineRoute, TimelineStop } from "./types";
 
-/** tat.ts's MINS_PER_KM, copied rather than imported: tat.ts pulls the Redis distance
- *  cache in with it, and this runs inside every snapshot assembly. */
-const MINS_PER_KM = 4;
-/** Time to work one stop: park, hand over, paperwork (eta-sync's STOP_SERVICE_MINS). */
-export const WAIT_STOP_MINS = 5;
-/** Straight line → road. City roads run ~1.3× the crow's distance. */
-export const ROAD_FACTOR = 1.3;
-/** A hop is never quicker than this, however close the next stop is. */
-const MIN_LEG_MINS = 2;
+/** Minutes to ride a straight-line distance, from OUR OWN history — the median of
+ *  ~26,000 legs in tat_legs over the 30 days to 2026-12-09 (departed → arrived, by
+ *  straight-line km between the two stops). The user does not trust Cartrack's ETA
+ *  (2026-12-10), so none of it is used. Points: [km, minutes]; straight lines between
+ *  them, and past the last one the last slope (~2.4 min/km). Re-measure with the query
+ *  in scripts/psc-wait-calibrate.sql rather than editing by eye. */
+const RIDE_CURVE: [number, number][] = [
+  [0, 1], [0.6, 5], [1.9, 10.8], [4, 20.5], [7.35, 31.1], [12.5, 43.5],
+];
+/** A stop's own time, arrived → left: the same 30 days' median is 1.3 min (p80 5.7). */
+export const WAIT_STOP_MINS = 2;
+/** An unmappable hop: the history's median ride, rather than nothing. */
+const UNKNOWN_LEG_MINS = 11;
+
+export function rideMins(km: number): number {
+  const c = RIDE_CURVE;
+  if (km <= c[0][0]) return c[0][1];
+  for (let i = 1; i < c.length; i++) {
+    const [x1, y1] = c[i];
+    if (km <= x1) {
+      const [x0, y0] = c[i - 1];
+      return y0 + ((km - x0) / (x1 - x0)) * (y1 - y0);
+    }
+  }
+  const [xa, ya] = c[c.length - 2], [xb, yb] = c[c.length - 1];
+  return yb + (km - xb) * ((yb - ya) / (xb - xa));
+}
 /** Two stops this close are the same building: one visit, not two. */
 const SAME_PLACE_KM = 0.05;
 /** Names shown on the card; the rest is a count. */
@@ -75,12 +90,12 @@ function km(a: TimelineStop, b: TimelineStop): number | null {
   return haversineKm(a.latitude, a.longitude, b.latitude, b.longitude);
 }
 
-/** Road minutes for one hop; an unmappable stop costs a flat 4 km's worth rather than 0. */
+/** Minutes for one hop, from our history (RIDE_CURVE). */
 function legMins(a: TimelineStop, b: TimelineStop): number {
   const d = km(a, b);
-  if (d == null) return 4 * MINS_PER_KM;
+  if (d == null) return UNKNOWN_LEG_MINS;
   if (d < SAME_PLACE_KM) return 0;
-  return Math.max(MIN_LEG_MINS, d * ROAD_FACTOR * MINS_PER_KM);
+  return rideMins(d);
 }
 
 const isBranch = (name: string | null | undefined) => /^\s*BRA\b/i.test(name ?? "");
