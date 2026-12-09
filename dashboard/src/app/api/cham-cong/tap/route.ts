@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { completeJobFast, createJob, deleteJob, getJobsDetailsFast, getLiveDrivers, getStopsByLabels, isDriverUnavailableError, type Env } from "@/lib/cartrack";
 import { loadConfig, isValidDriverId } from "@/lib/config";
 import { driverJobs } from "@/lib/day-snapshot";
@@ -10,7 +10,8 @@ import { vnDate } from "@/lib/time";
 import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftBlock, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
-import { sbSelect } from "@/lib/supabase-rest";
+import { sbInsert, sbSelect } from "@/lib/supabase-rest";
+import { insertTimekeeperData, misaCheckTime, misaOpenConfigured } from "@/lib/misa-open";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { checkInSources, coverPlaceIds } from "@/lib/cham-cong-places";
 import { staffCode } from "@/lib/display-names";
@@ -40,6 +41,28 @@ const PILOT_DRIVERS = new Set([
   "8094d712-0f78-11f0-b96d-506b8d982279", // prod test driver
   "75d09538-c1ab-4aae-a547-bf61070ba06a", // F - C Nguyễn Thành Long (2026-12-07)
 ]);
+
+// Taps that also go to MISA Chấm công as a raw check-in (insert-timekeeper-data),
+// driver id → Mã nhân viên in AMIS. PILOT: a hand-kept list so only the test
+// accounts reach anyone's MISA timesheet. Off while MISA_OPEN_* is unset.
+// ponytail: going live = read roster.employee_code (or staffCode) for everyone.
+const MISA_PUSH = new Map<string, string>([
+  ["75d09538-c1ab-4aae-a547-bf61070ba06a", "DC102229"], // F - C Nguyễn Thành Long
+]);
+
+/** One punch → MISA, after the driver already has their answer. Logged either way
+ *  ("Chấm công MISA Log") so a missing punch in MISA can be traced. Never throws. */
+async function pushToMisa(p: { driverId: string; driverName: string; jobId: number; type: string; at: Date; place: string; fix: LatLng }) {
+  const code = MISA_PUSH.get(p.driverId);
+  if (!code || !misaOpenConfigured()) return;
+  const record = { CheckTime: misaCheckTime(p.at), EmployeeCode: code, Latitude: p.fix.lat, Longitude: p.fix.lon, GPSName: p.place };
+  const result = await insertTimekeeperData([record]).catch((e) => ({ ok: false, status: 0, code: null, sub_code: null, message: String(e?.message ?? e) }));
+  if (!result.ok) console.warn(`[cham-cong/tap] MISA push failed job=${p.jobId} ${JSON.stringify(result)}`);
+  await sbInsert("master_action_logs", [{
+    action: "Chấm công MISA Log", occurred_at: p.at.toISOString(), driver_id: p.driverId, job_id: p.jobId,
+    details: { "Tài xế": p.driverName, "Loại": p.type, ...record, result },
+  }]).catch((e) => console.warn(`[cham-cong/tap] MISA log failed job=${p.jobId}`, e));
+}
 
 // The depot (BRA - D000) is a Diag place drivers start from, but not a dropdown
 // branch, so it is not in DIAG_LOCATIONS.
@@ -322,6 +345,11 @@ export async function POST(req: NextRequest) {
     next.action === "create" ? timed(ms, "record", addChamCongId(today, driverId, jobId)) : null,
   ]);
   if (!done.ok) console.warn(`[cham-cong/tap] complete failed job=${jobId} status=${done.status}`);
+  // Only a completed punch counts; an open one is completed (and pushed) by the next tap.
+  if (done.ok && MISA_PUSH.has(driverId)) {
+    const punch = { driverId, driverName: a.s.driver_name, jobId, type: next.type, at: now, place: verdict.place.name, fix };
+    after(() => pushToMisa(punch));
+  }
   const at = new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });
   const what = next.type === "check-in" ? "vào ca" : "ra ca";
   return reply({

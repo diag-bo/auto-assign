@@ -53,6 +53,8 @@ LABCENTER_RECEPTIONIST_EMAIL=    # Separate receptionist account for /api/labcen
 LABCENTER_RECEPTIONIST_PASSWORD= # Password for receptionist account
 LABCENTER_WEBHOOK_SECRET=        # Bearer secret Labcenter sends to /api/labcenter/failed-jobs (closed while unset)
 SMART_RECHECK=                   # Smart re-check (lib/smart-recheck.ts): unset = LIVE, moves jobs on its own ("RECHECK chuyển" lines + 14-day list smart:recheck:log:<env>:<date>, no supervisor step); "log" = log-only, "off" = disabled
+MISA_OPEN_CLIENT_ID=             # MISA Chấm công open API "Mã kết nối": one-tap punches → MISA raw check-ins (lib/misa-open.ts); unset = off
+MISA_OPEN_SECRET=                # its "Khóa bảo mật" (x-token = Base64 HMAC-SHA256 of x-transactionid)
 MISA_CHROMIUM_PATH=              # Local dev only: a Chrome/headless-shell exe for the MISA browser (the server build is Linux-only). Unset on Vercel
 ```
 
