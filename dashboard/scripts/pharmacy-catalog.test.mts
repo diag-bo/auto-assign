@@ -35,3 +35,12 @@ assert.deepEqual(rxNamesFor(review, "Fenosup", { ingredient: "Fenofibrate", stre
 // no strength on the drug: only the name can match
 assert.deepEqual(rxNamesFor(review, "Fenosup", { ingredient: "Fenofibrate", strength: "" }), []);
 console.log("rx names: ok");
+
+// The picker's order: plainly this product, then same ingredient, then same first word.
+import { rxScore } from "../src/lib/pharmacy-rx-match.ts";
+const drug = { ingredient: "Fenofibrate", strength: "145mg" };
+assert.equal(rxScore(review[2], "Fenosup", drug), 3);           // same ingredient + strength
+assert.equal(rxScore(review[4], "Fenosup", drug), 2);           // same ingredient, 200mg
+assert.equal(rxScore({ written_key: "x", name: "Fenosup Lidose", ingredient: "", dosage: "" }, "Fenosup 160", drug), 1);
+assert.equal(rxScore(review[0], "Fenosup", drug), 0);
+console.log("rx order: ok");

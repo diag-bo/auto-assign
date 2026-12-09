@@ -1,15 +1,19 @@
 import { sbInsert, sbPatch, sbSelect, sbSelectAll } from "@/lib/supabase-rest";
-import { cleanIngredient, cleanStrength, drugKey, fold, pgInList, sameDrug, suggestForm, type DrugRow } from "@/lib/pharmacy-drugs";
+import { cleanIngredient, cleanStrength, drugKey, pgInList, sameDrug, suggestForm, type DrugRow } from "@/lib/pharmacy-drugs";
+import { rxNamesFor, type RxName } from "@/lib/pharmacy-rx-match";
+export { rxNamesFor } from "@/lib/pharmacy-rx-match";
 
 // A drug created in KiotViet from the batch table goes straight into Danh mục
 // (user, 2026-12-09): otherwise the morning sync brings its SKU in with no drug and
 // it comes back as a "Cần gắn thuốc" to-do. The drug is found by ingredient +
 // strength + form (the same duplicate rule as the one-drug form) or added, and the
 // SKU row is written now, with its drug, so the sync only refreshes it. Prescribed
-// names still waiting in "Cần gắn thuốc" that are plainly this drug are linked too
-// (user, 2026-12-09): the product's own name, or the same ingredient + strength.
+// names still waiting in "Cần gắn thuốc" are linked too (user, 2026-12-09): the ones
+// ticked in the row's "Tên kê đơn" picker, else those plainly this drug.
 
-export interface CatalogInput { ingredient?: string; strength?: string; active?: string; dosage_form?: string }
+/** rx_names: the prescribed names the person ticked in the row ("Tên kê đơn"). When
+ *  sent, exactly those are linked, none guessed; absent = the plain matches only. */
+export interface CatalogInput { ingredient?: string; strength?: string; active?: string; dosage_form?: string; rx_names?: string[] }
 export interface NewSku { id: number; code: string; name: string; unit: string; packaging: string; basePrice: number }
 
 /** What Danh mục would hold for this row: DAV's split fields, else the typed "Hoạt chất, hàm lượng". */
@@ -18,19 +22,6 @@ export function catalogFields(c: CatalogInput, forms: string[]): { ingredient: s
   const ingredient = cleanIngredient((c.ingredient ?? "").trim() || active);
   const strength = cleanStrength((c.strength ?? "").trim() || (/\d/.test(active) ? active : ""));
   return { ingredient, strength: /\d/.test(strength) ? strength : "", form: suggestForm(c.dosage_form ?? "", forms) };
-}
-
-export interface RxName { written_key: string; name: string; ingredient: string; dosage: string }
-const tight = (s: string) => fold(s).replace(/\s+/g, "");
-
-/** The prescribed names a new product answers: its own name as written, or the same
- *  ingredient AND strength (both present, spacing and accents aside). */
-export function rxNamesFor(rows: RxName[], product: string, drug: { ingredient: string; strength: string }): string[] {
-  const name = tight(product), ing = tight(drug.ingredient), str = tight(drug.strength);
-  return rows.filter((r) =>
-    (name && tight(r.name) === name) ||
-    (ing && str && tight(r.ingredient) === ing && tight(r.dosage) === str),
-  ).map((r) => r.written_key);
 }
 
 /** Never throws: the KiotViet product exists either way, and a miss here only
@@ -59,8 +50,9 @@ export async function catalogNewSku(sku: NewSku, c: CatalogInput, note: string):
       // someone's decision on an SKU already linked is left alone
       await sbPatch("pharmacy_skus", `kiotviet_id=eq.${sku.id}&drug_id=is.null`, { drug_id: drug.id });
     }
-    const review = await sbSelectAll<RxName>("pharmacy_rx_map", "select=written_key,name,ingredient,dosage&status=eq.review", "written_key");
-    const keys = rxNamesFor(review, sku.name, drug);
+    const keys = Array.isArray(c.rx_names)
+      ? c.rx_names
+      : rxNamesFor(await sbSelectAll<RxName>("pharmacy_rx_map", "select=written_key,name,ingredient,dosage&status=eq.review", "written_key"), sku.name, drug);
     const names = keys.length
       ? (await sbPatch("pharmacy_rx_map", `written_key=in.${encodeURIComponent(pgInList(keys))}&status=eq.review`, { drug_id: drug.id, status: "mapped" })).length
       : 0;

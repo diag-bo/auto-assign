@@ -8,7 +8,7 @@ import { missingPharmacySupabaseEnv } from "@/lib/supabase-rest";
 // ── /api/pharmacy/kiotviet — create a drug in KiotViet from /pharmacy ────────
 // POST {code, name, unit, base_price, reg_no, ingredient, strength, packaging,
 //       manufacturer, country, prescription, catalog?}
-// With `catalog` (the batch table: {ingredient, strength, active, dosage_form}) the
+// With `catalog` (the batch table: {ingredient, strength, active, dosage_form, rx_names}) the
 // product also goes into Danh mục, linked to its drug (lib/pharmacy-catalog.ts) —
 // also when KiotViet already had it (409), if that SKU is on no drug yet.
 // Behind the dashboard sign-in (proxy matcher /api/pharmacy/*). Reads KiotViet's
@@ -37,7 +37,12 @@ export async function POST(req: NextRequest) {
     const products = await listProducts();
     const live = products.map((p) => ({ code: p.code, name: bareName(p.name) }));
     const catalog = b.catalog && typeof b.catalog === "object" && !missingPharmacySupabaseEnv().length
-      ? Object.fromEntries(["ingredient", "strength", "active", "dosage_form"].map((k) => [k, str((b.catalog as Record<string, unknown>)[k])])) as CatalogInput
+      ? {
+        ...Object.fromEntries(["ingredient", "strength", "active", "dosage_form"].map((k) => [k, str((b.catalog as Record<string, unknown>)[k])])),
+        ...(Array.isArray((b.catalog as Record<string, unknown>).rx_names)
+          ? { rx_names: ((b.catalog as Record<string, unknown>).rx_names as unknown[]).map((k) => String(k)).filter(Boolean).slice(0, 50) }
+          : {}),
+      } as CatalogInput
       : null;
     const note = `Tạo từ Nhập thuốc mới${drug.regNo ? ` · SĐK ${drug.regNo}` : ""}`;
     const same = existingProduct(drug.name, live);
