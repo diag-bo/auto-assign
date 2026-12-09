@@ -2,11 +2,11 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Building2, ChevronDown, CircleCheck, ExternalLink, FileText, Loader2, MessagesSquare, Plus, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Building2, ChevronDown, CircleCheck, Download, ExternalLink, Eye, FileText, Link2, Loader2, MessagesSquare, Plus, Search, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
 import type { Vendor } from "@/lib/pharmacy-import";
-import { DOC_GROUPS, DOC_MAX_BYTES, DOC_SLOTS, DOC_TYPES, missingDocs, type VendorDoc } from "@/lib/pharmacy-vendor-docs";
+import { DOC_GROUPS, DOC_MAX_BYTES, DOC_SLOTS, DOC_TYPES, missingDocs, slotsOf, type VendorDoc } from "@/lib/pharmacy-vendor-docs";
 
 // /pharmacy, tab "Nhà cung cấp" (user, 2026-12-10): every vendor with its NCC code,
 // its Zalo group and the documents Procurement asks of it, in the checklist's own
@@ -33,6 +33,8 @@ export function PharmacyVendors() {
   const [vendors, setVendors] = useState<Vendor[] | null>(null);
   const [docs, setDocs] = useState<VendorDoc[]>([]);
   const [docsError, setDocsError] = useState("");
+  const [view, setView] = useState<VendorDoc | null>(null);
+  const closeView = useCallback(() => setView(null), []);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<number | null>(null);
   const [add, setAdd] = useState({ name: "", code: "", zalo: "" });
@@ -166,7 +168,7 @@ export function PharmacyVendors() {
                     <tr>
                       <td colSpan={5} className="border-t border-slate-100 bg-slate-50 px-3 py-3">
                         {docsError ? <p className="text-xs text-amber-900">Tài liệu chưa dùng được: {docsError}</p>
-                          : <DocTable vendor={v} docs={mine} onChange={setDocs} />}
+                          : <DocTable vendor={v} docs={mine} onChange={setDocs} onView={setView} />}
                       </td>
                     </tr>
                   )}
@@ -176,6 +178,7 @@ export function PharmacyVendors() {
           </tbody>
         </table>
       </div>
+      {view && <DocViewer doc={view} onClose={closeView} />}
     </div>
   );
 }
@@ -203,9 +206,9 @@ function Inline({ value, placeholder, label, className, warn, upper, allowEmpty,
 }
 
 /** The checklist for one vendor, laid out like Procurement's sheet, a file list and an upload per document. */
-function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[]; onChange: React.Dispatch<React.SetStateAction<VendorDoc[]>> }) {
+function DocTable({ vendor, docs, onChange, onView }: { vendor: Vendor; docs: VendorDoc[]; onChange: React.Dispatch<React.SetStateAction<VendorDoc[]>>; onView: (d: VendorDoc) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [sure, setSure] = useState<number | null>(null);
+  const [sure, setSure] = useState<string | null>(null);
 
   const upload = async (slot: string, files: FileList | null) => {
     if (!files?.length) return;
@@ -225,13 +228,34 @@ function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(null); }
   };
-  const remove = async (d: VendorDoc) => {
+  const slotName = (k: string) => DOC_SLOTS.find((x) => x.key === k)?.name ?? k;
+  // a file is deleted only when it covers this one item; otherwise it just leaves the item
+  const remove = async (d: VendorDoc, slot: string) => {
+    const rest = slotsOf(d).filter((k) => k !== slot);
     try {
-      await getJson(`/api/pharmacy/vendor-docs?id=${d.id}`, { method: "DELETE" });
-      onChange((ds) => ds.filter((x) => x.id !== d.id));
-      toast.success(`Đã xoá ${d.file_name}`);
+      if (rest.length) {
+        const { doc } = await getJson<{ doc: VendorDoc }>("/api/pharmacy/vendor-docs", send("PATCH", { id: d.id, slots: rest }));
+        onChange((ds) => ds.map((x) => (x.id === d.id ? doc : x)));
+        toast.success(`Đã bỏ ${d.file_name} khỏi mục này`);
+      } else {
+        await getJson(`/api/pharmacy/vendor-docs?id=${d.id}`, { method: "DELETE" });
+        onChange((ds) => ds.filter((x) => x.id !== d.id));
+        toast.success(`Đã xoá ${d.file_name}`);
+      }
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setSure(null); }
+  };
+  // one merged PDF for several items: point an uploaded file at this item too
+  const reuse = async (id: number, slot: string) => {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return;
+    setBusy(slot);
+    try {
+      const { doc } = await getJson<{ doc: VendorDoc }>("/api/pharmacy/vendor-docs", send("PATCH", { id, slots: [...slotsOf(d), slot] }));
+      onChange((ds) => ds.map((x) => (x.id === id ? doc : x)));
+      toast.success(`${d.file_name} dùng cho cả ${slotName(slot)}`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(null); }
   };
 
   return (
@@ -251,7 +275,8 @@ function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[
           const firstOfProduct = gi === 0 || DOC_GROUPS[gi - 1].product !== g.product;
           const rows = firstOfProduct ? DOC_GROUPS.slice(gi, productSpan < 0 ? undefined : gi + productSpan).reduce((n, x) => n + x.docs.length, 0) : 0;
           return g.docs.map((s, si) => {
-            const files = docs.filter((d) => d.doc_type === s.key);
+            const files = docs.filter((d) => slotsOf(d).includes(s.key));
+            const others = docs.filter((d) => !slotsOf(d).includes(s.key));
             return (
               <tr key={s.key} className="align-top">
                 {firstOfProduct && si === 0 && <td rowSpan={rows} className={`border border-slate-200 px-2 py-1.5 align-middle font-medium ${TINT[g.product] ?? ""}`}>{g.product}</td>}
@@ -260,21 +285,34 @@ function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[
                 <td className="border border-slate-200 px-2 py-1.5">{s.required ? "Bắt buộc" : "Không bắt buộc"}</td>
                 <td className="border border-slate-200 px-2 py-1">
                   <ul className="flex flex-col gap-0.5">
-                    {files.map((d) => (
-                      <li key={d.id} className="flex items-center gap-1.5">
-                        <FileText aria-hidden="true" className="size-3.5 shrink-0 text-slate-500" />
-                        <a href={`/api/pharmacy/vendor-docs/file?id=${d.id}`} target="_blank" rel="noreferrer" className="min-w-0 truncate text-sky-800 underline-offset-2 hover:underline" title={d.file_name}>{d.file_name}</a>
-                        <span className="shrink-0 text-slate-500" title={d.uploaded_by ? `Tải lên bởi ${d.uploaded_by}` : undefined}>{size(d.size_bytes)} · {day(d.uploaded_at)}</span>
-                        {sure === d.id ? (
-                          <span className="ml-auto flex shrink-0 items-center gap-1">
-                            <Button type="button" size="xs" variant="destructive" onClick={() => void remove(d)}>Xoá</Button>
-                            <Button type="button" size="xs" variant="ghost" onClick={() => setSure(null)}>Không</Button>
+                    {files.map((d) => {
+                      const shared = slotsOf(d).filter((k) => k !== s.key);
+                      const mark = `${d.id}:${s.key}`;
+                      return (
+                        <li key={d.id} className="flex items-center gap-1.5">
+                          <FileText aria-hidden="true" className="size-3.5 shrink-0 text-slate-500" />
+                          <button type="button" onClick={() => onView(d)} className="min-w-0 truncate text-left text-sky-800 underline-offset-2 hover:underline" title={`Xem ${d.file_name}`}>{d.file_name}</button>
+                          {shared.length > 0 && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-sky-50 px-1 text-[11px] text-sky-800" title={`Cùng tệp này dùng cho: ${shared.map(slotName).join("; ")}`}>
+                              <Link2 aria-hidden="true" className="size-3" />+{shared.length}
+                            </span>
+                          )}
+                          <span className="shrink-0 text-slate-500" title={d.uploaded_by ? `Tải lên bởi ${d.uploaded_by}` : undefined}>{size(d.size_bytes)} · {day(d.uploaded_at)}</span>
+                          <span className="ml-auto flex shrink-0 items-center gap-0.5">
+                            <Button type="button" size="xs" variant="ghost" aria-label={`Xem ${d.file_name}`} title="Xem" onClick={() => onView(d)}><Eye aria-hidden="true" /></Button>
+                            {sure === mark ? (
+                              <>
+                                <Button type="button" size="xs" variant="destructive" onClick={() => void remove(d, s.key)}>{shared.length ? "Bỏ khỏi mục này" : "Xoá"}</Button>
+                                <Button type="button" size="xs" variant="ghost" onClick={() => setSure(null)}>Không</Button>
+                              </>
+                            ) : (
+                              <Button type="button" size="xs" variant="ghost" aria-label={shared.length ? `Bỏ ${d.file_name} khỏi mục này` : `Xoá ${d.file_name}`}
+                                title={shared.length ? "Bỏ khỏi mục này (tệp vẫn ở các mục khác)" : "Xoá tệp"} onClick={() => setSure(mark)}><Trash2 aria-hidden="true" /></Button>
+                            )}
                           </span>
-                        ) : (
-                          <Button type="button" size="xs" variant="ghost" className="ml-auto shrink-0" aria-label={`Xoá ${d.file_name}`} onClick={() => setSure(d.id)}><Trash2 aria-hidden="true" /></Button>
-                        )}
-                      </li>
-                    ))}
+                        </li>
+                      );
+                    })}
                     <li>
                       <label className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-1 font-medium ${files.length ? "border-slate-300 text-slate-700" : s.required ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-300 text-slate-700"} hover:bg-slate-50 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-sky-500/40`}
                         title="PDF, JPG hoặc PNG, tối đa 10 MB, chọn được nhiều tệp">
@@ -284,6 +322,17 @@ function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[
                           aria-label={`Tải lên ${s.name} của ${vendor.name}`}
                           onChange={(e) => { void upload(s.key, e.target.files); e.target.value = ""; }} />
                       </label>
+                      {others.length > 0 && (
+                        <label className="ml-1.5 inline-flex items-center gap-1 text-slate-700" title="NCC gửi một PDF gộp cho nhiều mục: dùng lại tệp đã tải lên ở mục khác">
+                          <Link2 aria-hidden="true" className="size-3.5 text-slate-500" />
+                          <select className="h-7 max-w-52 rounded border border-slate-300 bg-white px-1 text-xs" value="" disabled={busy !== null}
+                            aria-label={`Dùng tệp đã có cho ${s.name}`}
+                            onChange={(e) => { if (e.target.value) void reuse(Number(e.target.value), s.key); }}>
+                            <option value="">Dùng tệp đã có…</option>
+                            {others.map((d) => <option key={d.id} value={d.id}>{d.file_name}</option>)}
+                          </select>
+                        </label>
+                      )}
                     </li>
                   </ul>
                 </td>
@@ -293,5 +342,38 @@ function DocTable({ vendor, docs, onChange }: { vendor: Vendor; docs: VendorDoc[
         })}
       </tbody>
     </table>
+  );
+}
+
+/** One document shown on the page (PDF in the browser's own viewer, or the picture), with download / new tab. */
+function DocViewer({ doc, onClose }: { doc: VendorDoc; onClose: () => void }) {
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    close.current?.focus();
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  const src = `/api/pharmacy/vendor-docs/file?id=${doc.id}`;
+  const image = /\.(jpe?g|png)$/i.test(doc.file_name);
+  return (
+    <div role="dialog" aria-modal="true" aria-label={doc.file_name} className="fixed inset-0 z-50 flex flex-col bg-slate-900/70 p-4" onClick={onClose}>
+      <div className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 text-sm">
+          <FileText aria-hidden="true" className="size-4 shrink-0 text-slate-500" />
+          <span className="min-w-0 truncate font-medium text-slate-900">{doc.file_name}</span>
+          <span className="shrink-0 text-xs text-slate-500">{size(doc.size_bytes)}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            <Button asChild type="button" size="xs" variant="ghost"><a href={`${src}&download=1`} title="Tải về"><Download aria-hidden="true" />Tải về</a></Button>
+            <Button asChild type="button" size="xs" variant="ghost"><a href={src} target="_blank" rel="noreferrer" title="Mở trong tab mới"><ExternalLink aria-hidden="true" />Tab mới</a></Button>
+            <Button ref={close} type="button" size="xs" variant="ghost" aria-label="Đóng" title="Đóng (Esc)" onClick={onClose}><X aria-hidden="true" /></Button>
+          </span>
+        </div>
+        {image
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-100"><img src={src} alt={doc.file_name} className="max-h-full max-w-full object-contain" /></div>
+          : <iframe src={src} title={doc.file_name} className="min-h-0 w-full flex-1 bg-slate-100" />}
+      </div>
+    </div>
   );
 }
