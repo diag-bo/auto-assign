@@ -130,8 +130,9 @@ export function batchName(at: Date): string {
 }
 
 /** The columns a paste fills, left to right, as the table shows them. */
-export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "vendor_id", "box_cost", "vat", "reg_no", "rx"] as const;
-export type PasteColumn = (typeof PASTE_COLUMNS)[number];
+// The vendor is no column: it is picked ONCE for the whole batch (user, 2026-12-10).
+export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "box_cost", "vat", "reg_no", "rx"] as const;
+export type PasteColumn = (typeof PASTE_COLUMNS)[number] | "vendor_id";
 
 /** Excel puts tabs between cells and newlines between rows; a quoted cell may hold
  *  a newline. Trailing empty line dropped. */
