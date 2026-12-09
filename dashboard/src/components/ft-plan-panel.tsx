@@ -23,7 +23,9 @@ type FtDriver = { driver_id: string; employee_code: string; name: string };
 type Check = { checked_at: string; range_from: string; range_to: string; findings: FtFinding[] };
 type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null;
-  conflicts?: MisaConflict[]; findings: FtFinding[] | null };
+  conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string };
+/** "2027-03" → "03/2027". */
+const monthLabel = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
 type MisaConflict = { code: string; blocking: boolean; employees: { code: string | null; name: string | null }[]; more: number; hours?: number; message?: string | null };
 
 /** What MISA's import objected to, in the words of its own popups. */
@@ -112,11 +114,14 @@ export function FtPlanPanel() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [push, setPush] = useState<{ busy: boolean; code: string; result: MisaPush | null; error: string | null }>({ busy: false, code: "", result: null, error: null });
+  // result: one entry per month of the last run; applied = that run was a real push.
+  const [push, setPush] = useState<{ busy: boolean; code: string; result: MisaPush[] | null; applied: boolean; error: string | null }>({ busy: false, code: "", result: null, applied: false, error: null });
   const [viewDate, setViewDate] = useState(today);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [edit, setEdit] = useState<Edit | null>(null);
   const [month, setMonth] = useState(() => { const d = new Date(`${today()}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1, 1); return d.toISOString().slice(0, 7); });
+  const [toMonth, setToMonth] = useState(month);
+  const lastMonth = toMonth < month ? month : toMonth;
   const [showCheck, setShowCheck] = useState(false);
 
   const reload = useCallback(async (compare = false) => {
@@ -166,17 +171,28 @@ export function FtPlanPanel() {
     toast.success(`Đã xuất ${n} tài xế cho tháng ${month.slice(5, 7)}/${month.slice(0, 4)}`);
   };
 
-  const pushToMisa = async (apply: boolean, skipConflicts = false) => {
+  /** Kiểm tra (apply false) or Đẩy for months `from`…lastMonth. A resumed push (from a
+   *  later month) keeps the months already done on screen. */
+  const pushToMisa = async (apply: boolean, skipConflicts = false, from = month) => {
     setPush((p) => ({ ...p, busy: true, error: null, ...(apply ? {} : { result: null }) }));
     try {
       const r = await fetch("/api/ft-plan/misa", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(apply ? { month, apply, code: push.code, ...(skipConflicts ? { skip_conflicts: true } : {}) } : { month }) });
+        body: JSON.stringify({ month: from, to: lastMonth, ...(apply ? { apply, code: push.code, ...(skipConflicts ? { skip_conflicts: true } : {}) } : {}) }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-      setPush({ busy: false, code: "", result: j as MisaPush, error: null });
-      if (apply && j.imported) { toast.success(`Đã đẩy tháng ${month.slice(5, 7)}/${month.slice(0, 4)} lên MISA`); void reload(); }
+      const got = (j.months ?? []) as MisaPush[];
+      setPush((p) => ({ busy: false, code: "", applied: apply, error: null,
+        result: apply && from !== month && p.result ? [...p.result.filter((x) => x.month < from), ...got] : got }));
+      const done = got.filter((x) => x.imported).map((x) => monthLabel(x.month));
+      if (apply && done.length) { toast.success(`Đã đẩy tháng ${done.join(", ")} lên MISA`); void reload(); }
     } catch (e) { setPush((p) => ({ ...p, busy: false, error: e instanceof Error ? e.message : String(e) })); }
   };
+  const results = push.result && push.result[0]?.month <= month && push.result.at(-1)!.month >= lastMonth ? push.result : null;
+  /** The month a push stopped at, and what can be done about it. */
+  const stopped = push.applied ? results?.find((x) => !x.imported) ?? null : null;
+  const canResume = stopped && (stopped.skipped ? !results!.some((x) => !x.imported && !x.skipped)
+    : !!stopped.conflicts?.length && !stopped.conflicts.some((c) => c.blocking));
+  const checkClean = !push.applied && !!results?.length && results.every((x) => !x.invalid && Number(x.valid) > 0 && !x.import_error);
 
   const findings = useMemo(() => data?.check?.findings ?? [], [data]);
   const byPerson = useMemo(() => {
@@ -184,7 +200,7 @@ export function FtPlanPanel() {
     for (const f of findings) m.set(f.employee_code, [...(m.get(f.employee_code) ?? []), f]);
     return [...m.values()];
   }, [findings]);
-  const monthHolidays = (data?.holidays ?? []).filter((h) => h.date.startsWith(month));
+  const monthHolidays = (data?.holidays ?? []).filter((h) => h.date.slice(0, 7) >= month && h.date.slice(0, 7) <= lastMonth);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
@@ -206,76 +222,88 @@ export function FtPlanPanel() {
         <>
           {/* Export for MISA */}
           <section className="flex flex-wrap items-end gap-2 rounded-md border border-slate-200 bg-slate-50 p-2">
-            <label className="text-sm text-slate-700">Tháng
+            <label className="text-sm text-slate-700">Từ tháng
               <input type="month" className={`${input} ml-1`} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
             </label>
-            <button className={primary} onClick={exportMonth}><Download className="h-4 w-4" />Tải file MISA</button>
+            <label className="text-sm text-slate-700">đến
+              <input type="month" className={`${input} ml-1`} value={lastMonth} min={month} onChange={(e) => e.target.value && setToMonth(e.target.value)} />
+            </label>
+            <button className={primary} onClick={exportMonth} title={`Tải file MISA tháng ${monthLabel(month)}`}><Download className="h-4 w-4" />Tải file MISA</button>
             <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
               {push.busy && !push.code ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
             </button>
             <span className="text-sm text-slate-600">
-              {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Tháng này chưa có ngày lễ trong Ngày lễ"}
+              {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Chưa có ngày lễ nào trong Ngày lễ cho các tháng này"}
             </span>
             {push.error && <p className="w-full text-sm text-red-700">{push.error}</p>}
-            {push.result && push.result.month === month && (
-              <div className="w-full rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900">
-                {push.result.imported ? (
-                  <p className="font-medium text-emerald-800">
-                    Đã đẩy {push.result.drivers} tài xế lên MISA.{" "}
-                    {push.result.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
-                      : push.result.findings.length ? `MISA đọc lại còn lệch ${push.result.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
-                  </p>
-                ) : push.result.conflicts?.length ? (
-                  <div className="rounded-md border border-amber-300 bg-amber-50 p-2">
-                    <p className="flex items-center gap-1.5 font-medium text-amber-900"><AlertTriangle className="h-4 w-4" />MISA chưa ghi gì. MISA cảnh báo:</p>
-                    <ul className="mt-1 list-disc pl-5">
-                      {push.result.conflicts.map((c, i) => {
-                        const names = c.employees.map((e) => e.name || e.code).filter(Boolean);
-                        const extra = c.more + Math.max(0, names.length - 12);
-                        return (
-                          <li key={i}>
-                            <b>{conflictText(c)}</b>{c.blocking ? " (MISA chặn)" : ""}
-                            {names.length > 0 && `: ${names.slice(0, 12).join(", ")}${extra ? ` và ${extra} người khác` : ""}`}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {push.result.conflicts.some((c) => c.blocking) ? (
-                      <p className="mt-1">MISA không cho nhập tiếp. Sửa lịch năm (hoặc ca trong MISA) rồi Kiểm tra lại.</p>
-                    ) : (
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <span>Giống nút &quot;Tiếp tục&quot; trên màn hình MISA:</span>
-                        <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-                          value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
-                        <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true, true)}>
-                          {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Vẫn đẩy, bỏ qua cảnh báo
-                        </button>
+            {results && (
+              <div className="w-full space-y-2 rounded-md border border-slate-300 bg-white p-2 text-sm text-slate-900">
+                {results.map((r) => (
+                  <div key={r.month}>
+                    <p className="font-semibold">Tháng {monthLabel(r.month)}</p>
+                    {r.skipped ? (
+                      <p className="text-slate-600">{r.skipped}</p>
+                    ) : r.imported ? (
+                      <p className="font-medium text-emerald-800">
+                        Đã đẩy {r.drivers} tài xế lên MISA.{" "}
+                        {r.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
+                          : r.findings.length ? `MISA đọc lại còn lệch ${r.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
+                      </p>
+                    ) : r.conflicts?.length ? (
+                      <div className="rounded-md border border-amber-300 bg-amber-50 p-2">
+                        <p className="flex items-center gap-1.5 font-medium text-amber-900"><AlertTriangle className="h-4 w-4" />MISA chưa ghi gì. MISA cảnh báo:</p>
+                        <ul className="mt-1 list-disc pl-5">
+                          {r.conflicts.map((c, i) => {
+                            const names = c.employees.map((e) => e.name || e.code).filter(Boolean);
+                            const extra = c.more + Math.max(0, names.length - 12);
+                            return (
+                              <li key={i}>
+                                <b>{conflictText(c)}</b>{c.blocking ? " (MISA chặn)" : ""}
+                                {names.length > 0 && `: ${names.slice(0, 12).join(", ")}${extra ? ` và ${extra} người khác` : ""}`}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        {r.conflicts.some((c) => c.blocking) && <p className="mt-1">MISA không cho nhập tiếp. Sửa lịch năm (hoặc ca trong MISA) rồi Kiểm tra lại.</p>}
                       </div>
+                    ) : r.import_error ? (
+                      <p className="font-medium text-red-700">MISA từ chối khi nhập: {r.import_error}</p>
+                    ) : r.invalid ? (
+                      <p className="font-medium text-red-700">MISA báo {r.invalid}/{r.total} dòng lỗi — chưa đẩy gì:</p>
+                    ) : (
+                      <p>MISA kiểm: {r.valid}/{r.total} dòng hợp lệ ({r.drivers} tài xế).</p>
+                    )}
+                    {!!r.errors.length && (
+                      <ul className="mt-1 list-disc pl-5">{r.errors.map((e, i) => <li key={i}>{[e.code, e.row && `dòng ${e.row}`].filter(Boolean).join(" · ")} {e.message}</li>)}</ul>
+                    )}
+                    {!!r.findings?.length && (
+                      <ul className="mt-1 list-disc pl-5">{r.findings.slice(0, 30).map((f, i) => (
+                        <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {FINDING_TEXT[f.kind]}{f.plan || f.misa ? ` (lịch ${f.plan || "—"}, MISA ${f.misa || "—"})` : ""}</li>
+                      ))}</ul>
                     )}
                   </div>
-                ) : push.result.import_error ? (
-                  <p className="font-medium text-red-700">MISA từ chối khi nhập: {push.result.import_error}</p>
-                ) : push.result.invalid ? (
-                  <p className="font-medium text-red-700">MISA báo {push.result.invalid}/{push.result.total} dòng lỗi — chưa đẩy gì:</p>
-                ) : (
-                  <>
-                    <p>MISA kiểm: {push.result.valid}/{push.result.total} dòng hợp lệ ({push.result.drivers} tài xế). Ô trống sẽ <b>xoá</b> ca trong MISA ngày đó.</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-                        value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
-                      <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true)}>
-                        {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Đẩy lên MISA
-                      </button>
-                    </div>
-                  </>
+                ))}
+                {checkClean && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                    <span>Ô trống sẽ <b>xoá</b> ca trong MISA ngày đó.</span>
+                    <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+                    value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
+                    <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true)}>
+                      {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                      Đẩy lên MISA{results.length > 1 ? ` (${results.length} tháng)` : ""}
+                    </button>
+                  </div>
                 )}
-                {!!push.result.errors.length && (
-                  <ul className="mt-1 list-disc pl-5">{push.result.errors.map((e, i) => <li key={i}>{[e.code, e.row && `dòng ${e.row}`].filter(Boolean).join(" · ")} {e.message}</li>)}</ul>
-                )}
-                {!!push.result.findings?.length && (
-                  <ul className="mt-1 list-disc pl-5">{push.result.findings.slice(0, 30).map((f, i) => (
-                    <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {FINDING_TEXT[f.kind]}{f.plan || f.misa ? ` (lịch ${f.plan || "—"}, MISA ${f.misa || "—"})` : ""}</li>
-                  ))}</ul>
+                {canResume && stopped && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                    <span>{stopped.skipped ? `Đẩy tiếp từ tháng ${monthLabel(stopped.month)}:` : `Tháng ${monthLabel(stopped.month)}: giống nút "Tiếp tục" trên màn hình MISA:`}</span>
+                    <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+                    value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
+                    <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true, !stopped.skipped, stopped.month)}>
+                      {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                      {stopped.skipped ? "Đẩy tiếp" : "Vẫn đẩy, bỏ qua cảnh báo"}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
