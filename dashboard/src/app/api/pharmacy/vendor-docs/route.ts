@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     const [v] = await sbSelect<{ id: number }>("pharmacy_vendors", `select=id&id=eq.${m.vendor_id}`);
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
     const path = docPath(m.vendor_id, m.doc_type, m.type);
-    const res = await pharmacyStorage("POST", `object/upload/sign/${DOC_BUCKET}/${path}`);
+    const res = await pharmacyStorage("POST", `object/upload/sign/${DOC_BUCKET}/${path}`, {});
     const { url } = await res.json() as { url?: string };
     if (!url) return err("Storage không trả link tải lên", 502);
     return NextResponse.json({ path, upload_url: `${pharmacyStorageBase()}${url}` });
