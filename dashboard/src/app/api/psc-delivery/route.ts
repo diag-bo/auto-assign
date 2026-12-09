@@ -13,6 +13,10 @@
  * login: the clients are then the REP's own for whom that PSC may hold their items
  * (salesCustomers), not the PSC's.
  *
+ * The dashboard books with `admin: 1` and the dashboard sign-in (admin_session): any
+ * PSC, and every active client that PSC may hold items for — the /sales rule
+ * (salesCustomers) without the owner filter.
+ *
  * Photos/files ride as public links in the drop-off note, uploaded through the same
  * Cartrack carrier as "Cập nhật công" (lib/cartrack-files.ts). The /qr page is open
  * to anyone with the link, so the pickup must be a known PSC and every client a real
@@ -33,6 +37,7 @@ import { uploadToCartrack, proofUploadConfigured, type UploadFile } from "@/lib/
 import { MAX_PROOF_FILES, MAX_PROOF_BYTES } from "@/lib/pay-corrections";
 import { LAB_CUSTOMER_ID } from "@/lib/job-filters";
 import { repClients, salesUser, type SalesUser } from "@/lib/sales-session";
+import { adminUser } from "@/lib/admin-session";
 import { sbSelect } from "@/lib/supabase-rest";
 
 export const runtime = "nodejs";
@@ -88,8 +93,9 @@ function directory(): Promise<Map<string, Indexed>> {
 /** /sales: the rep's own active clients whose KQ/VT may be at `psc` — the PSC is
  *  their default drop-off, the one that takes it over when it closes (servedPscs),
  *  their alternate drop-off in a config rule, or D001 for every client (supervisor,
- *  2026-11-20; the reverse of /qr's rule). Read from Supabase: no Cartrack directory. */
-async function salesCustomers(email: string, psc: string): Promise<Customer[]> {
+ *  2026-11-20; the reverse of /qr's rule). Read from Supabase: no Cartrack directory.
+ *  `email` null = the dashboard: every client, whoever owns it. */
+async function salesCustomers(email: string | null, psc: string): Promise<Customer[]> {
   let scope = "";
   if (psc !== LAB_CUSTOMER_ID) {
     const alt = await sbSelect<{ pickup_customer_id: string }>("master_rules_read",
@@ -97,22 +103,42 @@ async function salesCustomers(email: string, psc: string): Promise<Customer[]> {
     const ids = [...new Set(alt.map((r) => r.pickup_customer_id).filter((id) => UUID.test(id)))];
     scope = `&or=(default_dropoff_id.in.(${servedPscs(psc).join(",")})${ids.length ? `,customer_id.in.(${ids.join(",")})` : ""})`;
   }
-  const rows = await repClients<{ customer_name: string | null; address_line_1: string | null }>(email, `is_active=eq.true${scope}`,
-    "customer_id,client_code,customer_name:cartrack->>customer_name,address_line_1:cartrack->>address_line_1");
+  const select = "customer_id,client_code,customer_name:cartrack->>customer_name,address_line_1:cartrack->>address_line_1";
+  type Row = { customer_id: string; customer_name: string | null; address_line_1: string | null };
+  const rows: Row[] = email == null
+    ? await sbSelect<Row>("master_clients_read", `select=${select}&is_active=eq.true${scope}&limit=5000`)
+    : await repClients<{ customer_name: string | null; address_line_1: string | null }>(email, `is_active=eq.true${scope}`, select);
   return rows.filter((r) => r.customer_name).map((r) => ({ customer_id: r.customer_id, customer_name: codeLabel(r.customer_name!), address_line_1: r.address_line_1 }));
 }
 
 /** The sales login when the request is in sales mode; null for /qr; "denied" for sales
- *  mode without a login. The mode is explicit so a rep's cookie never changes /qr. */
-function salesMode(req: NextRequest, flag: unknown): SalesUser | null | "denied" {
+ *  mode without a login. The mode is explicit so a rep's cookie never changes /qr.
+ *  Admin mode (the dashboard) is the same with the dashboard sign-in; its `admin` flag
+ *  tells the client list to take every owner's clients. */
+type Booker = SalesUser & { admin?: true };
+function salesMode(req: NextRequest, flag: unknown, adminFlag?: unknown): Booker | null | "denied" {
+  if (adminFlag) { const u = adminUser(req); return u ? { ...u, admin: true } : "denied"; }
   if (!flag) return null;
   return salesUser(req) ?? "denied";
 }
 
+// Admin search reads every client the PSC may serve (~2,300 for D001) on each typed
+// query; five minutes per instance keeps a search session to one Supabase read.
+const adminScope = new Map<string, { at: number; rows: Customer[] }>();
+const ADMIN_TTL_MS = 5 * 60_000;
+async function bookerCustomers(rep: Booker, psc: string): Promise<Customer[]> {
+  if (!rep.admin) return salesCustomers(rep.email, psc);
+  const hit = adminScope.get(psc);
+  if (hit && Date.now() - hit.at < ADMIN_TTL_MS) return hit.rows;
+  const rows = await salesCustomers(null, psc);
+  adminScope.set(psc, { at: Date.now(), rows });
+  return rows;
+}
+
 export async function GET(req: NextRequest) {
-  // ?pscs=1 (sales) → every PSC's address, for the /sales KQ/VT picker.
+  // ?pscs=1 (sales or dashboard) → every PSC's address, for the KQ/VT PSC picker.
   if (req.nextUrl.searchParams.has("pscs")) {
-    if (!salesUser(req)) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
+    if (!salesUser(req) && !adminUser(req)) return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
     const ids = [...new Set(PSC_ROUTES.map((r) => r.pickup))];
     try {
       const rows = await sbSelect<{ customer_id: string; address: string | null }>("master_clients_read",
@@ -138,11 +164,11 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams.get("q") ?? "";
   const psc = req.nextUrl.searchParams.get("psc") ?? "";
   if (!PSC_ROUTES.some((r) => r.pickup === psc)) return NextResponse.json({ error: "Chi nhánh không hợp lệ." }, { status: 400 });
-  const rep = salesMode(req, req.nextUrl.searchParams.get("sales"));
+  const rep = salesMode(req, req.nextUrl.searchParams.get("sales"), req.nextUrl.searchParams.get("admin"));
   if (rep === "denied") return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   if (q.trim().length < 3) return NextResponse.json({ customers: [] });
   try {
-    if (rep) return NextResponse.json({ customers: rankCustomers((await salesCustomers(rep.email, psc)).map(indexCustomer), q) });
+    if (rep) return NextResponse.json({ customers: rankCustomers((await bookerCustomers(rep, psc)).map(indexCustomer), q) });
     const [rows, mine] = await Promise.all([directory(), pscClients(psc)]);
     return NextResponse.json({ customers: rankCustomers([...rows.values()].filter((c) => mine.has(c.customer_id)), q) });
   } catch (e) {
@@ -193,16 +219,18 @@ export async function POST(req: NextRequest) {
   if (deliveries.some((d) => !UUID.test(d.customer_id))) {
     return NextResponse.json({ error: "Khách hàng không hợp lệ." }, { status: 400 });
   }
-  const rep = salesMode(req, body?.sales);
+  const rep = salesMode(req, body?.sales, body?.admin);
   if (rep === "denied") return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   // Only the PSC's own clients (supervisor, 2026-11-03); the search shows no others.
   // From /sales: the rep's own clients for whom this PSC is allowed (salesCustomers).
   const mine = rep
-    ? await salesCustomers(rep.email, route.pickup).then((l) => new Set(l.map((c) => c.customer_id))).catch(() => null)
+    ? await (rep.admin ? salesCustomers(null, route.pickup) : salesCustomers(rep.email, route.pickup)).then((l) => new Set(l.map((c) => c.customer_id))).catch(() => null)
     : await pscClients(route.pickup).catch(() => null);
   if (!mine) return NextResponse.json({ error: "Không kiểm tra được khách hàng. Thử lại sau." }, { status: 502 });
   if (deliveries.some((d) => !mine.has(d.customer_id))) {
-    return NextResponse.json({ error: rep
+    return NextResponse.json({ error: rep?.admin
+      ? "Khách hàng này không nhận KQ/VT từ chi nhánh này."
+      : rep
       ? "Chỉ đặt được cho khách hàng của bạn nhận KQ/VT từ chi nhánh này."
       : "Chỉ đặt được cho khách hàng có điểm giao mặc định là chi nhánh này." }, { status: 400 });
   }
@@ -220,7 +248,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Không gửi được yêu cầu. Thử lại sau." }, { status: 502 });
   }
 
-  const psc = shortCode(route.psc_pickup) + (rep ? ` (Sales ${rep.name || rep.email})` : "");
+  const psc = shortCode(route.psc_pickup) + (rep ? ` (${rep.admin ? "Điều phối" : "Sales"} ${rep.name || rep.email})` : "");
   const failed = (who: string, why: string) =>
     pushRunLog([{ ts: vnTimestamp(), level: "ERROR", msg: `Giao KQ/VT FAILED - ${why} | ${psc} → ${who}` }]).catch(() => {});
 

@@ -123,6 +123,9 @@ assert.equal(bookedStatus("b1", { state: "giao", job: 9 }, []).tone, "done");
 assert.equal(bookedStatus("b1", { state: "huy" }, []).status, "Chuyến lấy đã bị huỷ");
 assert.equal(bookedStatus("b1", null, []).status, "Đang cập nhật");
 assert.equal(bookedStatus("b1", null, [tagged({ job_id: 5, collector_name: "An" })]).status, "Chờ An lấy tại D030");
+// The PSC reads the person, never Cartrack's "F - C - DC… " label.
+assert.equal(bookedStatus("b1", null, [tagged({ job_id: 5, collector_name: "F - C - DC100320 Lý Chánh Hùng" })]).status, "Chờ Lý Chánh Hùng lấy tại D030");
+assert.equal(bookedStatus("b1", { state: "toi", who: "P - P - PT100074 Võ Văn Tân" }, []).status, "Đã giao tận nơi — Võ Văn Tân");
 assert.equal(bookedStatus("b1", null, [tagged({ job_id: 5, holder: "H", holder_name: "An" })]).tone, "move");
 assert.deepEqual(bookedStatus("b1", null, [tagged({ job_id: -1, at: D001, hops: [D007, D014] })]), { status: "Chờ chuyến về D007 tại D001", tone: "wait", job: null });
 assert.deepEqual(bookedStatus("b1", null, [tagged({ job_id: -1, at: D001, hops: [D007, D014], leg_job: 77 })]), { status: "Đang trên chuyến về D007", tone: "move", job: 77 });
@@ -176,7 +179,7 @@ assert.equal(await isNear({ lat: 10.775, lon: 106.673 }, null), false);
   // Only collecting AT the PSC (a pickup there) is not "ended up" there.
   assert.equal(smartCollector(e, [pickupH, done(21, "H", [[1, "PSC", "09:59"]])], now), null);
   // The waiting status on /qr.
-  assert.match(bookedStatus("b1", null, [tagged({ job_id: 5, smart: true })]).status, /Chờ tài xế đi lấy mẫu tại khách ghé D030/);
+  assert.match(bookedStatus("b1", null, [tagged({ job_id: 5, smart: true })]).status, /Chờ tài xế của khách ghé D030 lấy/);
 }
 
 // AIH (KQVT_VIA): booked at D001, planned to D019 → rides the D001 → D019 return first.

@@ -52,6 +52,7 @@ import { PSC_TABLE } from "./psc-closing";
 import { shortCode } from "./psc-dup";
 import { returnRideable, shiftMappingsForPsc, subToCoveredDriver } from "./return-trips";
 import { sbSelect } from "./supabase-rest";
+import { driverDisplayName } from "./display-names";
 import { parseVnTimestamp, vnDate, vnHoursMinutes, vnMinutesSinceMidnight, vnTimestamp } from "./time";
 import type { Config, FailedJob, Job, LogLevel, TimelineStop } from "./types";
 import type { LeaveEntry } from "./leave-config";
@@ -372,12 +373,16 @@ async function removeStopTodo(jobId: number, customerId: string, description: st
 }
 
 /** One booking's state in words for the PSC: its ending, else where it is on the list. */
+/** A driver as a PSC reads them: "F - C - DC100320 Lý Chánh Hùng" → "Lý Chánh Hùng".
+ *  Applied when SHOWN, so entries saved with the raw Cartrack label read right too. */
+const person = (name: string | null | undefined, fallback: string) => driverDisplayName(name) || fallback;
+
 export function bookedStatus(bid: string, ending: Ending | null, entries: KqvtEntry[]): Pick<BookedView, "status" | "tone" | "job"> {
-  if (ending?.state === "giao") return { status: "Đã giao kèm chuyến lấy mẫu tại khách", tone: "done", job: ending.job ?? null };
+  if (ending?.state === "giao") return { status: "Đã giao cho khách", tone: "done", job: ending.job ?? null };
   if (ending?.state === "huy") return { status: "Chuyến lấy đã bị huỷ", tone: "off", job: ending.job ?? null };
   if (ending?.state === "xong") return { status: "Điều phối đã xử lý", tone: "done", job: ending.job ?? null };
   if (ending?.state === "psc") return { status: "Đã huỷ", tone: "off", job: null };
-  if (ending?.state === "toi") return { status: `Đã giao tận nơi${ending.who ? ` — ${ending.who}` : ""}`, tone: "done", job: ending.job ?? null };
+  if (ending?.state === "toi") return { status: `Đã giao tận nơi${ending.who ? ` — ${person(ending.who, "")}` : ""}`, tone: "done", job: ending.job ?? null };
   const e = entries.find((x) => x.items.some((i) => i.bid === bid));
   if (!e) return { status: "Đang cập nhật", tone: "wait", job: null };
   if (e.job_id < 0) {
@@ -387,12 +392,12 @@ export function bookedStatus(bid: string, ending: Ending | null, entries: KqvtEn
     return { status: `Đã tới ${e.psc_name}, đang tạo chuyến lấy`, tone: "move", job: null };
   }
   if (e.direct) {
-    if (e.collected_ms) return { status: `${e.collector_name ?? "Tài xế"} đang giao tận nơi`, tone: "move", job: e.job_id };
-    return { status: `Giao trực tiếp — ${e.collector ? `${e.collector_name ?? "tài xế"}, chưa lấy` : "chờ điều phối"}`, tone: "wait", job: e.job_id };
+    if (e.collected_ms) return { status: `${person(e.collector_name, "Tài xế")} đang giao tận nơi`, tone: "move", job: e.job_id };
+    return { status: `Giao trực tiếp — ${e.collector ? `${person(e.collector_name, "tài xế")}, chưa lấy` : "chờ điều phối"}`, tone: "wait", job: e.job_id };
   }
-  if (e.holder) return { status: `${e.holder_name ?? "Tài xế"} đã lấy, sẽ giao kèm chuyến lấy mẫu tại khách`, tone: "move", job: e.job_id };
-  if (!e.collector && !e.collector_name) return { status: `Chờ tài xế đi lấy mẫu tại khách ghé ${e.psc_name}`, tone: "wait", job: e.job_id };
-  return { status: `Chờ ${e.collector_name ?? "điều phối"} lấy tại ${e.psc_name}`, tone: "wait", job: e.job_id };
+  if (e.holder) return { status: `${person(e.holder_name, "Tài xế")} đã lấy, sẽ giao kèm khi tới khách`, tone: "move", job: e.job_id };
+  if (!e.collector && !e.collector_name) return { status: `Chờ tài xế của khách ghé ${e.psc_name} lấy`, tone: "wait", job: e.job_id };
+  return { status: `Chờ ${person(e.collector_name, "điều phối")} lấy tại ${e.psc_name}`, tone: "wait", job: e.job_id };
 }
 
 /** The collect to-do / hand-over to-do text for one booking. */
@@ -946,7 +951,7 @@ export async function kqvtCycle(
         customer: `${e.psc_name} → ${e.client_name}`,
         reason: "KQVT_WAITING",
         detail: e.holder
-          ? `${e.holder_name ?? "Tài xế"} đang giữ ${itemsText(e.items)}, chưa có chuyến lấy mẫu tại khách để giao kèm`
+          ? `${person(e.holder_name, "Tài xế")} đang giữ ${itemsText(e.items)}, chưa có chuyến lấy mẫu tại khách để giao kèm`
           : e.job_id < 0
             ? e.leg_job
               ? `${itemsText(e.items)} đang trên chuyến về ${e.leg_job} tới ${pscName(e.hops![0])}`
