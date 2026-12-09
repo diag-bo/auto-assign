@@ -4,7 +4,8 @@
  * once a day is sealed, so today has no TAT yet.
  *
  * &driver=<uuid> instead returns that driver's legs for the day — the detail
- * behind a row of the per-driver table, fetched on click.
+ * behind a row of the per-driver table, fetched on click. &driver=all returns
+ * every driver's legs, for the per-leg CSV: one read, on the export click only.
  *
  * Same no-auth posture as /api/tat/team (the dashboard has none).
  *
@@ -41,6 +42,16 @@ export async function GET(req: NextRequest) {
   }
 
   const driver = sp.get("driver");
+  if (driver === "all") {
+    try {
+      const legs = await sbSelectAll<Record<string, unknown>>(
+        "tat_legs", `select=driver_id,driver_name,${LEG_COLS}&trip_date=eq.${date}`, "driver_id.asc,seq.asc");
+      return NextResponse.json({ ok: true, date, legs });
+    } catch (e) {
+      console.error("[tat/daily] all legs:", e instanceof Error ? e.message : e);
+      return NextResponse.json({ ok: false, error: "Không tải được các chặng." }, { status: 502 });
+    }
+  }
   if (driver != null) {
     if (!UUID.test(driver)) return NextResponse.json({ ok: false, error: "driver không hợp lệ" }, { status: 400 });
     try {

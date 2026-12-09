@@ -14,11 +14,13 @@
  * The per-driver table can be searched by name or staff code, sorted by any
  * count, narrowed to one Job_id (the drivers who rode it, and in their legs only
  * the legs that leave or reach that job's stops), and downloaded as CSV. All of
- * that runs in the browser on the response already loaded: no extra request.
+ * that runs in the browser on the response already loaded. The CSV has a row per
+ * leg (the drivers and Job_id on screen); it reads the day's legs once, on the
+ * click, and reuses them for later clicks on the same day.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, ArrowDown, ArrowUp, ArrowUpDown, X } from "lucide-react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X } from "lucide-react";
 import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
@@ -135,6 +137,16 @@ function verdictText(l: Leg): string {
   return l.long_gap ? "Trễ (lâu)" : "Trễ";
 }
 
+const LEG_HEAD = ["Ngày", "Mã NV", "Tài xế", "Loại", "Chặng", "Từ", "Đến", "Job_id đi", "Job_id đến", "Rời", "Tới", "Km",
+  "Thực tế (phút)", "Chờ chuyến (phút)", "Mục tiêu (phút)", "Quy tắc km (phút)", "Bản đồ (phút)", "Kết quả"];
+/** One CSV row per leg, the same columns in the per-driver and the whole-table export. */
+function legRow(date: string, driverName: string, l: Leg): unknown[] {
+  const { code, name } = splitDriverName(driverName);
+  return [dmy(date), code ?? "", name, groupOf(driverName) ?? "", l.seq, l.from_name, l.to_name, l.from_job_id, l.to_job_id,
+    l.departed_ts ? hm(l.departed_ts) : "", l.arrived_ts ? hm(l.arrived_ts) : "", l.distance_km, l.tat_mins, l.idle_mins || "",
+    l.benchmark_mins, l.target_mins, l.eta_mins, verdictText(l)];
+}
+
 /** A Job_id on a leg: tap it to show only that job's legs, tap again to show all. */
 function JobChip({ id, active, onPick }: { id: number | null; active: boolean; onPick: (id: number | null) => void }) {
   if (id == null) return <span className="text-slate-300">—</span>;
@@ -167,13 +179,9 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
   if (!legs) return <div className="flex justify-center py-3 text-slate-400"><Loader2 className="size-4 animate-spin" /></div>;
   const shown = job == null ? legs : legs.filter((l) => l.from_job_id === job || l.to_job_id === job);
   const exportLegs = () => {
-    const { code, name } = splitDriverName(driverName);
+    const { code } = splitDriverName(driverName);
     downloadCsv(`chang-${code ?? driverId.slice(0, 8)}-${date}${job != null ? `-job${job}` : ""}.csv`,
-      ["Ngày", "Mã NV", "Tài xế", "Chặng", "Từ", "Đến", "Job_id đi", "Job_id đến", "Rời", "Tới", "Km",
-        "Thực tế (phút)", "Chờ chuyến (phút)", "Mục tiêu (phút)", "Quy tắc km (phút)", "Bản đồ (phút)", "Kết quả"],
-      shown.map((l) => [dmy(date), code ?? "", name, l.seq, l.from_name, l.to_name, l.from_job_id, l.to_job_id,
-        l.departed_ts ? hm(l.departed_ts) : "", l.arrived_ts ? hm(l.arrived_ts) : "", l.distance_km, l.tat_mins, l.idle_mins || "",
-        l.benchmark_mins, l.target_mins, l.eta_mins, verdictText(l)]));
+      LEG_HEAD, shown.map((l) => legRow(date, driverName, l)));
   };
   return (
     <>
@@ -307,6 +315,37 @@ export function TatDailyPanel() {
   // One driver rode the Job_id typed in: open their legs straight away.
   const only = job != null && drivers.length === 1 ? drivers[0].driver_id : null;
   useEffect(() => { if (only) setOpenDriver(only); }, [only]);
+  // The day's legs for the per-leg CSV: read on the first click, kept for the day.
+  const [allLegs, setAllLegs] = useState<{ date: string; legs: (Leg & { driver_id: string })[] } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportErr, setExportErr] = useState<string | null>(null);
+  const exportLegs = async () => {
+    if (!data) return;
+    setExportErr(null);
+    let legs = allLegs?.date === data.date ? allLegs.legs : null;
+    if (!legs) {
+      setExporting(true);
+      try {
+        const j = await (await fetch(`/api/tat/daily?date=${data.date}&driver=all`)).json();
+        if (!j.ok) { setExportErr(j.error ?? "Không tải được các chặng."); return; }
+        legs = j.legs as (Leg & { driver_id: string })[];
+        setAllLegs({ date: data.date, legs });
+      } catch {
+        setExportErr("Không kết nối được máy chủ.");
+        return;
+      } finally {
+        setExporting(false);
+      }
+    }
+    // The drivers on screen, in the table's order; with a Job_id, only that job's legs.
+    const by = new Map<string, (Leg & { driver_id: string })[]>();
+    for (const l of legs) {
+      if (job != null && l.from_job_id !== job && l.to_job_id !== job) continue;
+      by.set(l.driver_id, [...(by.get(l.driver_id) ?? []), l]);
+    }
+    const rows = drivers.flatMap((d) => (by.get(d.driver_id) ?? []).sort((a, b) => a.seq - b.seq).map((l) => legRow(data.date, d.driver_name, l)));
+    downloadCsv(`hieu-suat-chang-${data.date}${job != null ? `-job${job}` : ""}.csv`, LEG_HEAD, rows);
+  };
   const exportDrivers = () => {
     if (!data) return;
     downloadCsv(`hieu-suat-tai-xe-${data.date}${job != null ? `-job${job}` : ""}.csv`,
@@ -374,10 +413,15 @@ export function TatDailyPanel() {
                         </button>
                       )}
                     </div>
-                    <button onClick={exportDrivers} disabled={!drivers.length} title="Tải bảng tài xế đang xem (CSV)"
+                    <button onClick={exportLegs} disabled={!drivers.length || exporting} title="Tải từng chặng của các tài xế đang xem (CSV)"
                       className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40">
-                      <Download className="size-4" aria-hidden="true" /> CSV
+                      {exporting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Download className="size-4" aria-hidden="true" />} CSV chặng
                     </button>
+                    <button onClick={exportDrivers} disabled={!drivers.length} title="Tải bảng tổng hợp theo tài xế (CSV)"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+                      <Sheet className="size-4" aria-hidden="true" /> Tổng hợp
+                    </button>
+                    {exportErr && <p role="alert" className="basis-full text-xs text-red-600">{exportErr}</p>}
                   </div>
                   <table className="w-full text-sm">
                     <thead className={head}>
