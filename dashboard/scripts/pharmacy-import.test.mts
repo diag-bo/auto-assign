@@ -63,7 +63,7 @@ console.log("pharmacy-import: ok");
 {
   const dav = (reg_no: string, product: string) => ({ reg_no, product, ingredient: "Fenofibrat", strength: "200mg", active: "Fenofibrate 200mg",
     dosage_form: "Viên nang", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "", company: "Recipharm", country: "France", expires: null, expired: false });
-  const old = { ...emptyRow(), name: "Old", code: "OLD-001", reg_no: "VN-1", vendor_id: 2, box_cost: "12000", per_box: "4", vat: "8", rx: true, unit: "ống", active: "X 1mg" };
+  const old = { ...emptyRow(), name: "Old", code: "OLD-001", reg_no: "VN-1", vendor_id: 2, box_cost: "12000", per_box: "4", vat: "8", rx: false, unit: "ống", active: "X 1mg" };
   const other = pickIntoRow(old, dav("VN-2", "Lipanthyl"));
   assert.equal(other.name, "Lipanthyl");
   assert.equal(other.code, "");          // refilled from the new name by the table
@@ -71,7 +71,7 @@ console.log("pharmacy-import: ok");
   assert.equal(other.box_cost, "");
   assert.equal(other.per_box, "");
   assert.equal(other.vat, "5");
-  assert.equal(other.rx, false);
+  assert.equal(other.rx, true);           // back to the default: kê đơn
   assert.equal(other.unit, "viên");
   assert.equal(other.active, "Fenofibrate 200mg");
   // the same registration again keeps what was typed

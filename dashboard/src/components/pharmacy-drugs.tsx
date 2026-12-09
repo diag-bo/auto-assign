@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Copy, ExternalLink, Link2, Loader2, LogOut, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Ban, Barcode, BookmarkPlus, BookOpen, Calculator, ClipboardList, Copy, ExternalLink, Globe, Info, Link2, Loader2, LogOut, PackagePlus, Pill, Plus, RefreshCw, RotateCcw, Search, Stethoscope, Store, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, packFor, packOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
@@ -18,11 +18,11 @@ import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drug
 
 // Four jobs, one tab each, named for the job rather than the data.
 type Tab = "nhap" | "mot" | "gan" | "danh-muc";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "nhap", label: "Nhập thuốc mới" },
-  { id: "mot", label: "Tính giá · tạo 1 thuốc" },
-  { id: "gan", label: "Cần gắn thuốc" },
-  { id: "danh-muc", label: "Danh mục" },
+const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
+  { id: "nhap", label: "Nhập thuốc mới", icon: PackagePlus },
+  { id: "mot", label: "Tính giá · tạo 1 thuốc", icon: Calculator },
+  { id: "gan", label: "Cần gắn thuốc", icon: Link2 },
+  { id: "danh-muc", label: "Danh mục", icon: BookOpen },
 ];
 const tabFromHash = (h: string): Tab =>
   h === "#mot" || h === "#add-drug" ? "mot" : h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : "nhap";
@@ -70,7 +70,8 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Gắn vào thuốc có
   const hits = useMemo(() => (q.trim() ? drugs.filter((d) => matchesDrug(d, q)).slice(0, 8) : []), [drugs, q]);
   return (
     <div className="relative w-full min-w-48">
-      <input className={input} value={q} placeholder={placeholder} disabled={busy} aria-label={placeholder}
+      <Link2 aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-slate-400" />
+      <input className={`${input} pl-8`} value={q} placeholder={placeholder} disabled={busy} aria-label={placeholder}
         onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)} />
       {open && q.trim() && (
@@ -94,7 +95,7 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Gắn vào thuốc có
 /** Everything KiotViet's "Thêm hàng hóa" form asks for, each ready to copy, in the
  *  order the form shows them. Blank where we have nothing; nothing here is saved. */
 function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string; price: number | null; exists: boolean }) {
-  const [rx, setRx] = useState(false);
+  const [rx, setRx] = useState(true);   // kê đơn by default (user, 2026-12-09)
   const [stage, setStage] = useState<"idle" | "confirm" | "busy">("idle");
   const [made, setMade] = useState<{ code: string; name: string; basePrice: number } | null>(null);
   const [fail, setFail] = useState("");
@@ -136,7 +137,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
   return (
     <div className="mt-3 border-t border-slate-200 pt-2">
       <p className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
-        Điền tay vào KiotViet, hoặc bấm Tạo bên dưới
+        <span className="flex items-center gap-1"><ClipboardList aria-hidden="true" className="size-3.5" /> Điền vào KiotViet</span>
         <Button type="button" size="xs" variant="outline" onClick={() => void copy(filled.map(([k, v]) => `${k}: ${v}`).join("\n"))}><Copy aria-hidden="true" /> Chép tất cả</Button>
       </p>
       <dl className="mt-1 grid grid-cols-[7.5rem_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
@@ -148,7 +149,6 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
           </div>
         ))}
       </dl>
-      <p className="mt-1 text-[11px] text-slate-500">Chọn thuốc từ DAV ở bước 1 để có số đăng ký, quy cách, hãng và nước sản xuất. Giá vốn do phiếu nhập hàng ghi.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <label className="flex items-center gap-1 text-slate-700">
           <input type="checkbox" checked={rx} onChange={(e) => { setRx(e.target.checked); setStage("idle"); }} /> Thuốc kê đơn
@@ -164,7 +164,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
         ) : (
           <Button type="button" size="xs" disabled={!ready || stage === "busy"} onClick={() => setStage("confirm")}
             title={exists ? "Sản phẩm này đã có trong KiotViet" : !ready ? "Cần tên, đơn vị tính và giá bán" : undefined}>
-            {stage === "busy" ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Plus aria-hidden="true" />} Tạo trong KiotViet
+            {stage === "busy" ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Store aria-hidden="true" />} Tạo trong KiotViet
           </Button>
         )}
       </div>
@@ -325,13 +325,15 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={on} aria-controls={`panel-${t.id}`} tabIndex={on ? 0 : -1}
                   onClick={() => go(t.id)} onKeyDown={(e) => tabKeys(e, i)}
                   className={`flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium outline-none focus-visible:bg-sky-50 ${on ? "border-sky-600 text-slate-900" : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"}`}>
-                  {t.label}
+                  <t.icon aria-hidden="true" className={`size-4 ${on ? "text-sky-700" : "text-slate-400"}`} />{t.label}
                   {n !== null && <span className={`rounded-full px-1.5 text-xs tabular-nums ${t.id === "gan" && n > 0 ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600"}`}>{n.toLocaleString("vi-VN")}</span>}
                 </button>
               );
             })}
           </div>
-          <div className="flex items-center gap-2 py-1.5">
+          <div className="flex flex-wrap items-center gap-2 py-1.5">
+            {/* One copy for both add tabs (a run must survive a tab switch): how fresh our DAV list is. */}
+            <div className={tab === "nhap" || tab === "mot" ? "" : "hidden"}><DavRefresh /></div>
             <Button variant="outline" size="sm" onClick={() => void load()} title="Tải lại danh mục và danh sách cần gắn">
               <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
             </Button>
@@ -345,26 +347,18 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}. Bấm Tải lại.</p>}
       {!data && !loadError && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
 
-      {/* One copy for both add tabs (a run must survive a tab switch): how fresh our DAV list is. */}
-      <div className={tab === "nhap" || tab === "mot" ? "flex justify-end px-3 pt-2 sm:px-4" : "hidden"}><DavRefresh /></div>
 
       {data && (
         <>
           {/* 1. Many new drugs at once: KiotViet + the ERP file. */}
           <section {...panel("nhap")}>
-            <PanelHead title="Nhập thuốc mới">
-              Mỗi dòng là một thuốc mới. Bấm tạo: từng thuốc được tạo trên KiotViet, rồi tải về file nhập ERP cho Finance.
-            </PanelHead>
             <PharmacyImport skuCodes={data.skuCodes} />
           </section>
 
           {/* 2. One drug: the price, KiotViet, and our own catalogue. */}
           <section {...panel("mot")}>
-            <PanelHead title="Tính giá · tạo 1 thuốc">
-              Tính giá bán cho khách từ giá mua 1 hộp, tạo sản phẩm trên KiotViet, và lưu thuốc vào danh mục Diag. Mỗi bước dùng được riêng.
-            </PanelHead>
             <form id="add-drug" onSubmit={save} className="grid gap-4 lg:grid-cols-2 lg:items-start">
-              <Card step="1" title="Thuốc nào" className="lg:col-start-1 lg:row-start-1">
+              <Card icon={Pill} title="Thuốc" className="lg:col-start-1 lg:row-start-1">
                 {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
                   <div className="rounded-md bg-sky-50 px-2.5 py-2 text-xs text-sky-900">
                     <p className="flex items-center gap-1 font-medium"><Link2 className="size-3.5" aria-hidden="true" /> Khi lưu vào danh mục, sẽ gắn luôn:</p>
@@ -377,7 +371,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </div>
                 )}
                 <div className="grid grid-cols-[1fr_7rem] gap-2">
-                  <label className="text-xs font-medium text-slate-700">Tên thuốc <span className="font-normal text-slate-500">— gõ để chọn từ DAV</span>
+                  <label className="text-xs font-medium text-slate-700">Tên thuốc <Hint text="Gõ tên hoặc số đăng ký rồi chọn từ danh sách DAV: điền sẵn hoạt chất, hàm lượng, quy cách, hãng." />
                     <DrugNameBox className={input} value={draft.proposed_product} onChange={(v) => set("proposed_product", v)} onPick={applyDav} />
                   </label>
                   <label className="text-xs font-medium text-slate-700">Đơn vị tính
@@ -386,7 +380,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </label>
                 </div>
                 <details className="text-xs">
-                  <summary className="cursor-pointer font-medium text-slate-600">Không có trong danh sách? Tra trực tiếp trang Cục Quản lý Dược</summary>
+                  <summary className="flex cursor-pointer items-center gap-1 font-medium text-slate-600"><Globe aria-hidden="true" className="size-3.5" /> Tra trực tiếp Cục Quản lý Dược</summary>
                   <div className="mt-1 flex gap-2">
                     <input id="dav-q" className={input} value={davQ} onChange={(e) => setDavQ(e.target.value)} placeholder="Lipanthyl hoặc VN-17205-13" aria-label="Tên thuốc hoặc số đăng ký"
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void searchDav(); } }} />
@@ -418,7 +412,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 </label>
                 {similar.length > 0 && (
                   <div className="-mt-1 text-xs text-slate-600">
-                    Danh mục đã có cùng hoạt chất:
+                    <span className="flex items-center gap-1 font-medium"><BookOpen aria-hidden="true" className="size-3.5" /> Đã có trong danh mục:</span>
                     <ul className="mt-0.5">{similar.map((d) => <li key={d.id}>· {drugLabel(d)}</li>)}</ul>
                   </div>
                 )}
@@ -434,7 +428,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 </div>
               </Card>
 
-              <Card step="2" title="Giá bán và tạo trên KiotViet" className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
+              <Card icon={Store} title="Giá bán · KiotViet" className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
                 {packOptions(draft.pack_all).length > 1 && (
                   <label className="block text-xs font-medium text-slate-700">Quy cách — hộp nhà cung cấp bán
                     <span className="mt-1 block">
@@ -447,13 +441,13 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   perBox={draft.per_box} boxSizes={boxOptions(draft.packaging)}
                   onPerBox={(v) => { const box = packFor(draft.pack_all, Number(v)); setDraft((d) => (box ? { ...d, packaging: box, per_box: "" } : { ...d, per_box: v })); }} />
                 <div className="border-t border-slate-200 pt-2.5">
-                  <p className="text-xs font-medium text-slate-700">{kv.existing ? "Mã hàng — sản phẩm này đã có trên KiotViet, giữ mã cũ" : "Mã hàng đề xuất (theo Tên thuốc)"}</p>
+                  <p className="flex items-center gap-1 text-xs font-medium text-slate-700"><Barcode aria-hidden="true" className="size-3.5" /> Mã hàng {kv.existing ? <span className="rounded bg-amber-100 px-1 font-normal text-amber-900">đã có trên KiotViet</span> : <Hint text="Tự đề xuất từ Tên thuốc: bỏ dấu, số thứ tự tiếp theo." />}</p>
                   {kv.code ? (
                     <p className="mt-0.5 flex items-center gap-2">
                       <span className="font-mono text-base font-semibold">{kv.code}</span>
                       <Button type="button" size="xs" variant="outline" onClick={() => void copy(kv.code)}><Copy aria-hidden="true" /> Chép</Button>
                     </p>
-                  ) : <p className="mt-0.5 text-xs text-slate-500">Gõ Tên thuốc ở bước 1 để có mã.</p>}
+                  ) : <p className="mt-0.5 text-xs text-slate-500">—</p>}
                   {kv.samePrefix.length > 0 && (
                     <div className="mt-1 text-xs text-slate-600">
                       Đã có sản phẩm cùng đầu mã — nếu là cùng một sản phẩm, dùng mã cũ:
@@ -466,9 +460,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />
               </Card>
 
-              <Card step="3" title="Lưu vào danh mục Diag" className="lg:col-start-1 lg:row-start-2">
-                <p className="text-xs text-slate-600">Để gắn tên kê đơn và sản phẩm KiotViet vào thuốc này. Tạo trên KiotViet ở bước 2 không cần bước này.</p>
-                <p className="text-xs text-slate-600">Một thuốc = hoạt chất + hàm lượng + dạng, không theo biệt dược: Lipanthyl NT 145 và fenofibrate 145 generic là một thuốc.</p>
+              <Card icon={BookmarkPlus} title="Lưu vào danh mục" hint="Để gắn tên kê đơn và sản phẩm KiotViet vào thuốc này. Không cần cho việc tạo trên KiotViet. Một thuốc = hoạt chất + hàm lượng + dạng, không theo biệt dược." className="lg:col-start-1 lg:row-start-2">
                 <label className="text-xs font-medium text-slate-700">Chính sách tồn kho
                   <select className={`${input} mt-1`} value={draft.stock_policy} onChange={(e) => set("stock_policy", e.target.value as StockPolicy)}>
                     {STOCK_POLICIES.map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
@@ -495,9 +487,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 )}
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" disabled={saving || !draft.ingredient.trim()} title={draft.ingredient.trim() ? undefined : "Cần Hoạt chất ở bước 1"}>
-                    {saving ? <Loader2 className="motion-safe:animate-spin" /> : <Plus aria-hidden="true" />} Lưu vào danh mục
+                    {saving ? <Loader2 className="motion-safe:animate-spin" /> : <BookmarkPlus aria-hidden="true" />} Lưu vào danh mục
                   </Button>
-                  <Button type="button" variant="ghost" onClick={() => { setDraft(EMPTY); setDup(null); setDav(null); setDavQ(""); }}>Xoá hết, làm thuốc khác</Button>
+                  <Button type="button" variant="ghost" onClick={() => { setDraft(EMPTY); setDup(null); setDav(null); setDavQ(""); }}><RotateCcw aria-hidden="true" /> Làm thuốc khác</Button>
                 </div>
               </Card>
             </form>
@@ -505,14 +497,11 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
 
           {/* 3. Prescribed names and KiotViet products that point at no drug. */}
           <section {...panel("gan")}>
-            <PanelHead title="Cần gắn thuốc">
-              Tên bác sĩ kê và sản phẩm KiotViet chưa trỏ tới thuốc nào trong danh mục. Gắn vào thuốc có sẵn, hoặc tạo thuốc mới từ chính dòng đó.
-            </PanelHead>
             <div className="flex flex-col gap-4">
               <section className="rounded-lg border border-slate-200 bg-white">
                 <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
-                  Tên kê đơn chưa gắn <span className="font-normal text-slate-500">({data.unmappedNames.length})</span>
-                  <span className="block text-xs font-normal text-slate-600">Đến khi được gắn, các dòng kê đơn này bị tính là KHÔNG đáp ứng được.</span>
+                  <span className="flex items-center gap-2"><Stethoscope aria-hidden="true" className="size-4 text-sky-700" /> Tên kê đơn chưa gắn <span className="font-normal text-slate-500">({data.unmappedNames.length})</span>
+                  <Hint text="Đến khi được gắn, các dòng kê đơn này bị tính là KHÔNG đáp ứng được." /></span>
                 </h3>
                 {data.unmappedNames.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Không còn tên nào cần gắn.</p> : (
                   <ul className="divide-y divide-slate-100">
@@ -530,7 +519,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                               onPick={(d) => void link({ kind: "name", written_key: n.written_key, drug_id: d.id }, key, `Đã gắn “${n.name}” → ${drugLabel(d)}`)} />
                             <Button size="sm" variant="outline" onClick={() => startFromName(n)} disabled={busyKey === key} title="Mở “Tính giá · tạo 1 thuốc”, điền sẵn từ tên này"><Plus aria-hidden="true" /> Tạo thuốc mới</Button>
                             <Button size="sm" variant="ghost" className="text-slate-600" disabled={busyKey === key} title="Dụng cụ, ghi chú…: bỏ khỏi tỷ lệ đáp ứng"
-                              onClick={() => void link({ kind: "name", written_key: n.written_key, ignore: true }, key, `Đã bỏ qua “${n.name}”`)}>Không phải thuốc</Button>
+                              onClick={() => void link({ kind: "name", written_key: n.written_key, ignore: true }, key, `Đã bỏ qua “${n.name}”`)}><Ban aria-hidden="true" /> Không phải thuốc</Button>
                           </div>
                         </li>
                       );
@@ -541,8 +530,8 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
 
               <section className="rounded-lg border border-slate-200 bg-white">
                 <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
-                  Sản phẩm KiotViet chưa gắn <span className="font-normal text-slate-500">({data.unmappedSkus.length})</span>
-                  <span className="block text-xs font-normal text-slate-600">Tồn kho của sản phẩm chưa gắn không được tính cho thuốc nào.</span>
+                  <span className="flex items-center gap-2"><Store aria-hidden="true" className="size-4 text-sky-700" /> Sản phẩm KiotViet chưa gắn <span className="font-normal text-slate-500">({data.unmappedSkus.length})</span>
+                  <Hint text="Tồn kho của sản phẩm chưa gắn không được tính cho thuốc nào." /></span>
                 </h3>
                 {data.unmappedSkus.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Mọi sản phẩm đều đã gắn thuốc.</p> : (
                   <ul className="divide-y divide-slate-100">
@@ -570,11 +559,11 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
 
           {/* 4. The catalogue, to check before adding. */}
           <section {...panel("danh-muc")}>
-            <PanelHead title="Danh mục thuốc Diag">
-              Mỗi thuốc là hoạt chất + hàm lượng + dạng, không theo biệt dược. Tìm ở đây trước khi thêm thuốc mới.
-            </PanelHead>
             <div className="rounded-lg border border-slate-200 bg-white p-3">
-              <input className={input} value={catalogQ} onChange={(e) => setCatalogQ(e.target.value)} placeholder="Tìm theo hoạt chất, hàm lượng, dạng, tên sản phẩm…" aria-label="Tìm trong danh mục" />
+              <span className="relative block">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-slate-400" />
+                <input className={`${input} pl-8`} value={catalogQ} onChange={(e) => setCatalogQ(e.target.value)} placeholder="Hoạt chất, hàm lượng, dạng, tên sản phẩm…" aria-label="Tìm trong danh mục" />
+              </span>
               <table className="mt-2 w-full text-left text-sm">
                 <thead className="text-xs text-slate-600"><tr><th className="py-1 pr-2 font-medium">Hoạt chất</th><th className="py-1 pr-2 font-medium">Hàm lượng</th><th className="py-1 pr-2 font-medium">Dạng</th><th className="py-1 font-medium">Chính sách tồn kho</th></tr></thead>
                 <tbody>
@@ -590,7 +579,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
             {/* KiotViet codes made before the rule stripped accents and signs. */}
             {badCodes.length > 0 && (
               <details className="mt-4 rounded-lg border border-amber-200 bg-white">
-                <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Mã KiotViet không theo quy tắc <span className="font-normal text-slate-500">({badCodes.length})</span></summary>
+                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold"><TriangleAlert aria-hidden="true" className="size-4 text-amber-600" /> Mã KiotViet không theo quy tắc <span className="font-normal text-slate-500">({badCodes.length})</span></summary>
                 <div className="border-t border-amber-200 p-3 text-sm">
                   <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Các mã này được GIỮ NGUYÊN (ví dụ Oral-B giữ ORAL--001): đơn kê bên Labcenter đang trỏ vào chúng. Chỉ sản phẩm mới dùng mã theo quy tắc.</p>
                   <ul className="mt-2 divide-y divide-slate-100">
@@ -606,23 +595,21 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   );
 }
 
-/** A tab's title and one sentence on what it is for. */
-function PanelHead({ title, children }: { title: string; children: React.ReactNode }) {
+/** The why behind a section, on hover or for a screen reader, not as a paragraph. */
+export function Hint({ text }: { text: string }) {
   return (
-    <div className="mb-3">
-      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-      <p className="mt-0.5 max-w-3xl text-sm text-slate-600">{children}</p>
-    </div>
+    <span title={text} className="inline-flex cursor-help align-middle text-slate-400 hover:text-slate-600">
+      <Info aria-hidden="true" className="size-3.5" /><span className="sr-only">{text}</span>
+    </span>
   );
 }
 
-/** One numbered step of the one-drug form. */
-function Card({ step, title, className = "", children }: { step: string; title: string; className?: string; children: React.ReactNode }) {
+/** One block of the one-drug form, named by an icon and a few words. */
+function Card({ icon: Icon, title, hint, className = "", children }: { icon: LucideIcon; title: string; hint?: string; className?: string; children: React.ReactNode }) {
   return (
     <section className={`rounded-lg border border-slate-200 bg-white ${className}`}>
       <h3 className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 text-sm font-semibold">
-        <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-slate-900 text-xs text-white tabular-nums">{step}</span>
-        <span><span className="sr-only">Bước {step}: </span>{title}</span>
+        <Icon aria-hidden="true" className="size-4 text-sky-700" />{title}{hint && <Hint text={hint} />}
       </h3>
       <div className="flex flex-col gap-3 p-3">{children}</div>
     </section>

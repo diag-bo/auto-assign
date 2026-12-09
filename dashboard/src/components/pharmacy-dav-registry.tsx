@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ClipboardEventHandler } from "react";
 import { toast } from "sonner";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Database, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_GIVE_UP, REFRESH_PAGE, REFRESH_PAUSE_MS, REFRESH_RETRY_WAITS_MS,
@@ -215,7 +215,7 @@ export function DavRefresh() {
         </>
       ) : (
         <>
-          <span>{last === undefined ? "" : last ? `Danh sách thuốc DAV (cho ô Tên thuốc) chép lúc ${when(last)}` : "Chưa có danh sách DAV — bấm Cập nhật DAV một lần (vài phút)."}</span>
+          <span className="flex items-center gap-1" title="Bản chép danh sách thuốc của Cục Quản lý Dược, dùng cho ô Tên thuốc"><Database aria-hidden="true" className="size-3.5" />{last === undefined ? "" : last ? `DAV ${when(last)}` : "Chưa có danh sách DAV — bấm Cập nhật DAV (vài phút)"}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => void refresh(false)}><RefreshCw aria-hidden="true" /> Cập nhật DAV</Button>
         </>
       )}
