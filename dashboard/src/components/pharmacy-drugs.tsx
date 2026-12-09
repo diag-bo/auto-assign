@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
+import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
-import { finalPrice, PriceCalc } from "@/components/pharmacy-price-calc";
+import { finalPrice, PriceCalc, unitCostOf } from "@/components/pharmacy-price-calc";
 import { ActiveLine, DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { PharmacyImport } from "@/components/pharmacy-import";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
@@ -24,13 +24,14 @@ type Draft = {
   ingredient: string; strength: string; form: string; stock_policy: StockPolicy;
   proposed_product: string; proposed_unit_price: string; price_source: string; note: string;
   link_names: UnmappedName[]; link_skus: UnmappedSku[]; dav_form: string;
-  cost: string;   // buying price of one selling unit, VAT included — for the KiotViet price only, never stored
+  cost: string;     // buying price of one BOX, VAT included — for the KiotViet price only, never stored
+  per_box: string;  // selling units in that box; "" = read from the packaging
   // From the DAV row picked, for KiotViet's product form only (not stored on the drug).
   reg_no: string; packaging: string; company: string; country: string; unit: string;
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
-  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "",
+  price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", per_box: "",
   reg_no: "", packaging: "", company: "", country: "", unit: "",
 };
 
@@ -219,6 +220,7 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       dav_form: it.dosage_form,
       proposed_product: it.product,
       reg_no: it.reg_no, packaging: it.packaging, company: it.company, country: it.country, unit: sellingUnit(it.packaging) || d.unit,
+      per_box: it.reg_no === d.reg_no ? d.per_box : "",   // a typed box size belongs to the drug it was typed for
       note: [`SĐK ${it.reg_no}`, it.dosage_form, it.packaging, it.maker, it.expires ? `hết hạn SĐK ${it.expires}` : ""]
         .filter(Boolean).join(" · "),
     }));
@@ -496,10 +498,11 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </div>
                 )}
                 <div className="mt-3 border-t border-slate-200 pt-2.5">
-                  <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} />
+                  <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} unit={draft.unit}
+                    perBox={draft.per_box} onPerBox={(v) => set("per_box", v)} boxSizes={boxOptions(draft.packaging)} />
                 </div>
                 <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
-                  price={finalPrice(draft.cost, kv.cap)?.price ?? null} />
+                  price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />
               </fieldset>
               <label className="text-xs font-medium text-slate-600">Ghi chú
                 <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />

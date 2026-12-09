@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { batchName, costExVat, displayName, emptyRow, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -13,7 +13,10 @@ const vendors: Vendor[] = [
 
 // Finance's own sample row (LYPST-002), rebuilt byte for byte.
 const lyp = { ...emptyRow(), name: "Lypstaplus 20/10", code: "LYPST-002", active: "Rosuvastatin 20mg, Ezetimibe 10mg",
-  unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên", vendor_id: 1, cost: "12713", vat: "5" };
+  unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên", vendor_id: 1, box_cost: "381390", vat: "5" };
+// the vendor's box price ÷ 30 units read from "Hộp 3 vỉ x 10 viên" = 12.713đ a viên
+assert.equal(perBox(lyp), 30);
+assert.equal(costInclVat(lyp), 12713);
 assert.equal(costExVat(lyp), 12108);
 assert.equal(displayName(lyp), "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG");
 assert.deepEqual(rowProblems(lyp, vendors), []);
@@ -24,8 +27,17 @@ assert.equal(erpCsv([lyp], vendors), sample);
 // A vendor with no code yet blocks the row; so does anything mandatory left blank.
 assert.deepEqual(rowProblems({ ...lyp, vendor_id: 3 }, vendors), ["mã nhà cung cấp"]);
 assert.deepEqual(rowProblems({ ...emptyRow(), vat: "" }, vendors),
-  ["tên thuốc", "mã hàng", "hoạt chất", "đơn vị", "quy cách", "nhà cung cấp", "giá mua", "VAT"]);
-assert.equal(costExVat({ ...lyp, cost: "10800", vat: "8" }), 10000);
+  ["tên thuốc", "mã hàng", "hoạt chất", "đơn vị", "quy cách", "nhà cung cấp", "giá mua 1 hộp", "VAT"]);
+assert.equal(costExVat({ ...lyp, box_cost: "10800", per_box: "1", vat: "8" }), 10000);
+// a typed box size wins over the packaging; an unreadable packaging needs one typed
+assert.equal(costInclVat({ ...lyp, per_box: "10" }), 38139);
+assert.deepEqual(rowProblems({ ...lyp, packaging: "Đóng theo lô" }, vendors), ["số đơn vị / hộp"]);
+assert.deepEqual(rowProblems({ ...lyp, packaging: "Đóng theo lô", per_box: "30" }, vendors), []);
+// a price per unit kept by the browser before today reads as a box of 1
+const migrated = normalizeRow({ name: "X", cost: "12713" } as never);
+assert.equal(migrated.box_cost, "12713");
+assert.equal(migrated.per_box, "1");
+assert.equal("cost" in migrated, false);
 
 // File name by Vietnam's date: 9 Dec 2026 00:30 VN is still 8 Dec in UTC.
 assert.equal(batchName(new Date("2026-12-08T17:30:00Z")), "ERP Pharmacy Import 09.12.26");
@@ -39,7 +51,8 @@ assert.equal(matchVendor("V001210", vendors)?.id, 2);
 assert.equal(matchVendor("cong ty co phan duoc pham liviat", vendors)?.id, 2);
 assert.equal(matchVendor("V000227 Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)", vendors)?.id, 1);
 assert.equal(matchVendor("Không có", vendors), null);
-assert.equal(setPasted(emptyRow(), "cost", "12.713 đ", vendors).cost, "12713");
+assert.equal(setPasted(emptyRow(), "box_cost", "381.390 đ", vendors).box_cost, "381390");
+assert.equal(setPasted(emptyRow(), "per_box", "30 viên", vendors).per_box, "30");
 assert.equal(setPasted(emptyRow(), "vat", "5%", vendors).vat, "5");
 assert.equal(setPasted(emptyRow(), "rx", "x", vendors).rx, true);
 assert.equal(setPasted(emptyRow(), "code", "lypst-002 ", vendors).code, "LYPST-002");
@@ -50,19 +63,21 @@ console.log("pharmacy-import: ok");
 {
   const dav = (reg_no: string, product: string) => ({ reg_no, product, ingredient: "Fenofibrat", strength: "200mg", active: "Fenofibrate 200mg",
     dosage_form: "Viên nang", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "", company: "Recipharm", country: "France", expires: null, expired: false });
-  const old = { ...emptyRow(), name: "Old", code: "OLD-001", reg_no: "VN-1", vendor_id: 2, cost: "12000", vat: "8", rx: true, unit: "ống", active: "X 1mg" };
+  const old = { ...emptyRow(), name: "Old", code: "OLD-001", reg_no: "VN-1", vendor_id: 2, box_cost: "12000", per_box: "4", vat: "8", rx: true, unit: "ống", active: "X 1mg" };
   const other = pickIntoRow(old, dav("VN-2", "Lipanthyl"));
   assert.equal(other.name, "Lipanthyl");
   assert.equal(other.code, "");          // refilled from the new name by the table
   assert.equal(other.vendor_id, null);
-  assert.equal(other.cost, "");
+  assert.equal(other.box_cost, "");
+  assert.equal(other.per_box, "");
   assert.equal(other.vat, "5");
   assert.equal(other.rx, false);
   assert.equal(other.unit, "viên");
   assert.equal(other.active, "Fenofibrate 200mg");
   // the same registration again keeps what was typed
   const same = pickIntoRow(old, dav("vn-1", "Old"));
-  assert.equal(same.cost, "12000");
+  assert.equal(same.box_cost, "12000");
+  assert.equal(same.per_box, "4");
   assert.equal(same.vendor_id, 2);
   assert.equal(same.code, "OLD-001");
   // a fresh row (name typed, nothing picked yet) simply fills

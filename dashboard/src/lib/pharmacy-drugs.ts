@@ -172,14 +172,106 @@ export function registryFilter(q: string): string {
 /** KiotViet's "Đơn vị tính" is the unit sold: the innermost unit in DAV's
  *  packaging ("Hộp 3 vỉ x 10 viên nang cứng" → viên; "Hộp 10 ống x 5ml" → ống).
  *  A suggestion for a person to check, "" when none is named. */
-const UNITS = ["viên", "gói", "ống", "chai", "lọ", "tuýp", "tube", "vỉ", "túi", "bình", "bút", "miếng", "cái", "hộp"];
-export function sellingUnit(packaging: string): string {
-  const words = part(packaging).split(/[\s,x×()]+/).filter(Boolean);
-  for (let i = words.length - 1; i >= 0; i--) if (UNITS.includes(words[i])) return words[i] === "tube" ? "tuýp" : words[i];
-  return "";
+const UNITS = ["viên", "gói", "ống", "chai", "lọ", "tuýp", "vỉ", "túi", "bình", "bút", "bơm", "miếng", "cái", "hộp", "hoàn", "cốc", "can", "que", "tép", "bộ", "kit"];
+/** DAV's spelling slips and English words for the same units (counted on the whole
+ *  registry, 2026-12-09: "10 vi x 10 vien", "1 tube", "2 syringe"). */
+const UNIT_ALIAS: Record<string, string> = {
+  tube: "tuýp", túyp: "tuýp", vi: "vỉ", ví: "vỉ", vĩ: "vỉ", vien: "viên", vên: "viên", viờn: "viên",
+  ông: "ống", lo: "lọ", syringe: "bơm", syringes: "bơm", xylanh: "bơm", sachet: "gói", "kít": "kit",
+};
+const unitOf = (w: string) => { const u = UNIT_ALIAS[w] ?? w; return UNITS.includes(u) ? u : ""; };
+/** The packaging text ready to read: lower case, notes in brackets gone ("(11 viên
+ *  trắng và 10 viên hồng)" is not a second count), "100.000" read as one number,
+ *  "10vỉx10viên" spaced out. Line breaks kept: they separate box sizes. */
+function packText(packaging: string): string {
+  return (packaging ?? "").normalize("NFC").toLowerCase()
+    .replace(/\([^()]*\)/g, " ")
+    .replace(/(\d)\.(\d{3})(?!\d)/g, "$1$2")
+    .replace(/([a-zà-ỹđ])[x×](\d)/g, "$1 x $2");
 }
+/** One packaging DAV lists, as (count, unit) pairs: "hộp 3 vỉ x 10 viên" →
+ *  [[3,"vỉ"],[10,"viên"]]. Sizes (ml, g, mg, kg, %) are not units and drop out,
+ *  and so does a decimal ("1,5 ml"). */
+function countTokens(piece: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (const m of piece.matchAll(/(?<![\d,.])(\d+)\s*([a-zà-ỹđ]+)/g)) {
+    const unit = unitOf(m[2]);
+    if (unit && Number(m[1]) > 0) out.push([Number(m[1]), unit]);
+  }
+  return out;
+}
+
+/** Each box size DAV's packaging names, as its full (count, unit) chain.
+ *  DAV lists several, separated by ";", ",", ".", a line break, "hoặc", "và", or
+ *  nothing at all before the next "Hộp …"/"Chai …". A comma or point between two
+ *  digits is a decimal ("1,5ml"), never a separator. What follows "+" or "kèm" is
+ *  an extra in a kit ("1 lọ bột + 2 ống nước cất"), not part of the count.
+ *  DAV's shorthands borrow from the NEXT size that names the rest:
+ *  "Hộp 3 vỉ, 10 vỉ x 10 viên" → 3 vỉ x 10 viên; "Hộp 2, 3, 10 vỉ x 10 viên" and
+ *  "Chai 100, 200 viên" → a bare number takes the next size's units.
+ *  A pack with no count anywhere ("Chai 100ml", "Túi PE hàn kín chứa 50g") is one
+ *  unit of itself; "Hộp, 3 vỉ x 10 viên" is 30 viên, not 1 hộp. */
+function packChains(packaging: string): [number, string][][] {
+  const pieces = packText(packaging)
+    .replace(/(?<=[a-zà-ỹđ])\s+(?=(?:hộp|chai|lọ|túi|tuýp)\s+\d)/g, ";")
+    .split(/[;\n\r]|\.(?!\d)|(?<!\d),|,(?!\d)|\s+(?:hoặc|và)\s+/)
+    .map((x) => part(x.split(/\+|\skèm\s/)[0])).filter(Boolean);
+  const tokens = pieces.map(countTokens);
+  const counted = tokens.some((t) => t.length);
+  return pieces.map((piece, i) => {
+    let t = tokens[i];
+    const bare = t.length ? null : piece.match(/^\D*?(\d+)$/);
+    if (bare) {
+      const next = tokens.slice(i + 1).find((x) => x.length);
+      return next ? [[Number(bare[1]), next[0][1]] as [number, string], ...next.slice(1)] : [];
+    }
+    if (t.length) {
+      const u = t[t.length - 1][1];
+      const next = tokens.slice(i + 1).find((x) => x.findIndex(([, v]) => v === u) >= 0 && x.findIndex(([, v]) => v === u) < x.length - 1);
+      if (next) t = [...t, ...next.slice(next.findIndex(([, v]) => v === u) + 1)];
+      return t.filter(([c]) => c > 0);
+    }
+    const head = unitOf(piece.split(/[\s,x×]+/).filter(Boolean)[0] ?? "");
+    return head && i === 0 && !counted ? [[1, head] as [number, string]] : [];
+  }).filter((t) => t.length);
+}
+
+export function sellingUnit(packaging: string): string {
+  const first = packChains(packaging)[0];
+  return first ? first[first.length - 1][1] : "";
+}
+
+/** Every box size DAV's packaging names, in selling units, distinct and in order:
+ *  "Hộp 3 vỉ x 10 viên. Chai 100 viên" → [30, 100]. Only sizes counted in the same
+ *  unit as the first one: "Hộp 20 ống x 5ml; Hộp 1 chai 60ml" → [20] (a chai is
+ *  another product to stock, with its own unit). Checked against every packaging in
+ *  the DAV registry (20,184 texts, 55,016 drugs), 2026-12-09. */
+export function boxOptions(packaging: string): number[] {
+  const chains = packChains(packaging);
+  const unit = chains[0]?.[chains[0].length - 1][1];
+  const out: number[] = [];
+  for (const t of chains) {
+    if (t[t.length - 1][1] !== unit) continue;
+    const n = t.reduce((a, [c]) => a * c, 1);
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/** How many selling units one box holds, from DAV's packaging; 0 = DAV names no
+ *  size or several different ones, so a person types the box the vendor sells.
+ *  Vendors quote a price per box; the price per selling unit is that ÷ this
+ *  (user, 2026-12-09). */
+export function unitsPerBox(packaging: string): number {
+  const o = boxOptions(packaging);
+  return o.length === 1 ? o[0] : 0;
+}
+
+/** Buying price of ONE selling unit from the box price; 0 when either is missing. */
+export const unitCostFromBox = (boxCost: number, perBox: number) => (boxCost > 0 && perBox > 0 ? boxCost / perBox : 0);
+
 /** The units offered in the add form's "Đơn vị tính" box (typing another is allowed). */
-export const SELLING_UNITS = UNITS.filter((u) => u !== "tube");
+export const SELLING_UNITS = UNITS;
 
 /** DAV writes the dosage form in Vietnamese ("Viên nén bao phim"); our drugs carry
  *  the seed's own words. Suggest one of the forms ALREADY in use, never a new one —

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminName } from "@/lib/admin-session";
 import { sbInsert, sbSelect } from "@/lib/supabase-rest";
-import { batchName, erpCsv, isBlank, rowProblems, type ImportRow, type Vendor } from "@/lib/pharmacy-import";
+import { batchName, erpCsv, isBlank, normalizeRow, rowProblems, type ImportRow, type Vendor } from "@/lib/pharmacy-import";
 
 // ── /api/pharmacy/imports — submissions of the ERP import table ──────────────
 // POST {rows}: called once every row is in KiotViet. The FILE is built here from
@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => null) as { rows?: ImportRow[] } | null;
-  const rows = (Array.isArray(b?.rows) ? b.rows : []).filter((r) => r && !isBlank(r)).slice(0, 200);
+  const rows = (Array.isArray(b?.rows) ? b.rows : []).filter((r) => r && typeof r === "object").map((r) => normalizeRow(r)).filter((r) => !isBlank(r)).slice(0, 200);
   if (!rows.length) return err("Không có dòng nào", 400);
   try {
     const vendors = await sbSelect<Vendor>("pharmacy_vendors", "select=id,code,name");

@@ -6,10 +6,10 @@ import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
-import type { DavItem } from "@/lib/pharmacy-drugs";
+import { boxOptions, type DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
-  costExVat, emptyRow, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
+  costExVat, costInclVat, emptyRow, normalizeRow, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
   type ImportRow, type PasteColumn, type Vendor,
 } from "@/lib/pharmacy-import";
 import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
@@ -49,8 +49,9 @@ const COLS: { key: PasteColumn; label: string; w: string }[] = [
   { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-56" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
   { key: "packaging", label: "Quy cách *", w: "min-w-40" },
+  { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
   { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-56" },
-  { key: "cost", label: "Giá mua gồm VAT *", w: "min-w-28" },
+  { key: "box_cost", label: "Giá mua 1 hộp gồm VAT *", w: "min-w-28" },
   { key: "vat", label: "VAT % *", w: "min-w-16" },
   { key: "reg_no", label: "SĐK", w: "min-w-28" },
   { key: "rx", label: "Kê đơn", w: "min-w-14" },
@@ -71,7 +72,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Row[] | null;
-      if (Array.isArray(saved) && saved.length) setRows(saved.map((r) => ({ ...emptyRow(), ...r })));
+      if (Array.isArray(saved) && saved.length) setRows(saved.map((r) => normalizeRow(r)));
     } catch { /* a broken draft is dropped */ }
     loaded.current = true;
   }, []);
@@ -161,7 +162,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
       for (const [n, i] of order.entries()) {
         const r = list[i];
         setProgress(`Đang tạo trên KiotViet ${n + 1} / ${order.length}: ${r.name}`);
-        const price = finalPrice(String(Number(r.cost) || ""), null)?.price ?? 0;
+        const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
         let done = "", error = "";
         try {
           const res = await getJson<{ product: { code: string } }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
@@ -206,7 +207,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
     <section className="rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
         <h2 className="text-sm font-semibold">Nhập nhiều thuốc → KiotViet + file ERP</h2>
-        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá bán = giá tối đa theo Nghị định 163.</p>
+        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá mua là giá 1 hộp nhà cung cấp báo; số đơn vị / hộp đọc từ quy cách, gõ số khác nếu sai. Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163.</p>
       </div>
 
       {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
@@ -243,8 +244,8 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
             <tr className="text-left text-slate-600">
               <th className="sticky left-0 bg-white px-1.5 py-1 font-medium">#</th>
               {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.label}</th>)}
-              <th className="min-w-24 px-1 py-1 text-right font-medium">Trước VAT</th>
-              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá bán</th>
+              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá mua 1 đv trước VAT</th>
+              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá bán 1 đv</th>
               <th className="min-w-40 px-1 py-1 font-medium">Tình trạng</th>
               <th className="px-1 py-1"><span className="sr-only">Xoá</span></th>
             </tr>
@@ -252,11 +253,14 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
           <tbody>
             {rows.map((r, i) => {
               const off = busy || Boolean(r._done);
-              const price = finalPrice(r.cost, null)?.price;
+              const unitCost = costInclVat(r);
+              const price = finalPrice(String(unitCost || ""), null)?.price;
+              const autoPerBox = perBox({ ...r, per_box: "" });
+              const sizes = autoPerBox ? [] : boxOptions(r.packaging);
               const p = problems[i];
-              const field = (k: "code" | "active" | "unit" | "packaging" | "cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
+              const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
-                  onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "cost" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
+                  onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "box_cost" || k === "per_box" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
                   {...extra} />
               );
               return (
@@ -270,6 +274,11 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
                   <td className="px-0.5 py-0.5">{field("packaging")}</td>
+                  <td className="px-0.5 py-0.5">{field("per_box", {
+                    inputMode: "numeric", className: `${cell} text-right`, placeholder: autoPerBox ? String(autoPerBox) : sizes.length ? sizes.join("/") : "?",
+                    title: autoPerBox ? `Đọc từ quy cách: ${autoPerBox} ${r.unit || "đơn vị"} / hộp. Gõ số khác để sửa.`
+                      : sizes.length ? `Quy cách có nhiều loại hộp (${sizes.join(", ")}) — gõ số của hộp nhà cung cấp bán.` : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp.",
+                  })}</td>
                   <td className="px-0.5 py-0.5">
                     <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}
                       onChange={(e) => {
@@ -282,13 +291,13 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                       <option value={ADD_VENDOR}>+ Thêm nhà cung cấp mới…</option>
                     </select>
                   </td>
-                  <td className="px-0.5 py-0.5">{field("cost", { inputMode: "numeric", className: `${cell} text-right` })}</td>
+                  <td className="px-0.5 py-0.5">{field("box_cost", { inputMode: "numeric", className: `${cell} text-right` })}</td>
                   <td className="px-0.5 py-0.5">{field("vat", { inputMode: "decimal", className: `${cell} text-right` })}</td>
                   <td className="px-0.5 py-0.5">{field("reg_no")}</td>
                   <td className="px-0.5 py-0.5 text-center">
                     <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${i + 1}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
                   </td>
-                  <td className="px-1 text-right tabular-nums text-slate-600">{Number(r.cost) > 0 ? vnd(costExVat(r)) : ""}</td>
+                  <td className="px-1 text-right tabular-nums text-slate-600" title={unitCost > 0 ? `Gồm VAT: ${vnd(unitCost)} / ${r.unit || "đv"}` : undefined}>{unitCost > 0 ? vnd(costExVat(r)) : ""}</td>
                   <td className="px-1 text-right font-semibold tabular-nums">{price ? vnd(price) : ""}</td>
                   <td className="px-1">
                     {r._done ? <span className="text-emerald-800">✓ Đã tạo {r._done}</span>

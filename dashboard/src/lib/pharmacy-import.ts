@@ -4,7 +4,7 @@
 // 2026-12-09: "Create inventory item for new vendor Pharma 1311.csv"). Pure helpers
 // only, so scripts/pharmacy-import.test.mts can pin the file offline.
 
-import { fold, sellingUnit, type DavItem } from "@/lib/pharmacy-drugs";
+import { fold, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
 export interface Vendor { id: number; code: string | null; name: string }
 
@@ -16,7 +16,8 @@ export interface ImportRow {
   unit: string;          // Đơn vị tính
   packaging: string;     // Package size
   vendor_id: number | null;
-  cost: string;          // buying price of ONE selling unit, VAT INCLUDED
+  box_cost: string;      // buying price of ONE BOX, VAT INCLUDED — what the vendor quotes
+  per_box: string;       // selling units in that box; "" = worked out from packaging (unitsPerBox)
   vat: string;           // VAT %, "5"
   reg_no: string;
   rx: boolean;           // thuốc kê đơn (KiotViet only)
@@ -24,8 +25,15 @@ export interface ImportRow {
   ingredient: string; strength: string; company: string; country: string;
 }
 
+/** A row as kept in the browser or sent back: every field present. A draft from
+ *  before 2026-12-09 holds `cost` = one UNIT's price; it reads as a box of 1. */
+export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r: R): ImportRow & Omit<R, "cost"> {
+  const { cost, ...rest } = r;
+  const old = cost !== undefined && rest.box_cost === undefined ? { box_cost: String(cost), per_box: "1" } : {};
+  return { ...emptyRow(), ...rest, ...old } as ImportRow & Omit<R, "cost">;
+}
 export const emptyRow = (): ImportRow => ({
-  name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, cost: "", vat: "5", reg_no: "", rx: false,
+  name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
   ingredient: "", strength: "", company: "", country: "",
 });
 
@@ -59,8 +67,12 @@ export const ERP_HEADER = [
 
 const num = (s: string) => Number(String(s).replace(/[^\d.]/g, ""));
 export const vatRate = (r: ImportRow) => num(r.vat);
-export const costInclVat = (r: ImportRow) => num(r.cost);
-/** The ERP wants the price BEFORE VAT; the row holds it with VAT. */
+/** Units in a box: typed, else read from the packaging (0 = unknown). */
+export const perBox = (r: ImportRow) => num(r.per_box) || unitsPerBox(r.packaging);
+/** Buying price of ONE selling unit, VAT included = box price ÷ units per box. Not
+ *  rounded: the selling price and the ERP price round once, at the end. */
+export const costInclVat = (r: ImportRow) => unitCostFromBox(num(r.box_cost), perBox(r));
+/** The ERP wants the price of one unit BEFORE VAT; the row holds a box with VAT. */
 export const costExVat = (r: ImportRow) => Math.round(costInclVat(r) / (1 + vatRate(r) / 100));
 /** "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG". */
 export const displayName = (r: ImportRow) => `${r.name.trim()}/${r.active.trim().toUpperCase()}`;
@@ -77,12 +89,13 @@ export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   const v = vendors.find((x) => x.id === r.vendor_id);
   if (!v) out.push("nhà cung cấp");
   else if (!v.code) out.push("mã nhà cung cấp");
-  if (!(costInclVat(r) > 0)) out.push("giá mua");
+  if (!(num(r.box_cost) > 0)) out.push("giá mua 1 hộp");
+  else if (!(perBox(r) > 0)) out.push("số đơn vị / hộp");
   const vat = vatRate(r);
   if (!(r.vat.trim() !== "" && vat >= 0 && vat <= 20)) out.push("VAT");
   return out;
 }
-export const isBlank = (r: ImportRow) => !r.name.trim() && !r.code.trim() && !r.cost.trim() && !r.active.trim();
+export const isBlank = (r: ImportRow) => !r.name.trim() && !r.code.trim() && !r.box_cost.trim() && !r.active.trim();
 
 const cell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 export function erpCsv(rows: ImportRow[], vendors: Vendor[]): string {
@@ -105,7 +118,7 @@ export function batchName(at: Date): string {
 }
 
 /** The columns a paste fills, left to right, as the table shows them. */
-export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "vendor_id", "cost", "vat", "reg_no", "rx"] as const;
+export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "vendor_id", "box_cost", "vat", "reg_no", "rx"] as const;
 export type PasteColumn = (typeof PASTE_COLUMNS)[number];
 
 /** Excel puts tabs between cells and newlines between rows; a quoted cell may hold
@@ -144,7 +157,7 @@ const YES = new Set(["x", "1", "co", "yes", "true", "ke don", "y"]);
 export function setPasted(r: ImportRow, col: PasteColumn, value: string, vendors: Vendor[]): ImportRow {
   if (col === "vendor_id") return { ...r, vendor_id: matchVendor(value, vendors)?.id ?? null };
   if (col === "rx") return { ...r, rx: YES.has(fold(value)) };
-  if (col === "cost") return { ...r, cost: value.replace(/[^\d]/g, "") };
+  if (col === "box_cost" || col === "per_box") return { ...r, [col]: value.replace(/[^\d]/g, "") };
   if (col === "vat") return { ...r, vat: value.replace(/[^\d.]/g, "") };
   if (col === "code") return { ...r, code: value.toUpperCase().replace(/\s+/g, "") };
   return { ...r, [col]: value };
