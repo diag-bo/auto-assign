@@ -73,6 +73,17 @@ export function PharmacyVendors() {
     finally { setSaving(false); }
   };
 
+  const [sure, setSure] = useState<number | null>(null);
+  const remove = async (v: Vendor) => {
+    try {
+      await getJson(`/api/pharmacy/vendors?id=${v.id}`, { method: "DELETE" });
+      setVendors((vs) => (vs ?? []).filter((x) => x.id !== v.id));
+      if (open === v.id) setOpen(null);
+      toast.success(`Đã xoá ${v.name}`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setSure(null); }
+  };
+
   const required = DOC_SLOTS.filter((s) => s.required).length;
 
   return (
@@ -104,7 +115,7 @@ export function PharmacyVendors() {
               <th className="w-36 px-2 py-2 font-medium">Mã NCC</th>
               <th className="w-80 px-2 py-2 font-medium"><span className="flex items-center gap-1"><MessagesSquare aria-hidden="true" className="size-3.5 text-sky-700" /> Nhóm Zalo</span></th>
               <th className="w-44 px-2 py-2 font-medium" title={`${required} tài liệu bắt buộc`}><span className="flex items-center gap-1"><FileText aria-hidden="true" className="size-3.5 text-sky-700" /> Tài liệu</span></th>
-              <th className="w-10" />
+              <th className="w-24"><span className="sr-only">Mở, xoá</span></th>
             </tr>
           </thead>
           <tbody>
@@ -137,7 +148,16 @@ export function PharmacyVendors() {
                         : missing === 0 ? <span className="inline-flex items-center gap-1 text-emerald-800"><CircleCheck aria-hidden="true" className="size-3.5" /> Đủ ({mine.length} tệp)</span>
                         : <span className="inline-flex items-center gap-1 text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> Thiếu {missing}/{required}</span>}
                     </td>
-                    <td className="border-t border-slate-100 px-1 py-1.5">
+                    <td className="whitespace-nowrap border-t border-slate-100 px-1 py-1.5 text-right">
+                      {sure === v.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Button type="button" size="xs" variant="destructive" onClick={() => void remove(v)}>Xoá</Button>
+                          <Button type="button" size="xs" variant="ghost" onClick={() => setSure(null)}>Không</Button>
+                        </span>
+                      ) : (
+                        <Button type="button" size="xs" variant="ghost" aria-label={`Xoá ${v.name}`} title="Xoá nhà cung cấp (nhập thử, gõ nhầm). Không xoá được khi đã dùng trong lô đã xuất hoặc còn tài liệu"
+                          onClick={() => setSure(v.id)}><Trash2 aria-hidden="true" /></Button>
+                      )}
                       <Button type="button" size="xs" variant="ghost" aria-expanded={on} aria-label={`${on ? "Đóng" : "Mở"} tài liệu của ${v.name}`}
                         onClick={() => setOpen(on ? null : v.id)}><ChevronDown aria-hidden="true" className={`transition-transform ${on ? "rotate-180" : ""}`} /></Button>
                     </td>

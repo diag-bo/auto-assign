@@ -268,8 +268,6 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     if (!keys.includes(0)) setGroups([...keys, 0]);
     addRow(0);
   };
-  /** A vendor deleted from the list: its rows wait for a vendor again. */
-  const vendorGone = (id: number) => regroup(id, null);
   const [moveMenu, setMoveMenu] = useState<{ i: number; top: number; left: number } | null>(null);
   useEffect(() => {
     if (!moveMenu) return;
@@ -289,7 +287,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       <div className="relative mt-2 overflow-x-auto">
         <table className="w-full border-separate border-spacing-0 text-xs">
           <thead>
-            <tr className="text-left text-slate-600">
+            <tr className="whitespace-nowrap text-left text-slate-600">
               <th className="sticky left-0 z-10 w-12 min-w-12 bg-white px-1.5 py-1.5 font-medium">#</th>
               {COLS.map((c) => (
                 <th key={c.key} title={c.hint} className={`${c.w} px-1 py-1.5 font-medium ${c.key === "name" ? STICKY_NAME + " bg-white" : ""} ${c.hint ? "cursor-help" : ""}`}>
@@ -316,7 +314,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               <td colSpan={COLS.length + 6} className={`border-y px-1.5 py-1.5 ${over === k && target ? "border-sky-400 bg-sky-50" : "border-slate-200 bg-slate-50"}`}>
                 <div className="sticky left-1.5 flex w-max max-w-[calc(100vw-5rem)] flex-wrap items-center gap-2">
                   <VendorBox vendors={vendors} value={vid(k)} taken={keys.filter((x) => x !== k)} disabled={busy}
-                    onChange={(to) => regroup(k, to)} onChanged={loadVendors} onDeleted={vendorGone} />
+                    onChange={(to) => regroup(k, to)} onChanged={loadVendors} />
                   {filled > 0 && <span className="text-xs text-slate-600">{filled} thuốc</span>}
                   <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => addRow(k)}><Plus aria-hidden="true" /> Dòng</Button>
                   {filled === 0 && keys.length > 1 && (
@@ -584,18 +582,14 @@ function RxPicker({ names, product, drug, value, disabled, row, onChange }: {
 // ── Nhà cung cấp của lô: ONE vendor for every row (user, 2026-12-10) ────────
 // The one place a vendor is picked, added (name + code together) or given the
 // code it still lacks. A vendor without a code holds the whole batch back.
-// ── A vendor group's header: the one place its vendor is picked, added (name +
-// code together) or given the code it lacks, and where a vendor still without a
-// code (a test, a typo) is deleted from the list. A vendor with no code blocks its rows.
-function VendorBox({ vendors, value, taken, disabled, onChange, onChanged, onDeleted }: {
+// ── A vendor group's header: its vendor is picked here (a new vendor is added on
+// the "Nhà cung cấp" tab, user 2026-12-10, and deleted there too) or given the code
+// it lacks. A vendor with no code blocks its rows.
+function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
   vendors: Vendor[]; value: number | null; taken: number[]; disabled: boolean;
-  onChange: (id: number | null) => void; onChanged: () => Promise<void>; onDeleted: (id: number) => void;
+  onChange: (id: number | null) => void; onChanged: () => Promise<void>;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
   const [fix, setFix] = useState("");
-  const [sure, setSure] = useState(false);
   const [saving, setSaving] = useState(false);
   const v = vendors.find((x) => x.id === value) ?? null;
   const small = cell.replace("w-full", "");
@@ -605,13 +599,6 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged, onDel
     setSaving(true);
     try { await fn(); } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
   };
-  const add = () => run(async () => {
-    const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { name, code }));
-    await onChanged();
-    onChange(vendor.id);
-    setAdding(false); setName(""); setCode("");
-    toast.success(`Đã thêm ${vendor.name}`);
-  });
   const saveCode = () => run(async () => {
     if (!v) return;
     await getJson("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { id: v.id, code: fix }, "PATCH"));
@@ -619,33 +606,12 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged, onDel
     setFix("");
     toast.success(`Đã lưu mã của ${v.name}`);
   });
-  const remove = () => run(async () => {
-    if (!v) return;
-    await getJson(`/api/pharmacy/vendors?id=${v.id}`, { method: "DELETE" });
-    setSure(false);
-    onDeleted(v.id);
-    await onChanged();
-    toast.success(`Đã xoá ${v.name} khỏi danh sách nhà cung cấp`);
-  });
 
-  if (adding) {
-    return (
-      <form className="flex flex-wrap items-center gap-2 text-xs" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-        <Building2 aria-hidden="true" className="size-4 text-sky-700" />
-        <input autoFocus className={`${small} w-80`} value={name} placeholder="Tên công ty" aria-label="Tên nhà cung cấp mới"
-          onChange={(e) => setName(e.target.value)} />
-        <input className={`${small} w-28`} value={code} placeholder="Mã V001234" aria-label="Mã nhà cung cấp mới"
-          onChange={(e) => setCode(e.target.value.toUpperCase().trim())} />
-        <Button type="submit" size="xs" disabled={saving || name.trim().length < 3}>Thêm</Button>
-        <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)}>Huỷ</Button>
-      </form>
-    );
-  }
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <Building2 aria-hidden="true" className="size-4 text-sky-700" />
       <select className={`${small} w-96 font-semibold ${v ? "" : "border-amber-400 bg-amber-50"}`} value={value ?? ""} disabled={disabled}
-        aria-label="Nhà cung cấp của nhóm" onChange={(e) => { setFix(""); setSure(false); onChange(Number(e.target.value) || null); }}>
+        aria-label="Nhà cung cấp của nhóm" onChange={(e) => { setFix(""); onChange(Number(e.target.value) || null); }}>
         <option value="">— chọn nhà cung cấp —</option>
         {sorted.map((x) => (
           <option key={x.id} value={x.id}>{x.name}{x.code ? ` · ${x.code}` : " · chưa có mã"}{taken.includes(x.id) ? " (gộp vào nhóm đã có)" : ""}</option>
@@ -657,20 +623,7 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged, onDel
           <input className={`${small} w-28 border-amber-400`} value={fix} placeholder="V001234" aria-label={`Mã của ${v.name}`}
             onChange={(e) => setFix(e.target.value.toUpperCase().trim())} />
           <Button type="submit" size="xs" disabled={saving || !fix}>Lưu mã</Button>
-          {sure ? (
-            <>
-              <span className="text-red-800">Xoá {v.name} khỏi danh sách?</span>
-              <Button type="button" size="xs" variant="destructive" disabled={saving} onClick={() => void remove()}>Xoá</Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => setSure(false)}>Không</Button>
-            </>
-          ) : (
-            <Button type="button" size="xs" variant="ghost" disabled={saving || disabled} aria-label={`Xoá ${v.name} khỏi danh sách nhà cung cấp`}
-              title="Xoá nhà cung cấp chưa có mã (nhập thử, gõ nhầm)" onClick={() => setSure(true)}><Trash2 aria-hidden="true" /></Button>
-          )}
         </form>
-      )}
-      {!disabled && (
-        <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(true)} title="Thêm nhà cung cấp chưa có trong danh sách, kèm mã"><Plus aria-hidden="true" /> Mới</Button>
       )}
     </div>
   );
