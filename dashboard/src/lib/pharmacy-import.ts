@@ -4,7 +4,7 @@
 // 2026-12-09: "Create inventory item for new vendor Pharma 1311.csv"). Pure helpers
 // only, so scripts/pharmacy-import.test.mts can pin the file offline.
 
-import { fold } from "@/lib/pharmacy-drugs";
+import { fold, sellingUnit, type DavItem } from "@/lib/pharmacy-drugs";
 
 export interface Vendor { id: number; code: string | null; name: string }
 
@@ -28,6 +28,21 @@ export const emptyRow = (): ImportRow => ({
   name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, cost: "", vat: "5", reg_no: "", rx: false,
   ingredient: "", strength: "", company: "", country: "",
 });
+
+/** A DAV pick in a row's "Tên thuốc". A DIFFERENT drug starts the row over (user,
+ *  2026-12-09): nothing typed for the old drug — code, price, vendor, VAT, unit,
+ *  kê đơn — may ride along onto the new one. Re-picking the SAME registration keeps
+ *  the row as typed. Only what the pick itself fills is set; the code is filled
+ *  afterwards from the new name. */
+export function pickIntoRow<R extends ImportRow>(row: R, it: DavItem): R {
+  const same = !!row.reg_no.trim() && row.reg_no.trim().toUpperCase() === it.reg_no.trim().toUpperCase();
+  const base = (same ? row : { ...row, ...emptyRow() }) as R;
+  return {
+    ...base, name: it.product, active: it.active || [it.ingredient, it.strength].filter(Boolean).join(" "),
+    unit: sellingUnit(it.packaging) || base.unit, packaging: it.packaging || base.packaging, reg_no: it.reg_no,
+    ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country,
+  };
+}
 
 /** Same on every row (user, 2026-12-09). */
 export const ERP_FIXED = {

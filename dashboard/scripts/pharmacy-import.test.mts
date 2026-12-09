@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { batchName, costExVat, displayName, emptyRow, erpCsv, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { batchName, costExVat, displayName, emptyRow, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -45,3 +45,28 @@ assert.equal(setPasted(emptyRow(), "rx", "x", vendors).rx, true);
 assert.equal(setPasted(emptyRow(), "code", "lypst-002 ", vendors).code, "LYPST-002");
 
 console.log("pharmacy-import: ok");
+
+// ── a DAV pick over another drug starts the row over (user, 2026-12-09) ──
+{
+  const dav = (reg_no: string, product: string) => ({ reg_no, product, ingredient: "Fenofibrat", strength: "200mg", active: "Fenofibrate 200mg",
+    dosage_form: "Viên nang", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "", company: "Recipharm", country: "France", expires: null, expired: false });
+  const old = { ...emptyRow(), name: "Old", code: "OLD-001", reg_no: "VN-1", vendor_id: 2, cost: "12000", vat: "8", rx: true, unit: "ống", active: "X 1mg" };
+  const other = pickIntoRow(old, dav("VN-2", "Lipanthyl"));
+  assert.equal(other.name, "Lipanthyl");
+  assert.equal(other.code, "");          // refilled from the new name by the table
+  assert.equal(other.vendor_id, null);
+  assert.equal(other.cost, "");
+  assert.equal(other.vat, "5");
+  assert.equal(other.rx, false);
+  assert.equal(other.unit, "viên");
+  assert.equal(other.active, "Fenofibrate 200mg");
+  // the same registration again keeps what was typed
+  const same = pickIntoRow(old, dav("vn-1", "Old"));
+  assert.equal(same.cost, "12000");
+  assert.equal(same.vendor_id, 2);
+  assert.equal(same.code, "OLD-001");
+  // a fresh row (name typed, nothing picked yet) simply fills
+  const fresh = pickIntoRow({ ...emptyRow(), name: "lipan" }, dav("VN-2", "Lipanthyl"));
+  assert.equal(fresh.name, "Lipanthyl");
+}
+console.log("pick over another drug: ok");

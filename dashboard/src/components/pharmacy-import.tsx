@@ -6,10 +6,10 @@ import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
-import { sellingUnit, type DavItem } from "@/lib/pharmacy-drugs";
+import type { DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
-  costExVat, emptyRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
+  costExVat, emptyRow, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
   type ImportRow, type PasteColumn, type Vendor,
 } from "@/lib/pharmacy-import";
 import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
@@ -108,11 +108,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
   const ready = live.length > 0 && problems.every((p) => p.length === 0);
 
   const edit = (i: number, patch: Partial<Row>) => { setStage("idle"); setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch, _error: undefined } : r))); };
-  const pick = (i: number, it: DavItem) => setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : {
-    ...r, name: it.product, active: it.active || [it.ingredient, it.strength].filter(Boolean).join(" "),
-    unit: sellingUnit(it.packaging) || r.unit, packaging: it.packaging || r.packaging, reg_no: it.reg_no,
-    ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country, _error: undefined,
-  })), i));
+  const pick = (i: number, it: DavItem) => { setStage("idle"); setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : { ...pickIntoRow(r, it), _error: undefined })), i)); };
 
   // Excel: tab between cells, newline between rows. Fills right and down from the
   // cell pasted into, adding rows as needed; a single value pastes normally.
