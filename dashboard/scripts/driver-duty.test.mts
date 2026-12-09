@@ -3,7 +3,7 @@
  *   npx tsx scripts/driver-duty.test.mts
  */
 import assert from "node:assert/strict";
-import { driverDuty, pscCode } from "../src/lib/driver-duty";
+import { driverDuty, pscCode, rulePsc, type ClientPsc } from "../src/lib/driver-duty";
 import type { Mapping } from "../src/lib/types";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -14,7 +14,14 @@ const rule = (customer_id: string, start: string | null, end: string | null, fix
   shift_start: start ? t(start) : null, shift_end: end ? t(end) : null, bot_token: "", chat_id: "", alt_drop_off_id: "",
 });
 const psc: Record<string, string> = { c1: "D026", c2: "D026", c3: "D014", c4: "D001" };
-const pscOf = (id: string) => psc[id] ?? null;
+const pscOf = (m: Mapping) => psc[m.customer_id] ?? null;
+
+// A rule's PSC: its own drop-off when that is a PSC, else the client's default drop-off.
+const maps: ClientPsc = { dropoff: new Map([["c9", "D033"]]), own: new Map([["p41", "D041"]]) };
+assert.equal(rulePsc(rule("c9", null, null, A), maps), "D033");
+assert.equal(rulePsc({ ...rule("c9", null, null, A), dropoff_id: "p41" }, maps), "D041");
+assert.equal(rulePsc({ ...rule("c9", null, null, A), dropoff_id: "sendout-lab" }, maps), "D033");
+assert.equal(rulePsc(rule("nodefault", null, null, A), maps), null);
 
 assert.equal(pscCode("BRA - D026"), "D026");
 assert.equal(pscCode("SENDOUT4 - D5 - NCThanh"), null);

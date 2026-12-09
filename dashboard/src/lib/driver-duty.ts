@@ -6,15 +6,15 @@
  *
  * Read from the rules the leave route ALREADY loads for every date it answers
  * (`mappingsForDate`, which also carries the Sunday roster), plus one map of
- * client → nearest PSC. That map is the only new read: one slim select of
- * `master_clients_read`, kept per instance per day, because a client's nearest
- * PSC moves only when the client moves. It fails open — no map means hours
- * without PSCs, never a failed leave panel.
+ * client → PSC. That map is the only new read: one slim select of
+ * `master_clients_read`, kept per instance per day. It fails open — no map
+ * means hours without PSCs, never a failed leave panel.
  *
- * A PSC here is the pickup's NEAREST PSC (`nearest_psc_name`, "BRA - D026" on
- * every client), i.e. the area the driver covers. Not the rule's drop-off: a
- * drop-off can be a send-out lab, which says where samples go, not whose area
- * is left uncovered.
+ * A rule's PSC is where its samples go: the rule's own drop-off when that is a
+ * PSC, else the pickup's DEFAULT drop-off (`default_dropoff_name`, from
+ * pickup_setup). NOT the nearest PSC — the user (2026-12-10): a client nearest
+ * D041 that drops at D033 is D033's work. A client with no default drop-off
+ * adds hours but no PSC.
  */
 import type { Mapping } from "./types";
 import { sbSelectAll } from "./supabase-rest";
@@ -87,7 +87,7 @@ export function pscCode(name: string | null | undefined): string | null {
 export function driverDuty(
   driverIds: Iterable<string>,
   rules: readonly Mapping[],
-  pscOf: (customerId: string) => string | null,
+  pscOf: (rule: Mapping) => string | null,
 ): Record<string, DriverDuty> {
   const asked = new Set(driverIds);
   type Acc = { fixed: Block[]; smart: Block[]; pscs: Map<string, { fixed: boolean; blocks: Block[]; rules: number }> };
@@ -98,7 +98,7 @@ export function driverDuty(
     for (const id of m.smart_driver_id) if (asked.has(id)) ids.add(id);
     if (ids.size === 0) continue;
     const blocks = ruleBlocks(m);
-    const code = pscOf(m.customer_id);
+    const code = pscOf(m);
     for (const id of ids) {
       // A smart pool of ONE is a fixed rule in all but name (holdsRouteOn reads it so too).
       const fixed = id === fixedId || m.smart_driver_id.length === 1;
@@ -128,29 +128,41 @@ export function driverDuty(
   return out;
 }
 
-let clientPsc: { day: string; map: Map<string, string> } | null = null;
-let inflight: { day: string; p: Promise<Map<string, string>> } | null = null;
+export interface ClientPsc {
+  /** client → its default drop-off's PSC code. */
+  dropoff: Map<string, string>;
+  /** a PSC's own customer id → its code, for a rule that names its drop-off. */
+  own: Map<string, string>;
+}
 
-/** client customer_id → its nearest PSC code. Per instance per day; empty on a failed read. */
-export async function loadClientPsc(): Promise<Map<string, string>> {
+/** The PSC a rule's samples go to — see the header. */
+export function rulePsc(m: Mapping, p: ClientPsc): string | null {
+  return (m.dropoff_id && p.own.get(m.dropoff_id)) || p.dropoff.get(m.customer_id) || null;
+}
+
+let clientPsc: { day: string; map: ClientPsc } | null = null;
+let inflight: { day: string; p: Promise<ClientPsc> } | null = null;
+
+/** Per instance per day; empty on a failed read. */
+export async function loadClientPsc(): Promise<ClientPsc> {
   const day = vnDate();
   if (clientPsc?.day === day) return clientPsc.map;
   if (inflight?.day === day) return inflight.p;
-  const p = (async () => {
+  const p = (async (): Promise<ClientPsc> => {
+    const map: ClientPsc = { dropoff: new Map(), own: new Map() };
     try {
-      const rows = await sbSelectAll<{ customer_id: string; nearest_psc_name: string | null }>(
-        "master_clients_read", "select=customer_id,nearest_psc_name", "customer_id.asc");
-      const map = new Map<string, string>();
+      const rows = await sbSelectAll<{ customer_id: string; customer_name: string | null; default_dropoff_name: string | null }>(
+        "master_clients_read", "select=customer_id,customer_name,default_dropoff_name", "customer_id.asc");
       for (const r of rows) {
-        const code = pscCode(r.nearest_psc_name);
-        if (code) map.set(r.customer_id, code);
+        const drop = pscCode(r.default_dropoff_name);
+        if (drop) map.dropoff.set(r.customer_id, drop);
+        if (/^BRA - D\d{3}$/.test((r.customer_name ?? "").trim())) map.own.set(r.customer_id, pscCode(r.customer_name)!);
       }
-      if (map.size) clientPsc = { day, map };
-      return map;
+      if (map.dropoff.size) clientPsc = { day, map };
     } catch (e) {
       console.error("[driver-duty] client PSCs:", e instanceof Error ? e.message : e);
-      return new Map<string, string>();
     }
+    return map;
   })();
   inflight = { day, p };
   try { return await p; } finally { if (inflight?.p === p) inflight = null; }

@@ -11,7 +11,7 @@ import {
   resignationOn,
   type LeaveOnDate,
 } from "@/lib/leave-config";
-import { driverDuty, loadClientPsc } from "@/lib/driver-duty";
+import { driverDuty, loadClientPsc, rulePsc } from "@/lib/driver-duty";
 import { mappingsForDate } from "@/lib/day-config";
 import { dropResignCovers, endResignationOn, ensureResignCover } from "@/lib/resignation-write";
 import { LeaveWriteError, type LeaveSubWrite } from "@/lib/leave-rows";
@@ -73,13 +73,13 @@ export async function GET(req: NextRequest) {
       return [d, (id: string) => !!rules && holdsRouteOn(id, rules)] as const;
     }));
     // Each listed driver's hours + PSCs that day (lib/driver-duty.ts): off the
-    // rules just read, plus one per-instance-per-day client → PSC map.
+    // rules just read, plus one per-instance-per-day client → default drop-off PSC map.
     const clientPsc = await loadClientPsc();
     const onDate = (date: string): LeaveOnDate[] => {
       const list = leaveEntriesOnDate(date, entries, holds.get(date));
       const rules = rulesByDate.get(date);
       if (!rules || list.length === 0) return list;
-      const duty = driverDuty(list.map((e) => e.driver_id), rules, (id) => clientPsc.get(id) ?? null);
+      const duty = driverDuty(list.map((e) => e.driver_id), rules, (m) => rulePsc(m, clientPsc));
       return list.map((e) => (duty[e.driver_id] ? { ...e, duty: duty[e.driver_id] } : e));
     };
     return NextResponse.json({
