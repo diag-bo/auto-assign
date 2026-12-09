@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, LockOpen, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
+import { KqvtBookingPanel } from "./kqvt-booking-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -90,6 +91,7 @@ export function JobAdminPanel({
   const inputId = useId();
 
   // ── Search ────────────────────────────────────────────────────────────────
+  const [mode, setMode] = useState<"fix" | "kqvt">("fix");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -282,6 +284,7 @@ export function JobAdminPanel({
   // "Điều chỉnh" on a Cần xử lý row: put the job here without retyping its number.
   useEffect(() => {
     if (!openRequest) return;
+    setMode("fix");
     setQuery(String(openRequest.jobId));
     lookupById(openRequest.jobId);
     // On a phone this panel sits below the list; bring it to the reader.
@@ -410,15 +413,44 @@ export function JobAdminPanel({
   const driverName = driverId ? driverNames.get(driverId) : undefined;
   const unlockedUntil = driverId && (openUntil[driverId] ?? 0) > now ? openUntil[driverId] : null;
 
+  // Two jobs in one panel: fix an existing job, or book a KQ/VT trip from a PSC.
+  const modeBtn = (m: "fix" | "kqvt") =>
+    `flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+      mode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
+  const header = (
+    <CardHeader className="px-4 gap-2">
+      <CardTitle className="text-sm">Điều chỉnh job</CardTitle>
+      <div role="group" aria-label="Chọn việc" className="flex gap-1 rounded-lg border border-slate-200 p-0.5">
+        <button type="button" aria-pressed={mode === "fix"} onClick={() => setMode("fix")} className={modeBtn("fix")}>
+          <Wrench aria-hidden className="size-3.5" /> Sửa job
+        </button>
+        <button type="button" aria-pressed={mode === "kqvt"} onClick={() => setMode("kqvt")} className={modeBtn("kqvt")}>
+          <Package aria-hidden className="size-3.5" /> Giao KQ/VT
+        </button>
+      </div>
+      <p className="text-xs text-slate-600">{mode === "fix"
+        ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
+        : "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."}</p>
+    </CardHeader>
+  );
+
+  if (mode === "kqvt") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <KqvtBookingPanel />
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     // Beside the Cần xử lý list on a wide screen (the tool you reach for when
     // fixing a row there), below it on a phone. It fetches nothing until someone
     // searches or presses "Điều chỉnh" on a row.
     <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
-      <CardHeader className="px-4 gap-1">
-        <CardTitle className="text-sm">Điều chỉnh job</CardTitle>
-        <p className="text-xs text-slate-600">Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job.</p>
-      </CardHeader>
+      {header}
 
       <CardContent className="px-4 flex flex-col gap-3 lg:flex-1 lg:min-h-0">
         <form

@@ -7,6 +7,7 @@ import { useParams } from "next/navigation";
 import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
+  Hourglass, CalendarClock, Truck, CircleCheck, Package, MapPinCheck,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { placeLabel } from "@/lib/place-label";
@@ -253,6 +254,19 @@ function stateText(state: TripState, kqvt = false): string {
   return "Đã giao";
 }
 
+/** The tag's picture, the same language for a sample trip and a KQ/VT one: what is
+ *  being fetched (test tubes / package) while the driver heads out, a truck on the
+ *  way, a tick once handed over. Words stay beside it; the icon is never alone. */
+function StateIcon({ state, kqvt = false }: { state: TripState; kqvt?: boolean }) {
+  const cls = "w-3 h-3 shrink-0";
+  if (state === 0) return <Hourglass aria-hidden className={cls} />;
+  if (state === 5) return <CalendarClock aria-hidden className={cls} />;
+  if (state === 1) return kqvt ? <Package aria-hidden className={cls} /> : <TestTubes aria-hidden className={cls} />;
+  if (state === 2) return <Truck aria-hidden className={cls} />;
+  if (state === 4) return <XCircle aria-hidden className={cls} />;
+  return <CircleCheck aria-hidden className={cls} />;
+}
+
 function initial(name?: string | null): string {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   return parts.length ? parts[parts.length - 1][0].toUpperCase() : "?";
@@ -283,17 +297,23 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
             {i > 0 && (
               <span
                 aria-hidden
-                className={`absolute top-[5px] -left-1/2 w-full h-[3px] ${done || current ? "bg-green-600" : "bg-slate-200"}`}
+                className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${done || current ? "bg-green-600" : "bg-slate-200"}`}
               />
             )}
+            {/* Each step wears its own picture: what is collected (test tubes or a
+                package), then the place it is handed over. */}
             <span
               aria-hidden
-              className={`relative z-10 w-3.5 h-3.5 rounded-full border-[3px] ${
-                done ? "bg-green-600 border-green-600"
-                  : current ? "bg-white border-blue-600 animate-pulse"
-                  : "bg-slate-200 border-slate-200"
+              className={`relative z-10 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                done ? "bg-green-600 border-green-600 text-white"
+                  : current ? "bg-white border-blue-600 text-blue-700 motion-safe:animate-pulse"
+                  : "bg-slate-100 border-slate-200 text-slate-400"
               }`}
-            />
+            >
+              {i === 0
+                ? (isKqvt(job) ? <Package className="w-3 h-3" /> : <TestTubes className="w-3 h-3" />)
+                : <MapPinCheck className="w-3 h-3" />}
+            </span>
             <span className={`mt-1.5 text-[10px] font-semibold leading-tight text-center ${
               done ? "text-green-700" : current ? "text-blue-700" : "text-slate-500"
             }`}>
@@ -473,8 +493,8 @@ function JobSheet({ job, onClose, brief = false, photos }: { job: Job; onClose: 
           <p className="text-lg font-extrabold tracking-tight text-slate-800">
             {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-4 h-4 text-slate-500 mx-0.5 shrink-0" /> {placeLabel(d?.customer_name ?? "")}
           </p>
-          <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {stateText(state, isKqvt(shown))}
+          <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
+            <StateIcon state={state} kqvt={isKqvt(shown)} />{stateText(state, isKqvt(shown))}
           </span>
         </div>
 
@@ -625,7 +645,7 @@ function IncomingBlock({ jobs, etaMins, now, notes, onOpen }: { jobs: Job[]; eta
                 </td>
                 <td className="py-2.5 px-1 truncate text-slate-600">{driverText(j.driver?.last_name)}</td>
                 <td className="py-2.5 px-1">
-                  <span className={`inline-block px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${STATE_STYLE[state]}`}>{SHORT_STATE[state] ?? stateText(state, isKqvt(j))}</span>
+                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${STATE_STYLE[state]}`}><StateIcon state={state} kqvt={isKqvt(j)} />{SHORT_STATE[state] ?? stateText(state, isKqvt(j))}</span>
                 </td>
                 <td className={`py-2.5 pl-1 pr-4 text-right tabular-nums ${late ? "text-amber-700" : "text-slate-900"}`}>
                   {eta == null ? <span className="text-slate-400">—</span> : (
@@ -792,8 +812,8 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
               )}
             </div>
           </div>
-          <span className={`flex-none text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {threePl ? "Đã gửi qua đối tác" : stateText(state, kqvt)}
+          <span className={`flex-none inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
+            {threePl ? <><Bike aria-hidden className="w-3 h-3 shrink-0" />Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{stateText(state, kqvt)}</>}
           </span>
         </div>
 
@@ -883,8 +903,8 @@ function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendV
         </div>
         {/* A trip created with its driver already on it has been dispatched — saying
             "chờ điều phối" next to that driver's name contradicts itself. */}
-        <span className={`flex-none text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[req.driver_name ? 1 : 0]}`}>
-          {stateText(req.driver_name ? 1 : 0)}
+        <span className={`flex-none inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[req.driver_name ? 1 : 0]}`}>
+          <StateIcon state={req.driver_name ? 1 : 0} />{stateText(req.driver_name ? 1 : 0)}
         </span>
       </div>
       {req.driver_name ? (
