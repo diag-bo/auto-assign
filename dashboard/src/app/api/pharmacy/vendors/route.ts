@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminName } from "@/lib/admin-session";
-import { sbInsert, sbPatch, sbSelect } from "@/lib/supabase-rest";
+import { sbDelete, sbInsert, sbPatch, sbSelect } from "@/lib/supabase-rest";
 import type { Vendor } from "@/lib/pharmacy-import";
 
 // ── /api/pharmacy/vendors — the vendor list of the ERP import table ──────────
 // GET: every vendor. POST {name, code?}: a new vendor, its code optional (one
 // added without one is listed as a to-do on the page's vendor panel, the ONE
 // place vendors are typed — user 2026-12-10). PATCH {id, code}: fill the code.
+// DELETE ?id=: remove a vendor still WITHOUT a code (a test or a typo; user
+// 2026-12-10), never one a saved batch used — a coded vendor is Finance's.
 // Anyone signed in may do both (user, 2026-12-09: "anyone for now").
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -49,5 +51,19 @@ export async function PATCH(req: NextRequest) {
     const [v] = await sbPatch<Vendor>("pharmacy_vendors", `id=eq.${id}`, { code });
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
     return NextResponse.json({ vendor: { id: v.id, code: v.code, name: v.name } });
+  } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
+}
+
+export async function DELETE(req: NextRequest) {
+  const id = Number(req.nextUrl.searchParams.get("id"));
+  if (!Number.isSafeInteger(id) || id <= 0) return err("Thiếu nhà cung cấp", 400);
+  try {
+    const [v] = await sbSelect<Vendor>("pharmacy_vendors", `select=id,code,name&id=eq.${id}`);
+    if (!v) return err("Không tìm thấy nhà cung cấp", 404);
+    if (v.code) return err(`${v.name} đã có mã ${v.code}, không xoá được ở đây`, 409);
+    const used = await sbSelect<{ id: number }>("pharmacy_import_batches", `select=id&rows=cs.${encodeURIComponent(JSON.stringify([{ vendor_id: id }]))}&limit=1`);
+    if (used.length) return err(`${v.name} đã dùng trong một lô đã xuất, không xoá được`, 409);
+    await sbDelete("pharmacy_vendors", `id=eq.${id}&code=is.null`);
+    return NextResponse.json({ deleted: id });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
