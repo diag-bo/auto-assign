@@ -22,7 +22,17 @@ import { PatternTimeSelect } from "./pattern-time-select";
 type FtDriver = { driver_id: string; employee_code: string; name: string };
 type Check = { checked_at: string; range_from: string; range_to: string; findings: FtFinding[] };
 type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
-  errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null; findings: FtFinding[] | null };
+  errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null;
+  conflicts?: MisaConflict[]; findings: FtFinding[] | null };
+type MisaConflict = { code: string; blocking: boolean; employees: { code: string | null; name: string | null }[]; more: number; hours?: number; message?: string | null };
+
+/** What MISA's import objected to, in the words of its own popups. */
+const conflictText = (c: MisaConflict) =>
+  c.code === "IMPORT_EXISTING_OVERLAP" ? "Trùng với ca đã phân sẵn trong MISA"
+  : c.code === "IMPORT_MIN_REST_HOURS" ? `Nghỉ giữa hai ca dưới ${c.hours ?? 12} giờ`
+  : c.code === "OVER_RANGE_STANDARD" ? "Vượt giờ công chuẩn"
+  : c.code === "IMPORT_SELF_OVERLAP" ? "Hai ca trong file chồng giờ nhau"
+  : `MISA báo ${c.code}${c.message ? `: ${c.message}` : ""}`;
 
 type Data = { plans: FtPlan[]; drivers: FtDriver[]; holidays: { date: string; name: string }[]; check: Check | null };
 
@@ -156,11 +166,11 @@ export function FtPlanPanel() {
     toast.success(`Đã xuất ${n} tài xế cho tháng ${month.slice(5, 7)}/${month.slice(0, 4)}`);
   };
 
-  const pushToMisa = async (apply: boolean) => {
+  const pushToMisa = async (apply: boolean, skipConflicts = false) => {
     setPush((p) => ({ ...p, busy: true, error: null, ...(apply ? {} : { result: null }) }));
     try {
       const r = await fetch("/api/ft-plan/misa", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(apply ? { month, apply, code: push.code } : { month }) });
+        body: JSON.stringify(apply ? { month, apply, code: push.code, ...(skipConflicts ? { skip_conflicts: true } : {}) } : { month }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setPush({ busy: false, code: "", result: j as MisaPush, error: null });
@@ -215,6 +225,34 @@ export function FtPlanPanel() {
                     {push.result.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
                       : push.result.findings.length ? `MISA đọc lại còn lệch ${push.result.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
                   </p>
+                ) : push.result.conflicts?.length ? (
+                  <div className="rounded-md border border-amber-300 bg-amber-50 p-2">
+                    <p className="flex items-center gap-1.5 font-medium text-amber-900"><AlertTriangle className="h-4 w-4" />MISA chưa ghi gì. MISA cảnh báo:</p>
+                    <ul className="mt-1 list-disc pl-5">
+                      {push.result.conflicts.map((c, i) => {
+                        const names = c.employees.map((e) => e.name || e.code).filter(Boolean);
+                        const extra = c.more + Math.max(0, names.length - 12);
+                        return (
+                          <li key={i}>
+                            <b>{conflictText(c)}</b>{c.blocking ? " (MISA chặn)" : ""}
+                            {names.length > 0 && `: ${names.slice(0, 12).join(", ")}${extra ? ` và ${extra} người khác` : ""}`}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {push.result.conflicts.some((c) => c.blocking) ? (
+                      <p className="mt-1">MISA không cho nhập tiếp. Sửa lịch năm (hoặc ca trong MISA) rồi Kiểm tra lại.</p>
+                    ) : (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span>Giống nút &quot;Tiếp tục&quot; trên màn hình MISA:</span>
+                        <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+                          value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
+                        <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true, true)}>
+                          {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Vẫn đẩy, bỏ qua cảnh báo
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : push.result.import_error ? (
                   <p className="font-medium text-red-700">MISA từ chối khi nhập: {push.result.import_error}</p>
                 ) : push.result.invalid ? (

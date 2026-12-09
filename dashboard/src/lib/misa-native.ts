@@ -96,6 +96,6 @@ export async function runNativeMisa(months:string[]) {
 /** Push a month of the year shift plan into MISA. Guarded by /api/ft-plan/misa —
  *  nothing else may call this with `apply`. */
 export async function pushMisaShiftPlan(args: { bytes: Uint8Array; fileName: string; captions: string[]; keepBlank: boolean;
-  apply: boolean; month: string; beforeSend?: (check: ShiftImportCheck) => Promise<void> }) {
+  apply: boolean; skipConflicts?: boolean; month: string; beforeSend?: (check: ShiftImportCheck) => Promise<void> }) {
   return pushShiftPlan({ ...browserOptions(), session, ...args });
 }
