@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -51,6 +51,23 @@ type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distan
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
+
+/** Which deploy this page is running (next.config.ts bakes it in at build): the
+ *  merged PR's number and the build time, so after a merge a reload shows whether
+ *  the new version is live. The full commit title is on hover. */
+function BuildTag() {
+  const pr = process.env.NEXT_PUBLIC_BUILD_PR;
+  const sha = process.env.NEXT_PUBLIC_BUILD_SHA;
+  const at = process.env.NEXT_PUBLIC_BUILD_AT;
+  const title = process.env.NEXT_PUBLIC_BUILD_TITLE;
+  return (
+    <span className="flex items-center gap-1 whitespace-nowrap text-xs font-normal text-slate-400 tabular-nums"
+      title={`Phiên bản đang chạy\n${title || sha}\nCommit ${sha} · build ${at}`}>
+      <Tag aria-hidden="true" className="size-3" />
+      <span className="sr-only">Phiên bản</span>{pr ? `#${pr}` : sha} · {at}
+    </span>
+  );
+}
 
 export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -744,7 +761,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
 
       {/* Header — wraps to multiple rows on narrow screens */}
       <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 justify-between shrink-0">
-        <h1 className="shrink-0 text-base 2xl:text-lg font-semibold" title="Fleet Auto-Assign">Fleet</h1>
+        <div className="shrink-0 flex items-baseline gap-2">
+          <h1 className="text-base 2xl:text-lg font-semibold" title="Fleet Auto-Assign">Fleet</h1>
+          <BuildTag />
+        </div>
 
         {/* Below 1200px the menu WRAPS onto as many rows as it needs: as one
             sideways-scrolling row, phones showed the last tabs cut off at the
