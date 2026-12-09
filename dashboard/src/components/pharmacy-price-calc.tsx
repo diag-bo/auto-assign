@@ -4,11 +4,14 @@ import { useId, useState } from "react";
 import { HoverCard } from "radix-ui";
 import { Info } from "lucide-react";
 import { MARKUP_TIERS, maxRetailPrice, overDeclared } from "@/lib/pharmacy-pricing";
+import { unitCostFromBox } from "@/lib/pharmacy-drugs";
 
-// The selling-price block of /pharmacy's add-drug form. ONE field in — the
-// buying price of one selling unit, VAT included — and ONE number out: the price
-// the patient pays, the legal maximum of Nghị định 163/2025 (supervisor,
-// 2026-12-08: "just 1 field, return the final selling price"). The markup applies
+// The selling-price block of /pharmacy's add-drug form. ONE price in — the
+// buying price of one BOX, VAT included, as the vendor quotes it (user,
+// 2026-12-09), with the units in a box read from the packaging and editable — and
+// ONE number out: the price the patient pays for one selling unit, the legal
+// maximum of Nghị định 163/2025 (supervisor, 2026-12-08: "just 1 field, return the
+// final selling price"). The markup applies
 // to the VAT-inclusive price, so the VAT rate does not change it. A DAV declared
 // price recorded on the drug (price source "DAV declared") still caps it, quietly.
 // The rule lives in lib/pharmacy-pricing.ts; its tier table is a hover card.
@@ -70,28 +73,48 @@ export function finalPrice(cost: string, cap: number | null): { price: number; m
   return { price: capped ? cap! : r.walkin, markup: r.markup, capped };
 }
 
-export function PriceCalc({ cost, onChange, cap }: {
-  cost: string;
+/** The buying price of one selling unit from a box price and the units per box
+ *  (typed, else read from the packaging). 0 when either is missing. */
+export const unitCostOf = (boxCost: string, perBox: string, autoPerBox: number) =>
+  unitCostFromBox(Number(boxCost) || 0, Number(perBox) || autoPerBox);
+
+export function PriceCalc({ cost, onChange, perBox, onPerBox, autoPerBox, unit, cap }: {
+  cost: string;                      // one BOX, VAT included
   onChange: (cost: string) => void;
-  cap: number | null;   // "DAV declared" recorded in the drug's price source
+  perBox: string;                    // typed units per box; "" = autoPerBox
+  onPerBox: (perBox: string) => void;
+  autoPerBox: number;                // read from the packaging, 0 = unknown
+  unit: string;                      // the selling unit, "viên"
+  cap: number | null;                // "DAV declared" recorded in the drug's price source
 }) {
-  const r = finalPrice(cost, cap);
+  const unitCost = unitCostOf(cost, perBox, autoPerBox);
+  const r = finalPrice(unitCost ? String(unitCost) : "", cap);
+  const u = unit || "đơn vị";
   return (
     <div className="flex flex-col gap-2.5">
-      <label className="text-xs font-medium text-slate-600">Giá mua 1 đơn vị bán, đã gồm VAT
-        <span className="relative mt-1 block">
-          <input className={`${field} pr-7`} inputMode="numeric" placeholder="12.713" value={grouped(cost)}
-            onChange={(e) => onChange(digits(e.target.value))} />
-          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-slate-400">đ</span>
-        </span>
-      </label>
+      <div className="flex gap-2">
+        <label className="min-w-0 flex-1 text-xs font-medium text-slate-600">Giá mua 1 hộp, đã gồm VAT
+          <span className="relative mt-1 block">
+            <input className={`${field} pr-7`} inputMode="numeric" placeholder="381.390" value={grouped(cost)}
+              onChange={(e) => onChange(digits(e.target.value))} />
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-sm text-slate-400">đ</span>
+          </span>
+        </label>
+        <label className="w-24 text-xs font-medium text-slate-600">Số {u} / hộp
+          <input className={`${field} mt-1 text-right`} inputMode="numeric" value={perBox} placeholder={autoPerBox ? String(autoPerBox) : "?"}
+            title={autoPerBox ? `Đọc từ quy cách: ${autoPerBox}. Gõ số khác để sửa.` : "Không đọc được từ quy cách — gõ số."}
+            onChange={(e) => onPerBox(digits(e.target.value))} />
+        </label>
+      </div>
+      {Number(cost) > 0 && !(Number(perBox) || autoPerBox) && <p className="text-xs text-amber-800">Gõ số {u} trong 1 hộp để tính giá 1 {u}.</p>}
       <div aria-live="polite" className="rounded-md bg-slate-50 px-3 py-2.5">
         <p className="flex items-center gap-1 text-xs text-slate-600">
-          Giá bán cho khách <TierCard markup={r?.markup ?? null} />
+          Giá bán cho khách, 1 {u} <TierCard markup={r?.markup ?? null} />
         </p>
         {r
           ? <p className="text-2xl font-semibold tabular-nums text-slate-900">{vnd(r.price)}</p>
-          : <p className="mt-0.5 text-sm text-slate-500">Nhập giá mua để tính.</p>}
+          : <p className="mt-0.5 text-sm text-slate-500">Nhập giá mua 1 hộp để tính.</p>}
+        {r && <p className="mt-0.5 text-xs text-slate-500">Giá mua 1 {u}: {vnd(unitCost)} (gồm VAT)</p>}
         {r?.capped && <p className="mt-1 text-xs text-slate-600">Theo giá kê khai DAV của thuốc này.</p>}
       </div>
     </div>

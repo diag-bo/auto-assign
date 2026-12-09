@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -121,3 +121,17 @@ console.log("pharmacy-drugs: ok");
   assert.deepEqual(readRefreshState(JSON.stringify({ at: "x", next: 500, total: 9000, failed: [0, "a", -1] })), { at: "x", next: 500, total: 9000, failed: [0] });
 }
 console.log("refresh resume: ok");
+
+// ── units per box, from DAV's packaging (2026-12-09) ──
+assert.equal(unitsPerBox("Hộp 3 vỉ x 10 viên nang cứng"), 30);
+assert.equal(unitsPerBox("Hộp 10 ống x 5ml"), 10);
+assert.equal(unitsPerBox("Hộp 1 lọ 30 viên"), 30);
+assert.equal(unitsPerBox("Hộp 20 gói x 3g"), 20);
+assert.equal(unitsPerBox("Chai 100ml"), 1);
+assert.equal(unitsPerBox("Tuýp 15g"), 1);
+assert.equal(unitsPerBox("Hộp 2 vỉ x 14 viên; Hộp 10 vỉ x 10 viên"), 28);
+assert.equal(unitsPerBox("Đóng theo lô"), 0);
+assert.equal(unitsPerBox(""), 0);
+assert.equal(unitCostFromBox(381390, 30), 12713);
+assert.equal(unitCostFromBox(381390, 0), 0);
+console.log("units per box: ok");

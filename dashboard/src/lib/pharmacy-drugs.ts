@@ -178,6 +178,27 @@ export function sellingUnit(packaging: string): string {
   for (let i = words.length - 1; i >= 0; i--) if (UNITS.includes(words[i])) return words[i] === "tube" ? "tuýp" : words[i];
   return "";
 }
+/** How many selling units one box holds, from DAV's packaging: every count in the
+ *  FIRST packaging listed multiplied ("Hộp 3 vỉ x 10 viên nang cứng" → 30; "Hộp 10
+ *  ống x 5ml" → 10 — ml, g and mg are sizes, not counts). A pack that IS the selling
+ *  unit ("Chai 100ml", "Tuýp 15g") → 1. 0 = cannot tell: a person types it. Vendors
+ *  quote a price per box; the price per selling unit is that ÷ this (user, 2026-12-09). */
+export function unitsPerBox(packaging: string): number {
+  const first = part(packaging).split(/[;,\n]|\bhoặc\b/)[0] ?? "";
+  let n = 0;
+  for (const m of first.matchAll(/(\d+)\s*([a-zà-ỹđ]+)/g)) {
+    if (!UNITS.includes(m[2])) continue;
+    const k = Number(m[1]);
+    if (k > 0) n = (n || 1) * k;
+  }
+  if (n) return n;
+  const head = first.split(/[\s,x×()]+/).filter(Boolean)[0] ?? "";
+  return UNITS.includes(head) && sellingUnit(first) === (head === "tube" ? "tuýp" : head) ? 1 : 0;
+}
+
+/** Buying price of ONE selling unit from the box price; 0 when either is missing. */
+export const unitCostFromBox = (boxCost: number, perBox: number) => (boxCost > 0 && perBox > 0 ? boxCost / perBox : 0);
+
 /** The units offered in the add form's "Đơn vị tính" box (typing another is allowed). */
 export const SELLING_UNITS = UNITS.filter((u) => u !== "tube");
 
