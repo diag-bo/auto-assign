@@ -1,3 +1,4 @@
+import type { DriverDuty } from "./driver-duty";
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
 import { masterLeaveGrid } from "./master-leave";
@@ -188,6 +189,9 @@ export interface LeaveOnDate {
    *  `subs` are that date's cover. `leave_from` stays the resignation's own, so
    *  the delete button still addresses the resignation. */
   cover_date?: string;
+  /** Hours + PSCs the config gives this driver on the date (leave panel only,
+   *  added by /api/leave-status — lib/driver-duty.ts). */
+  duty?: DriverDuty;
 }
 
 /**
