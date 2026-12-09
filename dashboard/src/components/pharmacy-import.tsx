@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
-import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
+import { BadgeCheck, Building2, Calculator, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
@@ -208,16 +208,10 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white">
-      <ol className="flex flex-col gap-1 border-b border-slate-200 px-3 py-2 text-xs text-slate-700 lg:flex-row lg:gap-6">
-        <li><b className="font-semibold">1.</b> Gõ Tên thuốc rồi chọn từ danh sách DAV — hoặc dán từ Excel vào ô đầu, cột theo thứ tự bảng.</li>
-        <li><b className="font-semibold">2.</b> Ô vàng ở Quy cách: thuốc có nhiều loại hộp, chọn hộp nhà cung cấp bán.</li>
-        <li><b className="font-semibold">3.</b> Gõ giá mua 1 hộp như nhà cung cấp báo, đã gồm VAT. Giá bán tự tính.</li>
-      </ol>
-
       {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
       {noCode.length > 0 && (
         <div className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-          <p className="font-semibold">Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa tạo được.</p>
+          <p className="flex items-center gap-1 font-semibold"><Building2 aria-hidden="true" className="size-3.5" /> Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa tạo được.</p>
           <ul className="mt-1 flex flex-col gap-1">
             {noCode.map((v) => (
               <li key={v.id} className="flex flex-wrap items-center gap-2">
@@ -247,16 +241,18 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
           <thead>
             <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
               <th className="sticky left-0 bg-white" />
-              <th colSpan={4} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Thuốc</th>
-              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Hộp</th>
-              <th colSpan={3} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Mua vào</th>
-              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Đăng ký</th>
-              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 text-right font-medium">Tự tính</th>
+              <Group span={4} icon={Pill} label="Thuốc" hint="Gõ Tên thuốc rồi chọn từ DAV, hoặc dán từ Excel vào ô đầu (cột theo thứ tự bảng)" />
+              <Group span={2} icon={Package} label="Hộp" hint="Ô vàng: DAV ghi nhiều loại hộp — chọn hộp nhà cung cấp bán" />
+              <Group span={3} icon={ShoppingCart} label="Mua vào" hint="Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" />
+              <Group span={2} icon={BadgeCheck} label="Đăng ký" />
+              <Group span={2} icon={Calculator} label="Tự tính" right hint="Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163/2025" />
               <th colSpan={2} />
             </tr>
             <tr className="text-left text-slate-600">
               <th className="sticky left-0 bg-white px-1.5 py-1 font-medium">#</th>
-              {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.label}</th>)}
+              {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.key === "name"
+                ? <span className="flex items-center gap-1">{c.label}<span title="Dán được từ Excel vào ô này"><ClipboardPaste aria-hidden="true" className="size-3.5 text-slate-400" /><span className="sr-only">Dán được từ Excel</span></span></span>
+                : c.label}</th>)}
               <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá mua 1 hộp ÷ số đv / hộp ÷ (1 + VAT) — cột giá mua trong file ERP">Giá mua 1 đv trước VAT</th>
               <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá tối đa cho khách, 1 đơn vị, theo Nghị định 163/2025">Giá bán 1 đv</th>
               <th className="min-w-40 px-1 py-1 font-medium">Tình trạng</th>
@@ -316,11 +312,11 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-1 text-right tabular-nums text-slate-600" title={unitCost > 0 ? `Gồm VAT: ${vnd(unitCost)} / ${r.unit || "đv"}` : undefined}>{unitCost > 0 ? vnd(costExVat(r)) : ""}</td>
                   <td className="px-1 text-right font-semibold tabular-nums">{price ? vnd(price) : ""}</td>
                   <td className="px-1">
-                    {r._done ? <span className="text-emerald-800">✓ Đã tạo {r._done}</span>
-                      : r._error ? <span className="text-red-800">{r._error}</span>
+                    {r._done ? <Status icon={CircleCheck} tone="text-emerald-800">Đã tạo {r._done}</Status>
+                      : r._error ? <Status icon={CircleX} tone="text-red-800">{r._error}</Status>
                       : isBlank(r) ? null
-                      : p.length ? <span className="text-amber-800">Thiếu: {p.join(", ")}</span>
-                      : <span className="text-slate-500">Sẵn sàng</span>}
+                      : p.length ? <Status icon={TriangleAlert} tone="text-amber-800">{p.join(", ")}</Status>
+                      : <Status icon={CircleCheck} tone="text-slate-500">Sẵn sàng</Status>}
                   </td>
                   <td className="px-0.5">
                     <Button type="button" size="xs" variant="ghost" disabled={off} aria-label={`Xoá dòng ${i + 1}`}
@@ -337,8 +333,8 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRows((rs) => [...rs, emptyRow()])}><Plus aria-hidden="true" /> Thêm dòng</Button>
         <span className="text-xs text-slate-600">
           {live.length === 0 ? "Chưa có dòng nào" : `${live.length} thuốc`}
-          {waiting > 0 && <span className="text-amber-800"> · {waiting} dòng còn thiếu</span>}
-          {done > 0 && <span className="text-emerald-800"> · {done} đã tạo</span>}
+          {waiting > 0 && <span className="ml-2 inline-flex items-center gap-0.5 text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> {waiting} còn thiếu</span>}
+          {done > 0 && <span className="ml-2 inline-flex items-center gap-0.5 text-emerald-800"><CircleCheck aria-hidden="true" className="size-3.5" /> {done} đã tạo</span>}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {busy ? (
@@ -357,7 +353,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
       </div>
 
       <details className="border-t border-slate-200 px-3 py-2">
-        <summary className="cursor-pointer text-xs font-medium text-slate-600">File ERP đã xuất {batches ? `(${batches.length})` : ""} — tải lại bất cứ lúc nào</summary>
+        <summary className="flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-600"><FileSpreadsheet aria-hidden="true" className="size-3.5" /> File ERP đã xuất {batches ? `(${batches.length})` : ""}</summary>
         {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-600">Chưa xuất file nào.</p>}
         {batches && batches.length > 0 && (
           <ul className="mt-1 divide-y divide-slate-100 text-xs">
@@ -373,4 +369,18 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
       </details>
     </section>
   );
+}
+
+/** A column group of the table: an icon, a word, and the rule behind it on hover. */
+function Group({ span, icon: Icon, label, hint, right }: { span: number; icon: LucideIcon; label: string; hint?: string; right?: boolean }) {
+  return (
+    <th colSpan={span} title={hint} className={`border-b border-slate-200 px-1 pt-1.5 font-medium ${hint ? "cursor-help" : ""}`}>
+      <span className={`flex items-center gap-1 ${right ? "justify-end" : ""}`}><Icon aria-hidden="true" className="size-3.5 text-sky-700" />{label}</span>
+    </th>
+  );
+}
+
+/** A row's state: icon + words, never colour alone. */
+function Status({ icon: Icon, tone, children }: { icon: LucideIcon; tone: string; children: React.ReactNode }) {
+  return <span className={`flex items-start gap-1 ${tone}`}><Icon aria-hidden="true" className="mt-px size-3.5 shrink-0" /><span>{children}</span></span>;
 }

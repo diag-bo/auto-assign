@@ -34,7 +34,7 @@ export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r
   return { ...emptyRow(), ...rest, ...old } as ImportRow & Omit<R, "cost">;
 }
 export const emptyRow = (): ImportRow => ({
-  name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
+  name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: true,
   ingredient: "", strength: "", company: "", country: "",
 });
 
