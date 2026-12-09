@@ -915,7 +915,8 @@ function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
           Chi nhánh của bạn{wait.aheadCount > 0 ? ` · sau ${wait.aheadCount} điểm` : " · điểm kế tiếp"}
         </li>
       </ol>
-      <p className="mt-2 text-[10px] text-slate-500">Ước tính theo lộ trình trên Cartrack{loadedAt ? `, tải lúc ${vnClock(loadedAt)}` : ""}. Bấm ⟳ để cập nhật.</p>
+      {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
+      {loadedAt > 0 && <p className="mt-2 text-[10px] text-slate-500">Tải lúc {vnClock(loadedAt)} · bấm ⟳ để cập nhật</p>}
     </div>
   );
 }
