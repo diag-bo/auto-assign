@@ -1,0 +1,176 @@
+/**
+ * Lịch ca năm — the full-time drivers' planned weekly shift (Supabase
+ * `ft_shift_plans`). Pure rules only, shared by the API, the screen and
+ * scripts/ft-plan.test.mts; reads and writes live in ft-plan-store.ts.
+ *
+ * The plan is what we SEND to MISA (the monthly "Bảng phân ca tổng hợp" file);
+ * MISA stays the truth for what is worked, and nothing here ever reaches Lịch ca.
+ * The morning check compares the two and lists every day they disagree.
+ */
+
+/** One weekday: a window, or null = day off. */
+export type FtDay = { start: string; end: string } | null;
+/** One version of a person's week. days[0..6] = Sunday..Saturday (getUTCDay). */
+export type FtPlan = {
+  id: number; driver_id: string | null; employee_code: string; full_name: string;
+  unit: string; position: string; labor_type: string; days: FtDay[];
+  active_from: string; active_to: string | null; note: string; revision: number; updated_at?: string; updated_by?: string | null;
+};
+/** A MISA day as the sync stored it in driver_shifts. */
+export type MisaDay = { employee_code: string; full_name: string; shift_date: string; slot: number;
+  day_type: "working" | "off" | "holiday"; start_time: string | null; end_time: string | null };
+export type FtFinding = {
+  employee_code: string; full_name: string;
+  /** missing = plan has a shift, MISA none; extra = MISA has one, plan none;
+   *  hours = both, different times; not_in_plan / not_in_misa = the whole person. */
+  kind: "missing" | "extra" | "hours" | "not_in_plan" | "not_in_misa";
+  date: string | null; plan: string; misa: string;
+};
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const WEEKDAY_SHORT = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+/** Monday first, as people read a week. */
+export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+const dow = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+export const addDays = (date: string, n: number) => {
+  const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+};
+export function* eachDay(from: string, to: string) { for (let d = from; d <= to; d = addDays(d, 1)) yield d; }
+
+/** A week as saved: 7 entries, each null or a valid same-day window. Null = fine. */
+export function weekError(days: unknown): string | null {
+  if (!Array.isArray(days) || days.length !== 7) return "Cần đủ 7 ngày trong tuần";
+  for (const d of days) {
+    if (d === null) continue;
+    const w = d as { start?: unknown; end?: unknown };
+    if (typeof w.start !== "string" || typeof w.end !== "string" || !HHMM.test(w.start) || !HHMM.test(w.end))
+      return "Giờ phải theo dạng HH:MM";
+    if (w.start >= w.end) return "Giờ kết thúc phải sau giờ bắt đầu, trong cùng ngày";
+  }
+  if (!days.some(Boolean)) return "Tuần phải có ít nhất một ngày làm — muốn ngừng thì dùng \"Ngừng lịch\"";
+  return null;
+}
+export const cleanWeek = (days: FtDay[]): FtDay[] => days.map((d) => (d ? { start: d.start, end: d.end } : null));
+
+/** The version of a person's week in force on `date`: the latest start that has
+ *  begun and not ended. Null = no plan that day (before they started, after they left). */
+export function planOn(versions: FtPlan[], date: string): FtPlan | null {
+  let best: FtPlan | null = null;
+  for (const v of versions) {
+    if (date < v.active_from || (v.active_to && date > v.active_to)) continue;
+    if (!best || v.active_from >= best.active_from) best = v;
+  }
+  return best;
+}
+/** What the plan says for one person on one date. A holiday is always blank. */
+export function plannedDay(versions: FtPlan[], date: string, holidays: Set<string>): FtDay | undefined {
+  const p = planOn(versions, date);
+  if (!p) return undefined; // no plan at all
+  return holidays.has(date) ? null : p.days[dow(date)] ?? null;
+}
+
+export const fmtDay = (d: FtDay | undefined) => (d ? `${d.start}–${d.end}` : d === null ? "Nghỉ" : "—");
+/** The cell MISA's import expects: "06001500". */
+export const misaCode = (d: FtDay | undefined) => (d ? d.start.replace(":", "") + d.end.replace(":", "") : "");
+/** Identity of a week, for grouping. */
+export const weekKey = (days: FtDay[]) => days.map((d) => (d ? `${d.start}-${d.end}` : "-")).join("|");
+
+/** "T2–T7 06:00–15:00 · CN nghỉ": runs of consecutive days (Monday first) with
+ *  the same window, so a group reads at a glance. */
+export function weekLabel(days: FtDay[]): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < WEEK_ORDER.length) {
+    const w = days[WEEK_ORDER[i]], key = w ? `${w.start}-${w.end}` : "-";
+    let j = i;
+    while (j + 1 < WEEK_ORDER.length) {
+      const n = days[WEEK_ORDER[j + 1]];
+      if ((n ? `${n.start}-${n.end}` : "-") !== key) break;
+      j++;
+    }
+    const span = i === j ? WEEKDAY_SHORT[WEEK_ORDER[i]] : `${WEEKDAY_SHORT[WEEK_ORDER[i]]}–${WEEKDAY_SHORT[WEEK_ORDER[j]]}`;
+    parts.push(w ? `${span} ${w.start}–${w.end}` : `${span} nghỉ`);
+    i = j + 1;
+  }
+  return parts.join(" · ");
+}
+
+/** People grouped by the week in force on `date`, biggest group first. */
+export function groupByWeek(plans: FtPlan[], date: string) {
+  const byPerson = new Map<string, FtPlan[]>();
+  for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
+  const groups = new Map<string, { key: string; label: string; days: FtDay[]; people: FtPlan[] }>();
+  for (const versions of byPerson.values()) {
+    const p = planOn(versions, date);
+    if (!p) continue;
+    const key = weekKey(p.days);
+    const g = groups.get(key) ?? { key, label: weekLabel(p.days), days: p.days, people: [] };
+    g.people.push(p);
+    groups.set(key, g);
+  }
+  for (const g of groups.values()) g.people.sort((a, b) => a.full_name.localeCompare(b.full_name, "vi"));
+  return [...groups.values()].sort((a, b) => b.people.length - a.people.length || a.label.localeCompare(b.label));
+}
+
+/**
+ * Plan vs MISA over [from, to]. A holiday — in Ngày lễ, or marked so by MISA — is
+ * never compared. Leave is not a difference: MISA keeps the shift on a leave day.
+ * `ftCodes` = active full-time drivers; one of them with working days in MISA and
+ * no plan at all is reported once, not per day.
+ */
+export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<string>, from: string, to: string, ftCodes: Set<string>): FtFinding[] {
+  const byPerson = new Map<string, FtPlan[]>();
+  for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
+  const misaDay = new Map<string, MisaDay>();
+  const misaPeople = new Map<string, string>();
+  for (const r of misa) {
+    if (r.shift_date < from || r.shift_date > to || r.slot !== 1) continue;
+    misaDay.set(`${r.employee_code}|${r.shift_date}`, r);
+    if (r.day_type === "working") misaPeople.set(r.employee_code, r.full_name);
+  }
+  const out: FtFinding[] = [];
+  for (const [code, versions] of byPerson) {
+    const name = versions[versions.length - 1].full_name;
+    let planned = false, seen = false;
+    for (const date of eachDay(from, to)) {
+      const want = plannedDay(versions, date, holidays);
+      if (want === undefined) continue;
+      planned = true;
+      const got = misaDay.get(`${code}|${date}`);
+      if (got) seen = true;
+      if (holidays.has(date) || got?.day_type === "holiday") continue;
+      const has = got?.day_type === "working" && got.start_time && got.end_time
+        ? { start: got.start_time.slice(0, 5), end: got.end_time.slice(0, 5) } : null;
+      if (!got) continue; // a day MISA did not return at all is "not_in_misa" below, not 300 findings
+      const kind = want && !has ? "missing" : !want && has ? "extra"
+        : want && has && (want.start !== has.start || want.end !== has.end) ? "hours" : null;
+      if (kind) out.push({ employee_code: code, full_name: name, kind, date, plan: fmtDay(want), misa: fmtDay(has) });
+    }
+    if (planned && !seen) out.push({ employee_code: code, full_name: name, kind: "not_in_misa", date: null, plan: "", misa: "" });
+  }
+  for (const [code, name] of misaPeople)
+    if (!byPerson.has(code) && ftCodes.has(code)) out.push({ employee_code: code, full_name: name, kind: "not_in_plan", date: null, plan: "", misa: "" });
+  return out.sort((a, b) => a.full_name.localeCompare(b.full_name, "vi") || (a.date ?? "").localeCompare(b.date ?? ""));
+}
+
+export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
+  missing: "MISA thiếu ca", extra: "MISA có ca, lịch năm nghỉ", hours: "Khác giờ",
+  not_in_plan: "Có ca trong MISA, chưa có trong lịch năm", not_in_misa: "Không có ca trong MISA",
+};
+
+/** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a
+ *  plan on any of those days, ordered by staff code; holidays blank. */
+export function misaExportRows(plans: FtPlan[], from: string, to: string, holidays: Set<string>) {
+  const byPerson = new Map<string, FtPlan[]>();
+  for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
+  const dates = [...eachDay(from, to)];
+  const rows: { code: string; name: string; unit: string; position: string; labor_type: string; cells: string[] }[] = [];
+  for (const [code, versions] of byPerson) {
+    const days = dates.map((d) => plannedDay(versions, d, holidays));
+    if (days.every((d) => d === undefined)) continue;
+    const latest = [...versions].sort((a, b) => a.active_from.localeCompare(b.active_from)).filter((v) => v.active_from <= to).pop() ?? versions[0];
+    rows.push({ code, name: latest.full_name, unit: latest.unit, position: latest.position, labor_type: latest.labor_type, cells: days.map(misaCode) });
+  }
+  return { dates, rows: rows.sort((a, b) => a.code.localeCompare(b.code)) };
+}

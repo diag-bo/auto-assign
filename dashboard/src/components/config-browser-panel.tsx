@@ -13,6 +13,7 @@ import type { ConfigTimeOperator } from "@/lib/config-filters";
 import { BranchEditor, TimeSelect } from "./config-todo-panel";
 import { SundayRuleEditor } from "./sunday-rule-editor";
 import { DriverCombobox } from "./driver-combobox";
+import { isFtHandoff, ShiftHandoffPrompt } from "./ft-plan-panel";
 import { FilterMultiSelect } from "./filter-multi-select";
 import { HoverPanel } from "./hover-panel";
 import { MasterProfileEditor, DriverCreateDialog } from "./master-profile-editor";
@@ -407,7 +408,9 @@ function ReplaceDriverPanel({
   /** Every name the loaded config mentions, roster or not: a driver who has
    *  left may already be off the roster, and those rows are the ones to move. */
   fromOptions: readonly string[];
-  onDone: () => void;
+  /** handoff = a full-time driver's rules went to another full-time driver: the
+   *  parent offers to move the Lịch ca năm week too. */
+  onDone: (handoff?: { from: string; to: string; toId: string }) => void;
   onClose: () => void;
 }) {
   const [from, setFrom] = useState("");
@@ -476,7 +479,7 @@ function ReplaceDriverPanel({
       } else {
         toast.error(`Không thay được dòng nào. ${skipped[0]?.pickup}: ${skipped[0]?.reason}`);
       }
-      onDone();
+      onDone(done > 0 && toId && isFtHandoff(from, to) ? { from, to, toId } : undefined);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -715,6 +718,8 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
   const closeProfile = () => { clearProfileTimers(); setProfileHover(null); setProfileEditing(false); setGpsEditing(false); };
   const pinProfile = () => setProfileHover(p => p ? { ...p, pinned: true } : p);
   const [replacing, setReplacing] = useState(false);
+  /** After an FT→FT "Thay tài xế": offer to move the Lịch ca năm week too. */
+  const [shiftHandoff, setShiftHandoff] = useState<{ from: string; to: string; toId: string } | null>(null);
   const loadedRef = useRef<string | null>(null);
   const filterId = useId();
 
@@ -1188,9 +1193,12 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
             rows={rows}
             drivers={rosterDrivers}
             fromOptions={optionValues.drivers}
-            onDone={() => { setReplacing(false); clearSelection(); void load(true); }}
+            onDone={(h) => { setReplacing(false); setShiftHandoff(h ?? null); clearSelection(); void load(true); }}
             onClose={() => setReplacing(false)}
           />
+        )}
+        {shiftHandoff && (
+          <ShiftHandoffPrompt fromLabel={shiftHandoff.from} toLabel={shiftHandoff.to} toDriverId={shiftHandoff.toId} onClose={() => setShiftHandoff(null)} />
         )}
 
         {selectedRows.length > 0 && (

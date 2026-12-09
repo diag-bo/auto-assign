@@ -1,0 +1,92 @@
+/** Lịch ca năm: Supabase reads/writes. SERVER ONLY. Rules live in ft-plan.ts. */
+import { sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
+import { loadHolidays } from "./holidays";
+import { shiftDrivers } from "./driver-shifts";
+import { employmentOf } from "./driver-label";
+import { UUID } from "./master-reconcile";
+import { cleanWeek, comparePlan, weekError, type FtDay, type FtFinding, type FtPlan, type MisaDay } from "./ft-plan";
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const PLAN_COLS = "id,driver_id,employee_code,full_name,unit,position,labor_type,days,active_from,active_to,note,revision,updated_at,updated_by";
+
+export const loadPlans = () => sbSelectAll<FtPlan>("ft_shift_plans", `select=${PLAN_COLS}&active=eq.true`, "employee_code.asc,active_from.asc");
+export const holidayDates = async () => new Set((await loadHolidays(true)).map((h) => h.holiday_date));
+
+/** [id, revision] of a person's active versions — what ft_plan_write checks. */
+export const expectedOf = (plans: FtPlan[], code: string) =>
+  plans.filter((p) => p.employee_code === code).map((p) => [p.id, p.revision]);
+
+type WriteInput = {
+  employee_code?: unknown; driver_id?: unknown; from?: unknown; days?: unknown; note?: unknown;
+  expected?: unknown; handoff?: { employee_code?: unknown; expected?: unknown } | null;
+};
+
+/**
+ * Change one person's week from a date (days), or end it the day before (days null).
+ * With `handoff`, that other person's week ends the day before in the same
+ * transaction — "B takes A's shift". The person must be an active full-time driver
+ * for a new week; ending needs only the code (a driver who left is exactly the one
+ * whose plan must end).
+ */
+export async function writePlan(input: WriteInput, by: string) {
+  const code = typeof input.employee_code === "string" ? input.employee_code.trim() : "";
+  const from = typeof input.from === "string" && DATE.test(input.from) ? input.from : null;
+  if (!code || !from) throw new Error("Thiếu tài xế hoặc ngày áp dụng");
+  const okExpected = (v: unknown) => Array.isArray(v) && v.every((x) => Array.isArray(x) && x.length === 2 && x.every(Number.isSafeInteger));
+  if (!okExpected(input.expected)) throw new Error("Thiếu phiên bản lịch — tải lại");
+  const data: Record<string, unknown> = { employee_code: code, from, expected: input.expected, by, days: null,
+    note: typeof input.note === "string" ? input.note.slice(0, 300) : "" };
+  if (input.days !== null && input.days !== undefined) {
+    const bad = weekError(input.days);
+    if (bad) throw new Error(bad);
+    const driverId = typeof input.driver_id === "string" && UUID.test(input.driver_id) ? input.driver_id : null;
+    const driver = (await shiftDrivers()).find((d) => d.active && (driverId ? d.driver_id === driverId : d.employee_code === code));
+    if (!driver || driver.employee_code !== code || employmentOf(driver.name) !== "full-time")
+      throw new Error("Chỉ lập lịch năm cho tài xế FT đang hoạt động");
+    // Unit / position / labour type ride along from the person's latest version, or
+    // the handoff source's (a new driver takes over the outgoing one's columns).
+    const plans = await loadPlans();
+    const src = [...plans.filter((p) => p.employee_code === code)].pop()
+      ?? (typeof input.handoff?.employee_code === "string" ? [...plans.filter((p) => p.employee_code === input.handoff!.employee_code)].pop() : undefined);
+    Object.assign(data, { days: cleanWeek(input.days as FtDay[]), driver_id: driver.driver_id,
+      full_name: driver.name.replace(/^.*?\b(DC|PT)\w*\s+/, "") || driver.name,
+      unit: src?.unit ?? "", position: src?.position ?? "", labor_type: src?.labor_type ?? "" });
+  }
+  if (input.handoff) {
+    const h = input.handoff;
+    if (typeof h.employee_code !== "string" || !h.employee_code.trim() || !okExpected(h.expected)) throw new Error("Thiếu lịch của tài xế được thay — tải lại");
+    data.handoff = { employee_code: h.employee_code.trim(), expected: h.expected };
+  }
+  try { return await sbRpc<{ id: number | null }>("ft_plan_write", { data }); }
+  catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new Error(/stale/.test(msg) ? "Lịch ca vừa được sửa ở nơi khác — tải lại rồi làm lại" : msg);
+  }
+}
+
+/** The pay periods the morning MISA sync reads (15th → 14th, previous + current). */
+export async function checkRange(): Promise<{ from: string; to: string }> {
+  const { payPeriodRange } = await import("../../../misa-fetcher/lib/parse.mjs");
+  const r = payPeriodRange() as { monthStart: string; monthEnd: string };
+  return { from: r.monthStart, to: r.monthEnd };
+}
+
+/** Plan vs what MISA returned, over the sync's pay periods. Supabase only. */
+export async function comparePlanWithMisa(): Promise<{ from: string; to: string; findings: FtFinding[] }> {
+  const { from, to } = await checkRange();
+  const [plans, holidays, drivers, misa] = await Promise.all([
+    loadPlans(), holidayDates(), shiftDrivers(),
+    sbSelectAll<MisaDay>("driver_shifts",
+      `select=employee_code,full_name,shift_date,slot,day_type,start_time,end_time&source=eq.MISA&employee_code=like.DC*&shift_date=gte.${from}&shift_date=lte.${to}`,
+      "employee_code.asc,shift_date.asc,slot.asc"),
+  ]);
+  const ftCodes = new Set(drivers.filter((d) => d.active && employmentOf(d.name) === "full-time").map((d) => d.employee_code));
+  return { from, to, findings: comparePlan(plans, misa, holidays, from, to, ftCodes) };
+}
+
+/** Run after every MISA sync (morning and manual): the result feeds Cần xử lý. */
+export async function saveMisaCheck() {
+  const { from, to, findings } = await comparePlanWithMisa();
+  await sbUpsert("ft_plan_check", [{ id: 1, checked_at: new Date().toISOString(), range_from: from, range_to: to, findings }], "id");
+  return findings.length;
+}

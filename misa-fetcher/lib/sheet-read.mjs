@@ -50,6 +50,12 @@ export function driversByEmployeeCode(drivers) {
  *
  * Unlinked patterns remain visible for review and are not expanded.
  */
+/** Ngày lễ: date → name. Pattern days on these dates are written as holidays. */
+export async function loadHolidayMap() {
+  const rows=await select("pay_holidays","select=holiday_date,name","holiday_date.asc");
+  return new Map(rows.map(r=>[r.holiday_date,r.name??""]));
+}
+
 export async function loadPtPatterns() {
   const rows=await select("driver_shift_patterns","select=employee_code,label,days,active_from,active_to,note,driver_id,review_issues&active=eq.true","id.asc");
   return rows.filter(r=>r.review_issues.length===0 && r.days.some(Boolean)).map(r=>({
@@ -81,7 +87,7 @@ function patternOn(versions, date) {
  * `skipCodes` carries their employee codes so a person who exists in both
  * sources is not rostered twice.
  */
-export function expandPtPatterns(patterns, range, skipCodes = new Set()) {
+export function expandPtPatterns(patterns, range, skipCodes = new Set(), holidays = new Map()) {
   // Group a person's pattern versions together.
   const byPerson = new Map();
   for (const p of patterns) {
@@ -101,7 +107,10 @@ export function expandPtPatterns(patterns, range, skipCodes = new Set()) {
       const date = d.toISOString().slice(0, 10);
       const p = patternOn(versions, date);
       if (!p) continue; // before they started, or after they left — no row at all
-      const win = p.days[d.getUTCDay()];
+      // A public holiday (Ngày lễ) is never a pattern working day: whoever works it
+      // signed up for it, and that day is a hand-entered (manual) row instead.
+      const holiday = holidays.get(date);
+      const win = holiday === undefined ? p.days[d.getUTCDay()] : null;
       const base = {
         employee_code: p.employee_code || label,
         driver_id: p.driver_id ?? null,
@@ -110,10 +119,10 @@ export function expandPtPatterns(patterns, range, skipCodes = new Set()) {
 
         shift_date: date,
         slot: 1,
-        day_type: win ? "working" : "off",
+        day_type: holiday !== undefined ? "holiday" : win ? "working" : "off",
         start_time: win ? win.start : null,
         end_time: win ? win.end : null,
-        holiday_name: null,
+        holiday_name: holiday ?? null,
         leave_start: null,
         leave_end: null,
         leave_gap: false,

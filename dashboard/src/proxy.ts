@@ -46,6 +46,7 @@ export const config = {
     "/api/config/:path*",
     "/api/driver-list",
     "/api/driver-shifts",
+    "/api/ft-plan",
     "/api/idle/:path*",
     "/api/kqvt/:path*",
     "/api/leave-status/:path*",

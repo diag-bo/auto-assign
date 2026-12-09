@@ -23,7 +23,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { sbDelete, sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
-import { writeShiftDay } from "@/lib/driver-shifts";
+import { markPtHoliday, restorePtDay, writeShiftDay } from "@/lib/driver-shifts";
 import { invalidateShiftCache } from "@/lib/shift-window";
 import { checkHolidayShifts, cleanHolidayShifts, type DayWindow, type HolidayShift } from "@/lib/shift-day";
 import { masterDriverNames } from "@/lib/master-store";
@@ -170,7 +170,11 @@ export async function POST(req: NextRequest) {
   }
   await sbUpsert("pay_holidays", [{ holiday_date: date, name, multiplier, created_by: adminName(req) || null }], "holiday_date");
   clearHolidayCache();
-  return NextResponse.json({ ok: true });
+  // Nobody is rostered on a holiday by default: the PT pattern days on it go
+  // (hand-entered days and approved sign-ups stay). FT days are MISA's.
+  const cleared = await markPtHoliday(date, name);
+  if (cleared) await invalidateShiftCache();
+  return NextResponse.json({ ok: true, cleared });
 }
 
 export async function PUT(req: NextRequest) {
@@ -198,7 +202,10 @@ export async function DELETE(req: NextRequest) {
   if (!date) return NextResponse.json({ error: "Cần ngày" }, { status: 400 });
   await sbDelete("pay_holidays", `holiday_date=eq.${date}`);
   clearHolidayCache();
-  return NextResponse.json({ ok: true });
+  // The PT days the holiday blanked go back to each weekly pattern.
+  const restored = await restorePtDay(date);
+  if (restored) await invalidateShiftCache();
+  return NextResponse.json({ ok: true, restored });
 }
 
 export async function PATCH(req: NextRequest) {
