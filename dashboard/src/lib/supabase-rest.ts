@@ -220,3 +220,31 @@ export async function sbUpsert(
   }
   return rows.length;
 }
+
+/**
+ * Supabase Storage in the PHARMACY project (vendor documents, private bucket).
+ * SERVER ONLY, like everything here: the service key signs links that the
+ * browser then uses for ONE upload or a short read, so a file never passes
+ * through a Vercel function (a response stops at 4.5 MB).
+ */
+export async function pharmacyStorage(method: string, path: string, body?: unknown): Promise<Response> {
+  const c = creds("pharmacy_storage");
+  if (!c) throw new Error("Pharmacy Supabase not configured (PHARMACY_SUPABASE_URL / PHARMACY_SUPABASE_SERVICE_ROLE_KEY)");
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), REST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${c.url}/storage/v1/${path}`, {
+      method, headers: headers(c.key), body: body === undefined ? undefined : JSON.stringify(body), signal: ac.signal, cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Supabase Storage ${method} ${path.split("?")[0]} failed (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`);
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The pharmacy project's public base address, for a signed link handed to the browser. */
+export function pharmacyStorageBase(): string {
+  const c = creds("pharmacy_storage");
+  return c ? `${c.url}/storage/v1` : "";
+}

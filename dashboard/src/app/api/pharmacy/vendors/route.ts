@@ -6,7 +6,8 @@ import type { Vendor } from "@/lib/pharmacy-import";
 // ── /api/pharmacy/vendors — the vendor list of the ERP import table ──────────
 // GET: every vendor. POST {name, code?}: a new vendor, its code optional (one
 // added without one is listed as a to-do on the page's vendor panel, the ONE
-// place vendors are typed — user 2026-12-10). PATCH {id, code}: fill the code.
+// place vendors are typed — user 2026-12-10). PATCH {id, code?, zalo_group?}: the
+// code (fill or correct) and the Zalo group, from the "Nhà cung cấp" tab.
 // DELETE ?id=: remove a vendor still WITHOUT a code (a test or a typo; user
 // 2026-12-10), never one a saved batch used — a coded vendor is Finance's.
 // Anyone signed in may do both (user, 2026-12-09: "anyone for now").
@@ -16,7 +17,9 @@ const CODE = /^V\d{3,10}$/;
 
 export async function GET() {
   try {
-    return NextResponse.json({ vendors: await sbSelect<Vendor>("pharmacy_vendors", "select=id,code,name&order=code.desc.nullsfirst,name.asc") });
+    // select=* so zalo_group comes along once migration 20261210090000 is run, and nothing breaks before
+    const rows = await sbSelect<Vendor>("pharmacy_vendors", "select=*&order=code.desc.nullsfirst,name.asc");
+    return NextResponse.json({ vendors: rows.map((v) => ({ id: v.id, code: v.code, name: v.name, zalo_group: v.zalo_group ?? "" })) });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
 
@@ -40,17 +43,29 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const b = await req.json().catch(() => null) as { id?: number; code?: string } | null;
+  const b = await req.json().catch(() => null) as { id?: number; code?: string; zalo_group?: string } | null;
   const id = Number(b?.id);
-  const code = String(b?.code ?? "").trim().toUpperCase();
   if (!Number.isSafeInteger(id) || id <= 0) return err("Thiếu nhà cung cấp", 400);
-  if (!CODE.test(code)) return err("Mã nhà cung cấp dạng V001210", 400);
+  const patch: Record<string, string> = {};
+  if (b?.code !== undefined) {
+    const code = String(b.code).trim().toUpperCase();
+    if (!CODE.test(code)) return err("Mã nhà cung cấp dạng V001210", 400);
+    patch.code = code;
+  }
+  if (b?.zalo_group !== undefined) {
+    const z = String(b.zalo_group).replace(/\s+/g, " ").trim();
+    if (z.length > 300) return err("Nhóm Zalo tối đa 300 ký tự", 400);
+    patch.zalo_group = z;
+  }
+  if (!Object.keys(patch).length) return err("Không có gì để lưu", 400);
   try {
-    const taken = await sbSelect<Vendor>("pharmacy_vendors", `select=id,name&code=eq.${code}&id=neq.${id}`);
-    if (taken.length) return err(`Mã ${code} đã là của ${taken[0].name}`, 409);
-    const [v] = await sbPatch<Vendor>("pharmacy_vendors", `id=eq.${id}`, { code });
+    if (patch.code) {
+      const taken = await sbSelect<Vendor>("pharmacy_vendors", `select=id,name&code=eq.${patch.code}&id=neq.${id}`);
+      if (taken.length) return err(`Mã ${patch.code} đã là của ${taken[0].name}`, 409);
+    }
+    const [v] = await sbPatch<Vendor>("pharmacy_vendors", `id=eq.${id}`, patch);
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
-    return NextResponse.json({ vendor: { id: v.id, code: v.code, name: v.name } });
+    return NextResponse.json({ vendor: { id: v.id, code: v.code, name: v.name, zalo_group: v.zalo_group ?? "" } });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
 
@@ -63,6 +78,8 @@ export async function DELETE(req: NextRequest) {
     if (v.code) return err(`${v.name} đã có mã ${v.code}, không xoá được ở đây`, 409);
     const used = await sbSelect<{ id: number }>("pharmacy_import_batches", `select=id&rows=cs.${encodeURIComponent(JSON.stringify([{ vendor_id: id }]))}&limit=1`);
     if (used.length) return err(`${v.name} đã dùng trong một lô đã xuất, không xoá được`, 409);
+    const docs = await sbSelect<{ id: number }>("pharmacy_vendor_docs", `select=id&vendor_id=eq.${id}&limit=1`).catch(() => []);   // table absent before migration 20261210090000
+    if (docs.length) return err(`${v.name} còn tài liệu, xoá tài liệu ở tab Nhà cung cấp trước`, 409);
     await sbDelete("pharmacy_vendors", `id=eq.${id}&code=is.null`);
     return NextResponse.json({ deleted: id });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }

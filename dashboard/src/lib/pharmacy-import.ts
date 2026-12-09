@@ -6,7 +6,7 @@
 
 import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
-export interface Vendor { id: number; code: string | null; name: string }
+export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string }
 
 /** One row of the batch table. Strings, because they come from typing and pasting. */
 export interface ImportRow {
