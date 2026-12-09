@@ -10,6 +10,7 @@ import { employmentOf } from "@/lib/driver-label";
 import { CorrectionForm, CorrectionChip } from "@/components/correction-form";
 import { HolidaySignup } from "@/components/holiday-signup";
 import { ParkingFeeTab } from "@/components/parking-fee-tab";
+import { MyLeaveList } from "@/components/my-leave-list";
 
 interface Location {
   customer_id: string;
@@ -762,6 +763,8 @@ export default function ChamCongPage() {
   const [leaveStartTime,    setLeaveStartTime]    = useState("");
   const [leaveEndTime,      setLeaveEndTime]      = useState("");
   const [leaveStatus,       setLeaveStatus]       = useState<Status>("idle");
+  // Bumped after a đơn is sent, so "Đơn nghỉ của bạn" shows it.
+  const [myLeaveReload,     setMyLeaveReload]     = useState(0);
   const [leaveError,        setLeaveError]        = useState("");
   const [leaveSummary,      setLeaveSummary]      = useState("");
   /** Set when the form was opened from "Xin nghỉ" on the driver's Sunday line. */
@@ -1491,6 +1494,7 @@ export default function ChamCongPage() {
       }
       setLeaveSummary(summary);
       setLeaveStatus("success");
+      setMyLeaveReload((n) => n + 1);
     } catch (e) {
       setLeaveError(`Lỗi kết nối: ${String(e)}`);
       setLeaveStatus("error");
@@ -1878,6 +1882,7 @@ export default function ChamCongPage() {
           {/* ── Nộp Đơn Nghỉ tab ────────────────────────────────────────── */}
           {tab === "nghi-phep" && (
             <>
+              {nvLoggedIn && <MyLeaveList reloadKey={myLeaveReload} onExpired={nvHandleExpired} />}
               {leaveStatus === "success" ? (
                 /* Minimal success view — the điều phối notification is sent by a
                    bot trigger on submit, so this only confirms what was nộp. */

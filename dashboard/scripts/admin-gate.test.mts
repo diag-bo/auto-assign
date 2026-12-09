@@ -23,7 +23,7 @@ const OPEN = new Set([
   "/api/distance-checking", "/api/driver-auth", "/api/driver-jobs", "/api/drivers", "/api/env-fingerprint",
   "/api/export-completed", "/api/geo/autocomplete", "/api/geo/place", "/api/geo/resolve", "/api/labcenter/client",
   "/api/labcenter/eta-sync", "/api/labcenter/failed-jobs", "/api/labcenter/orders", "/api/labcenter/tests",
-  "/api/location-jobs", "/api/location-notes", "/api/morning-sync", "/api/ndtp", "/api/nghi-phep", "/api/parking-fee",
+  "/api/location-jobs", "/api/location-notes", "/api/morning-sync", "/api/ndtp", "/api/nghi-phep", "/api/nghi-phep/mine", "/api/parking-fee",
   "/api/pay/me", "/api/pay/me/correction", "/api/pay/me/holiday", "/api/psc-assign", "/api/psc-assign/batches", "/api/psc-assign/reassign",
   "/api/psc-delivery", "/api/psc-routes", "/api/psc-tinh", "/api/qr-preview", "/api/sales/address", "/api/sales/clients",
   "/api/sales/hours", "/api/sales/locations", "/api/sales/login", "/api/sales/reject-job", "/api/sales/search-trips",
