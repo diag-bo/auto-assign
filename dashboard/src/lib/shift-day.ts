@@ -16,12 +16,23 @@ export function checkDayWindows(ws: unknown, allowOff = false): string | null {
     if (!w || typeof w.start !== "string" || typeof w.end !== "string" || !HHMM.test(w.start) || !HHMM.test(w.end)) return "Nhập đủ giờ bắt đầu và kết thúc";
     if (w.start >= w.end) return "Giờ kết thúc phải sau giờ bắt đầu (ca trong ngày)";
   }
-  if (ws.length === 2 && (ws[1] as DayWindow).start <= (ws[0] as DayWindow).end) return "Ca 2 phải bắt đầu sau khi ca 1 kết thúc";
+  // Back-to-back (Ca 2 starts as Ca 1 ends) is one long stretch: allowed, and
+  // cleanWindows joins it. Only an overlap or Ca 2 before Ca 1 is refused.
+  if (ws.length === 2 && (ws[1] as DayWindow).start < (ws[0] as DayWindow).end) return "Ca 2 không được bắt đầu trước khi ca 1 kết thúc";
   return null;
 }
 
-/** Only the two keys, in order — what gets stored. */
-export const cleanWindows = (ws: DayWindow[]): DayWindow[] => ws.map((w) => ({ start: w.start, end: w.end }));
+/** Only the two keys, in order — what gets stored. Back-to-back shifts are joined
+ *  into one (07:00–14:00 + 14:00–20:00 → 07:00–20:00): there is no break to leave unpaid. */
+export const cleanWindows = (ws: DayWindow[]): DayWindow[] => {
+  const out: DayWindow[] = [];
+  for (const w of ws) {
+    const last = out.at(-1);
+    if (last && w.start === last.end) last.end = w.end;
+    else out.push({ start: w.start, end: w.end });
+  }
+  return out;
+};
 
 export const windowsText = (ws: DayWindow[]) => ws.map((w) => `${w.start}–${w.end}`).join(" + ");
 

@@ -142,17 +142,19 @@ export function HolidaySignup() {
                     </fieldset>
                   )}
                   {!offered.length && ws.map((w, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <span className="w-10 shrink-0 text-xs font-medium text-gray-700">Ca {i + 1}</span>
+                    // Both rows the same width (no ✕ squeezing Ca 2): on a phone with a
+                    // large font the selects otherwise clip to "14:" and "20".
+                    <div key={i} className="grid grid-cols-[2.5rem_1fr_auto_1fr] items-center gap-2">
+                      <span className="text-xs font-medium text-gray-700">Ca {i + 1}</span>
                       <PatternTimeSelect label={`Ca ${i + 1} từ`} value={w.start} onChange={(v) => set(i, "start", v)} disabled={busy} />
-                      <span className="text-gray-400">–</span>
+                      <span className="text-gray-400" aria-hidden>–</span>
                       <PatternTimeSelect label={`Ca ${i + 1} đến`} value={w.end} onChange={(v) => set(i, "end", v)} disabled={busy} />
-                      {i === 1 && <button type="button" onClick={() => setWs((xs) => xs.slice(0, 1))} aria-label="Bỏ ca 2"
-                        className="grid size-9 shrink-0 place-items-center rounded-lg text-gray-500 hover:bg-gray-100"><X size={16} /></button>}
                     </div>
                   ))}
                   {!offered.length && ws.length < 2 && <button type="button" onClick={() => setWs((xs) => [...xs, { start: "", end: "" }])}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-rose-700"><Plus size={14} aria-hidden /> Thêm ca 2 (nghỉ giữa 2 ca không tính công)</button>}
+                    className="inline-flex min-h-9 items-center gap-1 text-xs font-medium text-rose-700"><Plus size={14} aria-hidden /> Thêm ca 2 (nghỉ giữa 2 ca không tính công)</button>}
+                  {!offered.length && ws.length === 2 && <button type="button" onClick={() => setWs((xs) => xs.slice(0, 1))}
+                    className="inline-flex min-h-9 items-center gap-1 text-xs font-medium text-gray-600"><X size={14} aria-hidden /> Bỏ ca 2</button>}
                   <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="Ghi chú (không bắt buộc)"
                     className="h-10 w-full rounded-lg border border-gray-300 px-3 text-sm" />
                   {bad && (offered.length ? picks.length > 0 : ws.every((w) => w.start && w.end)) && <p className="text-xs text-red-700">{bad}</p>}
