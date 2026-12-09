@@ -14,7 +14,7 @@ import {
 } from "@/lib/pharmacy-import";
 import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
 
-// /pharmacy, top: "Nhập nhiều thuốc" — a table to type or paste from Excel, one row
+// /pharmacy, tab "Nhập thuốc mới" — a table to type or paste from Excel, one row
 // per new item. Submitting creates every row in KiotViet, one at a time, then saves
 // the batch and downloads the ERP import file (lib/pharmacy-import.ts). The table
 // is kept in this browser until submitted, so a reload loses nothing.
@@ -107,6 +107,9 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
     return p;
   }), [rows, vendors, skuCodes]);
   const ready = live.length > 0 && problems.every((p) => p.length === 0);
+  const todo = live.filter((r) => !r._done).length;
+  const done = live.length - todo;
+  const waiting = problems.filter((p) => p.length > 0).length;
 
   const edit = (i: number, patch: Partial<Row>) => { setStage("idle"); setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch, _error: undefined } : r))); };
   const pick = (i: number, it: DavItem) => { setStage("idle"); setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : { ...pickIntoRow(r, it), _error: undefined })), i)); };
@@ -205,20 +208,21 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-        <h2 className="text-sm font-semibold">Nhập nhiều thuốc → KiotViet + file ERP</h2>
-        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá mua là giá 1 hộp nhà cung cấp báo; thuốc có nhiều loại hộp thì chọn hộp nhà cung cấp bán ở Quy cách, số đơn vị / hộp tự điền theo hộp đó. Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163.</p>
-      </div>
+      <ol className="flex flex-col gap-1 border-b border-slate-200 px-3 py-2 text-xs text-slate-700 lg:flex-row lg:gap-6">
+        <li><b className="font-semibold">1.</b> Gõ Tên thuốc rồi chọn từ danh sách DAV — hoặc dán từ Excel vào ô đầu, cột theo thứ tự bảng.</li>
+        <li><b className="font-semibold">2.</b> Ô vàng ở Quy cách: thuốc có nhiều loại hộp, chọn hộp nhà cung cấp bán.</li>
+        <li><b className="font-semibold">3.</b> Gõ giá mua 1 hộp như nhà cung cấp báo, đã gồm VAT. Giá bán tự tính.</li>
+      </ol>
 
       {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
       {noCode.length > 0 && (
         <div className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-          <p className="font-semibold">Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa gửi được:</p>
+          <p className="font-semibold">Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa tạo được.</p>
           <ul className="mt-1 flex flex-col gap-1">
             {noCode.map((v) => (
               <li key={v.id} className="flex flex-wrap items-center gap-2">
                 <span className="min-w-48">{v.name}</span>
-                <input className={`${cell} w-28`} placeholder="V001234" value={codes[v.id] ?? ""} aria-label={`Mã của ${v.name}`}
+                <input className={`${cell.replace("w-full", "w-28")}`} placeholder="V001234" value={codes[v.id] ?? ""} aria-label={`Mã của ${v.name}`}
                   onChange={(e) => setCodes((c) => ({ ...c, [v.id]: e.target.value.toUpperCase().trim() }))} />
                 <Button type="button" size="xs" variant="outline" disabled={!codes[v.id]} onClick={() => void saveVendorCode(v)}>Lưu mã</Button>
               </li>
@@ -230,7 +234,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
         <form className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs"
           onSubmit={(e) => { e.preventDefault(); void addVendor(); }}>
           <label htmlFor="new-vendor" className="font-medium">Nhà cung cấp mới</label>
-          <input id="new-vendor" autoFocus className={`${cell} w-80`} value={newVendor.name} placeholder="Tên công ty"
+          <input id="new-vendor" autoFocus className={`${cell.replace("w-full", "w-80")}`} value={newVendor.name} placeholder="Tên công ty"
             onChange={(e) => setNewVendor({ ...newVendor, name: e.target.value })} />
           <Button type="submit" size="xs" disabled={newVendor.name.trim().length < 3}>Thêm</Button>
           <Button type="button" size="xs" variant="ghost" onClick={() => setNewVendor(null)}>Huỷ</Button>
@@ -238,14 +242,23 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
         </form>
       )}
 
-      <div className="mt-2 overflow-x-auto">
+      <div className="relative mt-2 overflow-x-auto">
         <table className="w-full border-separate border-spacing-0 text-xs">
           <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
+              <th className="sticky left-0 bg-white" />
+              <th colSpan={4} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Thuốc</th>
+              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Hộp</th>
+              <th colSpan={3} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Mua vào</th>
+              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 font-medium">Đăng ký</th>
+              <th colSpan={2} className="border-b border-slate-200 px-1 pt-1.5 text-right font-medium">Tự tính</th>
+              <th colSpan={2} />
+            </tr>
             <tr className="text-left text-slate-600">
               <th className="sticky left-0 bg-white px-1.5 py-1 font-medium">#</th>
               {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.label}</th>)}
-              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá mua 1 đv trước VAT</th>
-              <th className="min-w-24 px-1 py-1 text-right font-medium">Giá bán 1 đv</th>
+              <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá mua 1 hộp ÷ số đv / hộp ÷ (1 + VAT) — cột giá mua trong file ERP">Giá mua 1 đv trước VAT</th>
+              <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá tối đa cho khách, 1 đơn vị, theo Nghị định 163/2025">Giá bán 1 đv</th>
               <th className="min-w-40 px-1 py-1 font-medium">Tình trạng</th>
               <th className="px-1 py-1"><span className="sr-only">Xoá</span></th>
             </tr>
@@ -322,26 +335,30 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
 
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setRows((rs) => [...rs, emptyRow()])}><Plus aria-hidden="true" /> Thêm dòng</Button>
-        <span className="text-xs text-slate-500">{live.length} dòng có dữ liệu</span>
+        <span className="text-xs text-slate-600">
+          {live.length === 0 ? "Chưa có dòng nào" : `${live.length} thuốc`}
+          {waiting > 0 && <span className="text-amber-800"> · {waiting} dòng còn thiếu</span>}
+          {done > 0 && <span className="text-emerald-800"> · {done} đã tạo</span>}
+        </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {busy ? (
             <span aria-live="polite" className="flex items-center gap-2 text-xs text-slate-700"><Loader2 className="size-4 motion-safe:animate-spin" /> {progress}</span>
           ) : stage === "confirm" ? (
             <>
-              <span className="text-xs text-slate-700">Tạo {live.filter((r) => !r._done).length} thuốc trên KiotViet rồi tải file ERP?</span>
+              <span className="text-xs text-slate-700">Tạo {todo} thuốc trên KiotViet rồi tải file ERP? Sản phẩm đã tạo chỉ xoá được trong KiotViet.</span>
               <Button type="button" size="sm" onClick={() => void submit()}>Tạo thật</Button>
               <Button type="button" size="sm" variant="ghost" onClick={() => setStage("idle")}>Huỷ</Button>
             </>
           ) : (
             <Button type="button" size="sm" disabled={!ready} onClick={() => setStage("confirm")}
-              title={ready ? undefined : "Điền đủ các cột có dấu * ở mọi dòng"}><Upload aria-hidden="true" /> Tạo trên KiotViet và xuất file</Button>
+              title={ready ? undefined : "Điền đủ các cột có dấu * ở mọi dòng — xem cột Tình trạng"}><Upload aria-hidden="true" /> {todo > 0 ? `Tạo ${todo} thuốc trên KiotViet + tải file ERP` : "Tạo trên KiotViet + tải file ERP"}</Button>
           )}
         </div>
       </div>
 
       <details className="border-t border-slate-200 px-3 py-2">
-        <summary className="cursor-pointer text-xs font-medium text-slate-600">Các lần đã xuất {batches ? `(${batches.length})` : ""}</summary>
-        {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-500">Chưa có lần nào.</p>}
+        <summary className="cursor-pointer text-xs font-medium text-slate-600">File ERP đã xuất {batches ? `(${batches.length})` : ""} — tải lại bất cứ lúc nào</summary>
+        {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-600">Chưa xuất file nào.</p>}
         {batches && batches.length > 0 && (
           <ul className="mt-1 divide-y divide-slate-100 text-xs">
             {batches.map((b) => (

@@ -215,7 +215,7 @@ export function DavRefresh() {
         </>
       ) : (
         <>
-          <span>{last === undefined ? "" : last ? `Danh sách DAV chép lúc ${when(last)}` : "Chưa có danh sách DAV — bấm Cập nhật DAV một lần (vài phút)."}</span>
+          <span>{last === undefined ? "" : last ? `Danh sách thuốc DAV (cho ô Tên thuốc) chép lúc ${when(last)}` : "Chưa có danh sách DAV — bấm Cập nhật DAV một lần (vài phút)."}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => void refresh(false)}><RefreshCw aria-hidden="true" /> Cập nhật DAV</Button>
         </>
       )}
