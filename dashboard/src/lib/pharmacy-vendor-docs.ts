@@ -35,8 +35,22 @@ export const DOC_TYPES: Record<string, string> = { "application/pdf": "pdf", "im
 export interface VendorDoc { id: number; vendor_id: number; doc_type: string; file_name: string; size_bytes: number; uploaded_by: string; uploaded_at: string }
 
 /** Required slots of a vendor that hold no file yet. */
+/**
+ * The slots one file covers. Vendors often send ONE merged PDF for several items
+ * (user, 2026-12-10), so `doc_type` holds a comma-separated list of slot keys, in
+ * checklist order — no second row per slot, because `path` is unique.
+ */
+export function slotsOf(d: Pick<VendorDoc, "doc_type">): string[] {
+  const keys = new Set(d.doc_type.split(",").map((k) => k.trim()));
+  return DOC_SLOTS.filter((s) => keys.has(s.key)).map((s) => s.key);
+}
+/** A list of slot keys as stored: only known keys, each once, in checklist order ("" when none). */
+export function joinSlots(keys: string[]): string {
+  return slotsOf({ doc_type: keys.join(",") }).join(",");
+}
+
 export function missingDocs(docs: VendorDoc[], vendorId: number): DocSlot[] {
-  const have = new Set(docs.filter((d) => d.vendor_id === vendorId).map((d) => d.doc_type));
+  const have = new Set(docs.filter((d) => d.vendor_id === vendorId).flatMap(slotsOf));
   return DOC_SLOTS.filter((s) => s.required && !have.has(s.key));
 }
 

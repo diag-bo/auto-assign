@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminName } from "@/lib/admin-session";
-import { pharmacyStorage, pharmacyStorageBase, sbDelete, sbInsert, sbSelect } from "@/lib/supabase-rest";
-import { DOC_BUCKET, DOC_MAX_BYTES, DOC_SLOTS, DOC_TYPES, docPath, type VendorDoc } from "@/lib/pharmacy-vendor-docs";
+import { pharmacyStorage, pharmacyStorageBase, sbDelete, sbInsert, sbPatch, sbSelect } from "@/lib/supabase-rest";
+import { DOC_BUCKET, DOC_MAX_BYTES, DOC_SLOTS, DOC_TYPES, docPath, joinSlots, type VendorDoc } from "@/lib/pharmacy-vendor-docs";
 
 // ── /api/pharmacy/vendor-docs — a vendor's documents (tab "Nhà cung cấp") ─────
 // The FILE never passes through here (a Vercel response stops at 4.5 MB): POST
 // signs a one-time upload link into the private bucket and the browser sends the
 // file straight to Storage; PUT then records it, once the object is really there.
-// GET: every document row (no links). DELETE ?id=: the object, then its row.
+// GET: every document row (no links). PATCH {id, slots}: the checklist items one
+// file covers (one merged PDF for several, user 2026-12-10). DELETE ?id=: the
+// object, then its row.
 // Reading a file: /api/pharmacy/vendor-docs/file?id= (a 2-minute signed link).
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -58,6 +60,22 @@ export async function PUT(req: NextRequest) {
     if (!list.some((o) => o.name === name)) return err("Tệp chưa lên tới kho lưu trữ, thử tải lại", 409);
     await sbInsert("pharmacy_vendor_docs", [{ vendor_id: m.vendor_id, doc_type: m.doc_type, file_name: m.file_name, path, size_bytes: m.size, uploaded_by: adminName(req) }]);
     const [doc] = await sbSelect<VendorDoc>("pharmacy_vendor_docs", `${COLS}&path=eq.${encodeURIComponent(path)}`);
+    return NextResponse.json({ doc });
+  } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
+}
+
+export async function PATCH(req: NextRequest) {
+  const b = await req.json().catch(() => null) as { id?: number; slots?: unknown } | null;
+  const id = Number(b?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return err("Thiếu tài liệu", 400);
+  const asked = Array.isArray(b?.slots) ? b.slots.map(String) : [];
+  const doc_type = joinSlots(asked);
+  if (!doc_type || doc_type.split(",").length !== new Set(asked).size) return err("Loại tài liệu không có trong danh sách", 400);
+  try {
+    const [d] = await sbSelect<{ id: number }>("pharmacy_vendor_docs", `select=id&id=eq.${id}`);
+    if (!d) return err("Không tìm thấy tài liệu", 404);
+    await sbPatch("pharmacy_vendor_docs", `id=eq.${id}`, { doc_type });
+    const [doc] = await sbSelect<VendorDoc>("pharmacy_vendor_docs", `${COLS}&id=eq.${id}`);
     return NextResponse.json({ doc });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
