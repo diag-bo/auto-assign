@@ -19,3 +19,11 @@ export function approvePendingOvertime(options: {
   chromium:unknown;launchOptions?:LaunchOptions|(()=>Promise<LaunchOptions>);statePath?:string;
   session?:MisaSession;ids:number[];vet:(rows:Record<string, unknown>[],userId:number,approved:Promise<Record<string, unknown>[]>)=>Promise<Map<number,string|null>>;deadline?:number;misa?:any;
 }):Promise<OvertimeOutcome[]>;
+export type ShiftImportCheck = {Success?:number;Error?:number;Total?:number;Data?:Record<string, unknown>[]};
+export function pushShiftPlan(options: {
+  creds:{username?:string,password?:string,totpSecret?:string,generateTotp:()=>string};
+  chromium:unknown;launchOptions?:LaunchOptions|(()=>Promise<LaunchOptions>);statePath?:string;session?:MisaSession;
+  bytes:Uint8Array;fileName:string;captions:string[];keepBlank:boolean;apply:boolean;month:string;
+  beforeSend?:(check:ShiftImportCheck)=>Promise<void>;
+}):Promise<{check:ShiftImportCheck|null;imported:boolean;error?:string;result?:unknown;
+  records:{employee_code:string;full_name:string;shift_date:string;slot:number;day_type:"working"|"off"|"holiday";start_time:string|null;end_time:string|null}[]|null}>;

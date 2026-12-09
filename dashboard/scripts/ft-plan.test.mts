@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/ft-plan.test.mts
  */
 import assert from "node:assert/strict";
-import { comparePlan, groupByWeek, misaCode, misaExportRows, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
+import { comparePlan, groupByWeek, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
 
 const w = (s: string, e: string): FtDay => ({ start: s, end: e });
 const monSat = (s: string, e: string): FtDay[] => [null, w(s, e), w(s, e), w(s, e), w(s, e), w(s, e), w(s, e)];
@@ -78,5 +78,20 @@ assert.deepEqual(rows.map((r: { shift_date: string; slot: number; day_type: stri
   ["2026-12-31/1/working", "2026-12-31/2/working", "2027-01-01/1/holiday"]);
 assert.equal(rows[2].holiday_name, "Tết Dương lịch");
 assert.equal(rows[2].start_time, null);
+
+// The MISA push maps fixed positions: header on row 5, code in B, dates from G.
+{
+  const wk: FtDay[] = [null, ...Array(6).fill({ start: "06:00", end: "15:00" })];
+  const { from, to } = monthBounds("2027-02");
+  assert.deepEqual([from, to], ["2027-02-01", "2027-02-28"]);
+  const { wb, captions } = misaWorkbook([plan("DC1", wk, "2026-12-01")], new Set(), from, to);
+  const cell = (a: string) => wb.Sheets[wb.SheetNames[0]][a]?.v ?? "";
+  assert.equal(cell("B5"), "Mã nhân viên");
+  assert.equal(cell("G5"), "01/02/2027");
+  assert.equal(captions.length, 28);
+  assert.equal(cell("B6"), "DC1");
+  assert.equal(cell("G6"), "06001500"); // Mon 01/02
+  assert.equal(cell("M6"), "");         // Sun 07/02
+}
 
 console.log("ft-plan: all assertions passed");

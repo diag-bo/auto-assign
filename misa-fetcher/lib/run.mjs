@@ -1,7 +1,7 @@
 /** Shared MISA pipeline for CLI and Vercel. Browser/OTP runtime is supplied by the caller. */
 import fs from "node:fs";
 import path from "node:path";
-import { createSession, ensureLoggedIn, cookiePage, sessionCookie, fetchOvertime, fetchMisaUserId, precheckOvertime, approveOvertime, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
+import { createSession, ensureLoggedIn, cookiePage, sessionCookie, fetchOvertime, fetchMisaUserId, precheckOvertime, approveOvertime, importShiftFile, fetchAllShifts, fetchAllAttendance, fetchTimesheetList, fetchTimesheetDetail } from "./misa.mjs";
 import { monthRange, payPeriodRange, buildLeaveMap, parseShifts, pickTimesheets, parseTimesheetShifts } from "./parse.mjs";
 import { pushSupabase, saveOvertimeSnapshot } from "./sinks.mjs";
 import {
@@ -431,5 +431,22 @@ export async function approvePendingOvertime({ ids, vet, deadline = Infinity, mi
       if (pending) await misa.saveOvertimeSnapshot(pending).catch((e) => console.warn(`[misa] overtime snapshot not saved: ${e.message}`));
     }
     return ids.map((id) => results.get(id));
+  });
+}
+
+/**
+ * Push one month of the full-time year plan into MISA's "Bảng phân ca tổng hợp"
+ * through its own import, then read the month back so the caller can compare.
+ * `apply` false = MISA checks the file and nothing is written. `beforeSend` runs
+ * after a clean check and before the import (the dashboard logs there).
+ */
+export async function pushShiftPlan({ bytes, fileName, captions, keepBlank, apply, month, beforeSend, ...opts } = {}) {
+  return withMisa(opts, async (page) => {
+    const done = await importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, beforeSend });
+    if (!done.imported) return { ...done, records: null };
+    let records = null;
+    try { records = parseShifts(await fetchAllShifts(page, monthRange(new Date(), month))).records; }
+    catch (e) { console.warn(`[misa] shift re-read after import failed: ${e.message}`); }
+    return { ...done, records };
   });
 }

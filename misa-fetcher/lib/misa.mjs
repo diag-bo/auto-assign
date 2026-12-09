@@ -31,6 +31,8 @@ const URLS = {
   // The approver's own app ("Quản lý đơn") — acts as whoever is logged in.
   appData: `${ORIGIN}/APIS/g1/EmployeeCnBAPI/api/System/app-data`,
   otApp: `${ORIGIN}/APIS/g1/EmployeeCnBAPI/api/Overtime`,
+  // "Bảng phân ca tổng hợp" → Nhập khẩu ca: the same three steps as the screen.
+  shiftImport: `${ORIGIN}/APIS/g1/TimeSheetAPI/api/BaseImport`,
 };
 
 const WRONG_CREDS_TEXT = "Tên đăng nhập hoặc mật khẩu không đúng";
@@ -542,4 +544,64 @@ export async function approveOvertime(page, id) {
   const info = [...(r.data?.Data?.ValidateInfo ?? []), ...(r.data?.ValidateInfo ?? [])];
   if (r.status === 200 && r.data?.Success === true && !info.length) return null;
   return REFUSALS[info[0]?.Code] ?? (info[0]?.ErrorMessage || r.data?.UserMessage || `MISA từ chối (HTTP ${r.status})`);
+}
+
+// ------------------------------------------------------------ shift import ---
+
+/** Upload one file as MISA's import screen does (multipart field "Files"). */
+async function uploadFile(page, url, bytes, fileName) {
+  const b64 = Buffer.from(bytes).toString("base64");
+  const send = async ({ url, b64, fileName, cookie, headers }) => {
+    const form = new FormData();
+    const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    form.append("Files", new Blob([bin], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fileName);
+    const resp = await fetch(url, { method: "POST", body: form, ...(cookie ? { headers: { ...headers, Cookie: cookie } } : { credentials: "include" }) });
+    return { status: resp.status, text: await resp.text() };
+  };
+  const result = page.cookie
+    ? await send({ url, b64, fileName, cookie: page.cookie, headers: { Accept: "application/json, text/plain, */*", "User-Agent": UA, Origin: ORIGIN, Referer: `${ORIGIN}/` } })
+    : await page.evaluate(send, { url, b64, fileName });
+  let data = null;
+  try { data = JSON.parse(result.text); } catch { /* HTML = not logged in */ }
+  return { status: result.status, data, text: result.text };
+}
+
+const okData = (resp, step) => {
+  if (resp.status !== 200 || !resp.data?.Success) {
+    throw new Error(`MISA ${step} failed (HTTP ${resp.status}): ${resp.data?.UserMessage || resp.data?.SystemMessage || resp.text?.slice(0, 200)}`);
+  }
+  return resp.data.Data;
+};
+
+/**
+ * Put a "Bảng phân ca tổng hợp" file through MISA's own import: upload → map →
+ * validate, and only with `apply` the import itself. The file must have its
+ * header on row 5, the staff code in column B and one column per date from
+ * column G, captioned dd/MM/yyyy (`captions`). `keepBlank` = MISA's "Không cập
+ * nhật dữ liệu trống" box: true leaves a shift in place where the cell is blank.
+ * Returns MISA's validation ({Success, Error, Total, Data: rows}) and whether
+ * the import was sent. `beforeSend(check)` runs between a clean check and the
+ * import; throwing stops it. The import is sent once and never retried.
+ */
+export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, beforeSend }) {
+  const SUB = "ShiftPlanEmployee";
+  const up = okData(await uploadFile(page, `${URLS.shiftImport}/load-info?subsystemCode=${SUB}`, bytes, fileName), "upload");
+  const body = {
+    ImportType: 0, SheetIndex: 0, FileName: up.FileName, HeaderIndex: 5, SubsystemCode: SUB, EntityTypeName: SUB,
+    CustomParam: { CheckValidateImport: true, IsNotUpdateEmptyValue: !!keepBlank },
+    ColumnMappings: [
+      { DatabaseField: "EmployeeCode", DatabaseFieldCaption: "Mã nhân viên (*)", ImportFieldIndex: 1, ImportFieldCaption: "Mã nhân viên", ImportFields: [] },
+      { DatabaseField: "ListDate", DatabaseFieldCaption: "Danh sách ngày (*)", ImportFieldIndex: null, ImportFieldCaption: null,
+        ImportFields: captions.map((c, i) => ({ ImportFieldCaption: c, ImportFieldIndex: 6 + i })) },
+    ],
+  };
+  okData(await pageFetch(page, `${URLS.shiftImport}/mapping`, { method: "POST", body }), "mapping");
+  const check = okData(await pageFetch(page, `${URLS.shiftImport}/validate`, { method: "POST", body }), "validate");
+  if (!apply || Number(check?.Error) > 0 || !Number(check?.Success)) return { check, imported: false };
+  if (beforeSend) await beforeSend(check);
+  const done = await pageFetchOnce(page, URLS.shiftImport, { method: "POST", body });
+  if (done.status !== 200 || !done.data?.Success) {
+    return { check, imported: false, error: done.data?.UserMessage || done.data?.SystemMessage || `HTTP ${done.status}` };
+  }
+  return { check, imported: true, result: done.data.Data ?? null };
 }
