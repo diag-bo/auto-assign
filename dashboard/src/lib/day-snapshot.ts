@@ -1,10 +1,11 @@
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
-import { getTimelineJobs, getUnroutedJobs, type Env } from "./cartrack";
+import { getTimelineRoutes, getUnroutedJobs, isProxyDriver, timelineRoutesToJobs, type Env } from "./cartrack";
 import { isLabWatchedClient, LAB_CUSTOMER_ID } from "./job-filters";
 import { driverDisplayName } from "./job-detail";
 import { vnDate } from "./time";
-import type { Job, Stop } from "./types";
+import { pscWaits, type PscWait } from "./psc-wait";
+import type { Job, Stop, TimelineRoute } from "./types";
 
 /**
  * One fetch of the day, many projections.
@@ -229,6 +230,9 @@ export interface SnapJob {
   stops: SnapStop[];
   rejected_ts: string | null;
   rejected_reason: string | null;
+  /** A branch pickup the driver is still on the way to: where they are and how long
+   *  until they reach it (psc-wait.ts). Only on those few jobs, so the day barely grows. */
+  wait?: PscWait;
 }
 
 export interface SnapStop {
@@ -333,12 +337,12 @@ export interface Snapshot {
  *  4/5, the unrouted pool 2/3. Returns null if the timeline is unavailable so callers
  *  keep their own REST fallback rather than serving an empty day as if it were real. */
 export async function buildSnapshot(date: string, env: Env): Promise<Snapshot | null> {
-  const [timeline, unrouted] = await Promise.all([
-    getTimelineJobs(date, env).catch(() => null),
+  const [routes, unrouted] = await Promise.all([
+    getTimelineRoutes(date, env).catch(() => null),
     getUnroutedJobs(date, env).catch(() => null),
   ]);
-  if (!timeline) return null;
-  return assembleSnapshot(timeline, unrouted, Date.now());
+  if (!routes) return null;
+  return assembleSnapshot(timelineRoutesToJobs(routes), unrouted, Date.now(), routes);
 }
 
 /** The parse half of buildSnapshot, split out so a caller that ALREADY holds both
@@ -350,6 +354,9 @@ export function assembleSnapshot(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   unrouted: any[] | null,
   builtAt: number,
+  /** The raw routes `timeline` came from: their stop ORDER and coordinates give each
+   *  branch pickup its wait. Optional — without them no job carries one. */
+  routes?: TimelineRoute[] | null,
 ): Snapshot {
   const all: SnapJob[] = [
     // driverDisplayName, not a hand-rolled fallback: REST puts the human name in
@@ -359,6 +366,9 @@ export function assembleSnapshot(
     ...timeline.map((j) => slimJob(j, driverDisplayName(j.driver))),
     ...(unrouted ?? []).filter((j) => j?.jobStatusId === 2 || j?.jobStatusId === 3).map(slimUnrouted),
   ];
+
+  const waits = routes ? pscWaits(routes, isProxyDriver) : null;
+  if (waits?.size) for (const j of all) { const w = waits.get(j.job_id); if (w) j.wait = w; }
 
   const jobs = new Map<number, SnapJob>();
   const byLocation: Record<string, number[]> = {};
@@ -598,11 +608,12 @@ export async function publishSnapshot(
   date: string, env: Env, timeline: Job[],
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   unrouted: any[] | null, fetchedAt: number,
+  routes?: TimelineRoute[] | null,
 ): Promise<"written" | "superseded" | "skipped"> {
   const redis = getRedis();
   if (!redis) return "skipped";
   try {
-    const result = await write(redis, env, date, assembleSnapshot(timeline, unrouted, fetchedAt));
+    const result = await write(redis, env, date, assembleSnapshot(timeline, unrouted, fetchedAt, routes));
     if (result.status === "superseded") return "superseded";
     if (result.status === "conflict") return "skipped";
     return "written";

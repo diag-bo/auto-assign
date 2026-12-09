@@ -2565,7 +2565,7 @@ export async function autoAssignCycle(
       if (!onlyJobIds && unroutedPool) {
         const _tPub = Date.now();
         const _cPub = hasCpu ? process.cpuUsage() : null;
-        const res = await publishSnapshot(today, env, timelineJobs, unroutedPool, fetchedAt);
+        const res = await publishSnapshot(today, env, timelineJobs, unroutedPool, fetchedAt, routes);
         // CPU broken out separately from the enclosing phase: this is the cost the cycle
         // took ON so that /api/location-jobs would not have to, and it is the one number
         // that says whether that trade was worth making. Estimated at ~110ms when it was
