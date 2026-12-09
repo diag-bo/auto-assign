@@ -8,8 +8,8 @@ import type { Vendor } from "@/lib/pharmacy-import";
 // added without one is listed as a to-do on the page's vendor panel, the ONE
 // place vendors are typed — user 2026-12-10). PATCH {id, code?, zalo_group?}: the
 // code (fill or correct) and the Zalo group, from the "Nhà cung cấp" tab.
-// DELETE ?id=: remove a vendor still WITHOUT a code (a test or a typo; user
-// 2026-12-10), never one a saved batch used — a coded vendor is Finance's.
+// DELETE ?id=: remove a vendor (a test or a typo; user 2026-12-10, from the
+// "Nhà cung cấp" tab), never one a saved batch used or one holding documents.
 // Anyone signed in may do both (user, 2026-12-09: "anyone for now").
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -75,12 +75,11 @@ export async function DELETE(req: NextRequest) {
   try {
     const [v] = await sbSelect<Vendor>("pharmacy_vendors", `select=id,code,name&id=eq.${id}`);
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
-    if (v.code) return err(`${v.name} đã có mã ${v.code}, không xoá được ở đây`, 409);
     const used = await sbSelect<{ id: number }>("pharmacy_import_batches", `select=id&rows=cs.${encodeURIComponent(JSON.stringify([{ vendor_id: id }]))}&limit=1`);
     if (used.length) return err(`${v.name} đã dùng trong một lô đã xuất, không xoá được`, 409);
     const docs = await sbSelect<{ id: number }>("pharmacy_vendor_docs", `select=id&vendor_id=eq.${id}&limit=1`).catch(() => []);   // table absent before migration 20261210090000
     if (docs.length) return err(`${v.name} còn tài liệu, xoá tài liệu ở tab Nhà cung cấp trước`, 409);
-    await sbDelete("pharmacy_vendors", `id=eq.${id}&code=is.null`);
+    await sbDelete("pharmacy_vendors", `id=eq.${id}`);
     return NextResponse.json({ deleted: id });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
