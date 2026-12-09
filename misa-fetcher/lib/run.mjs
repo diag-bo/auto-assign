@@ -440,9 +440,9 @@ export async function approvePendingOvertime({ ids, vet, deadline = Infinity, mi
  * `apply` false = MISA checks the file and nothing is written. `beforeSend` runs
  * after a clean check and before the import (the dashboard logs there).
  */
-export async function pushShiftPlan({ bytes, fileName, captions, keepBlank, apply, month, beforeSend, ...opts } = {}) {
+export async function pushShiftPlan({ bytes, fileName, captions, keepBlank, apply, skipConflicts, month, beforeSend, ...opts } = {}) {
   return withMisa(opts, async (page) => {
-    const done = await importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, beforeSend });
+    const done = await importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, skipConflicts, beforeSend });
     if (!done.imported) return { ...done, records: null };
     let records = null;
     try { records = parseShifts(await fetchAllShifts(page, monthRange(new Date(), month))).records; }

@@ -1,14 +1,16 @@
 // The MISA shift push, offline: the order of calls, what stops it, and the body.
 import assert from "node:assert/strict";
-import { importShiftFile, cookiePage } from "../lib/misa.mjs";
+import { importShiftFile, importConflicts, cookiePage } from "../lib/misa.mjs";
 
 const calls = [];
 let validate = { Success: 2, Error: 0, Total: 2, Data: [] };
+let importReply = null; // null = Success; else the whole body MISA sends back
 globalThis.fetch = async (url, opt) => {
   const path = new URL(url).pathname.split("/").slice(-2).join("/");
   calls.push({ path, body: typeof opt.body === "string" ? JSON.parse(opt.body) : opt.body, cookie: opt.headers?.Cookie });
   const data = path.startsWith("BaseImport/load-info") ? { FileName: "srv.xlsx" }
     : path === "BaseImport/validate" ? validate : path === "api/BaseImport" ? { ok: 1 } : { ColumnMappings: [] };
+  if (path === "api/BaseImport" && importReply) return { status: 200, text: async () => JSON.stringify(importReply) };
   return { status: 200, text: async () => JSON.stringify({ Success: true, Data: data }) };
 };
 const page = cookiePage("c=1");
@@ -46,5 +48,40 @@ validate = { Success: 1, Error: 1, Total: 2, Data: [] };
 r = await importShiftFile(page, { ...args, apply: true });
 assert.equal(r.imported, false);
 assert.ok(!calls.some((c) => c.path === "api/BaseImport"));
+
+// the import answering 200 + Success false with ValidateInfo: conflicts, not "HTTP 200"
+validate = { Success: 2, Error: 0, Total: 2, Data: [] };
+importReply = { Success: false, ValidateInfo: [
+  { Code: "IMPORT_EXISTING_OVERLAP", AdditionInfo: { ExistingConflicts: { EmployeeConflicts: [{ EmployeeCode: "DC1", FullName: "An" }], RemainingEmployeesCount: 3 } } },
+  { Code: "IMPORT_MIN_REST_HOURS", AdditionInfo: { MinRestHoursViolation: { EmployeeViolations: [{ EmployeeCode: "DC2", FullName: "Bình" }], MinRestHours: 12, Action: 0 } } },
+] };
+calls.length = 0;
+r = await importShiftFile(page, { ...args, apply: true });
+assert.equal(r.imported, false);
+assert.equal(r.error, null);
+assert.deepEqual(r.conflicts.map((c) => [c.code, c.blocking, c.employees[0].code, c.more]),
+  [["IMPORT_EXISTING_OVERLAP", false, "DC1", 3], ["IMPORT_MIN_REST_HOURS", false, "DC2", 0]]);
+assert.ok(r.raw.includes("IMPORT_EXISTING_OVERLAP"));
+assert.equal(calls.at(-1).body.CustomParam.SkipConflictCheck, undefined);
+
+// skipConflicts = the screen's "Tiếp tục": same body plus SkipConflictCheck, on the import only
+calls.length = 0;
+importReply = null;
+r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
+assert.equal(r.imported, true);
+assert.equal(calls[2].body.CustomParam.SkipConflictCheck, undefined);
+assert.deepEqual(calls[3].body.CustomParam, { ...calls[2].body.CustomParam, SkipConflictCheck: true });
+
+// 200 with no reason at all still says what MISA sent
+importReply = { Success: false };
+r = await importShiftFile(page, { ...args, apply: true });
+assert.match(r.error, /HTTP 200, MISA không nói lý do: \{"Success":false\}/);
+
+// blocking codes
+assert.equal(importConflicts([{ Code: "IMPORT_MIN_REST_HOURS", AdditionInfo: { MinRestHoursViolation: { Action: 1 } } }])[0].blocking, true);
+assert.equal(importConflicts([{ Code: "OVER_RANGE_STANDARD", AdditionInfo: { IsBlockSave: true, Data: [] } }])[0].blocking, true);
+assert.equal(importConflicts([{ Code: "OVER_RANGE_STANDARD", AdditionInfo: { IsBlockSave: false } }])[0].blocking, false);
+assert.equal(importConflicts([{ Code: "SOMETHING_NEW", Message: "x" }])[0].blocking, true);
+assert.deepEqual(importConflicts(null), []);
 
 console.log("shift-import: all assertions passed");

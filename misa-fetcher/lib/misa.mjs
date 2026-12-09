@@ -582,8 +582,16 @@ const okData = (resp, step) => {
  * Returns MISA's validation ({Success, Error, Total, Data: rows}) and whether
  * the import was sent. `beforeSend(check)` runs between a clean check and the
  * import; throwing stops it. The import is sent once and never retried.
+ *
+ * The import itself can answer 200 with Success false and a ValidateInfo list:
+ * the plan meets something already in MISA (a shift already assigned, too little
+ * rest between shifts, over the standard hours). NOTHING is written then (checked
+ * in MISA after the first February push, 2026-12-09). MISA's own screen shows
+ * those as a popup and, on "Tiếp tục", sends the same body again with
+ * SkipConflictCheck (TimeWorking page, proceedImportAfterConflict). Here they come
+ * back as `conflicts`; `skipConflicts` is that second send.
  */
-export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, beforeSend }) {
+export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, skipConflicts = false, beforeSend }) {
   const SUB = "ShiftPlanEmployee";
   const up = okData(await uploadFile(page, `${URLS.shiftImport}/load-info?subsystemCode=${SUB}`, bytes, fileName), "upload");
   const body = {
@@ -599,9 +607,45 @@ export async function importShiftFile(page, { bytes, fileName, captions, keepBla
   const check = okData(await pageFetch(page, `${URLS.shiftImport}/validate`, { method: "POST", body }), "validate");
   if (!apply || Number(check?.Error) > 0 || !Number(check?.Success)) return { check, imported: false };
   if (beforeSend) await beforeSend(check);
-  const done = await pageFetchOnce(page, URLS.shiftImport, { method: "POST", body });
-  if (done.status !== 200 || !done.data?.Success) {
-    return { check, imported: false, error: done.data?.UserMessage || done.data?.SystemMessage || `HTTP ${done.status}` };
+  const sent = skipConflicts ? { ...body, CustomParam: { ...body.CustomParam, SkipConflictCheck: true } } : body;
+  const done = await pageFetchOnce(page, URLS.shiftImport, { method: "POST", body: sent });
+  if (done.status !== 200 || done.data?.Success !== true) {
+    const conflicts = importConflicts(done.data?.ValidateInfo);
+    const said = done.data?.UserMessage || done.data?.SystemMessage;
+    return { check, imported: false, conflicts, raw: String(done.text ?? "").slice(0, 4000),
+      error: said || (conflicts.length ? null : `HTTP ${done.status}, MISA không nói lý do: ${String(done.text ?? "").slice(0, 300)}`) };
   }
-  return { check, imported: true, result: done.data.Data ?? null };
+  return { check, imported: true, conflicts: [], result: done.data.Data ?? null };
+}
+
+const people = (list) => (Array.isArray(list) ? list : []).map((e) => ({
+  code: e?.EmployeeCode ?? null, name: e?.FullName ?? e?.EmployeeName ?? null }));
+
+/**
+ * MISA's import ValidateInfo → what it objected to, as its screen reads it. The
+ * screen lets the import go on past every code below unless it says it blocks
+ * (MIN_REST_HOURS Action 1, OVER_RANGE_STANDARD IsBlockSave). A self-overlap
+ * (two shifts in our own file meeting) and any code it does not handle are
+ * treated as blocking: one shift per cell cannot produce them, so they mean a bug.
+ */
+export function importConflicts(validateInfo) {
+  return (Array.isArray(validateInfo) ? validateInfo : []).map((v) => {
+    const info = v?.AdditionInfo ?? {};
+    const code = String(v?.Code ?? "");
+    if (code === "IMPORT_EXISTING_OVERLAP") {
+      const c = info.ExistingConflicts ?? {};
+      return { code, blocking: false, employees: people(c.EmployeeConflicts), more: Number(c.RemainingEmployeesCount) || 0 };
+    }
+    if (code === "IMPORT_MIN_REST_HOURS") {
+      const c = info.MinRestHoursViolation ?? {};
+      const action = c.Action ?? c.action ?? 0;
+      return { code, blocking: Number(action) === 1, employees: people(c.EmployeeViolations ?? c.employeeViolations),
+        more: Number(c.RemainingEmployeesCount ?? c.remainingEmployeesCount) || 0, hours: Number(c.MinRestHours ?? c.minRestHours) || 12 };
+    }
+    if (code === "OVER_RANGE_STANDARD") {
+      return { code, blocking: !!info.IsBlockSave, employees: people(info.Data), more: 0 };
+    }
+    return { code: code || "UNKNOWN", blocking: true, employees: people(info.SelfOverlaps),
+      more: 0, message: String(v?.Message ?? v?.ErrorMessage ?? v?.UserMessage ?? "").slice(0, 300) || null };
+  });
 }
