@@ -27,7 +27,7 @@ const KQVT_PSCS = [...new Map(PSC_ROUTES.map((r) => [r.pickup, r.psc_pickup.repl
 
 /** The KQ/VT PSC picker: name with its address small and grey beneath, which a native
  *  <select> cannot draw. A button opens a searchable list; picking closes it. */
-function PscPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+export function PscPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const [addresses, setAddresses] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");

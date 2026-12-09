@@ -14,6 +14,7 @@ import { Photos, Timeline, TodoNotes, TODO_ICON, type TlEvent } from "@/componen
 import type { StopNotes } from "@/lib/stop-notes";
 import { proxyKind, driverLabel, THREE_PL_LABEL } from "@/lib/proxy-drivers";
 import { driverDisplayName } from "@/lib/display-names";
+import { PSC_DELIVERY_LABEL } from "@/lib/job-filters";
 import type { PickerDriver } from "@/lib/psc-driver-choices";
 import { retirePending, type PendingReq } from "@/lib/pending-cards";
 import { DeliveryBooking } from "./delivery-booking";
@@ -46,6 +47,7 @@ interface Job {
   last_assigned_plan_id?: number | null;
   item_tracking_numbers?: string[];
   delivery_driver_id?: string | null;
+  labels?: string[];
   driver?: { last_name?: string | null; phone_local?: string | null; phone_e164?: string | null } | null;
   stops: Stop[];
   // Set only on jobs from the unrouted pool (status 3).
@@ -60,6 +62,13 @@ interface Job {
 type Status = "idle" | "loading" | "success" | "error";
 
 const STEPS = ["Lấy mẫu", "Đã giao"] as const;
+// A KQ/VT trip carries results or supplies OUT to a client: nothing is a sample.
+const KQVT_STEPS = ["Lấy KQ/VT", "Đã giao"] as const;
+
+/** A "Giao KQ/VT" trip (PSC → client, lib/kqvt.ts), told apart by its Cartrack label. */
+function isKqvt(job: { labels?: string[] }): boolean {
+  return (job.labels ?? []).includes(PSC_DELIVERY_LABEL);
+}
 
 // Shortest gap between two visibility refreshes. The day copy behind the list is
 // republished every ~3 min, so a refresh sooner than this mostly returns what is on screen.
@@ -235,11 +244,11 @@ const STATE_STYLE: Record<number, string> = {
 
 // The route is printed right beside every tag, so a tag never repeats the destination —
 // on a long client name it also pushed the tag off the card.
-function stateText(state: TripState): string {
+function stateText(state: TripState, kqvt = false): string {
   if (state === 0) return "Chờ điều phối";
   if (state === 5) return "Chờ tới giờ hẹn";
-  if (state === 1) return "Giao Nhận Mẫu đang đến lấy";
-  if (state === 2) return "Đang giao";
+  if (state === 1) return kqvt ? "Đang đến lấy KQ/VT" : "Giao Nhận Mẫu đang đến lấy";
+  if (state === 2) return kqvt ? "Đang giao KQ/VT" : "Đang giao";
   if (state === 4) return "Đã từ chối";
   return "Đã giao";
 }
@@ -266,7 +275,7 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
 
   return (
     <div className="flex items-start mt-1 mb-1">
-      {STEPS.map((label, i) => {
+      {(isKqvt(job) ? KQVT_STEPS : STEPS).map((label, i) => {
         const done = state === 3 || i <= doneUpto;
         const current = i === nowIdx;
         return (
@@ -311,6 +320,8 @@ function buildEvents(
   brief = false, photos: string[] = [],
 ): TlEvent[] {
   const destName = placeLabel(d?.customer_name ?? "");
+  // What is collected: a sample, or a KQ/VT trip's results / supplies.
+  const what = isKqvt(job) ? "KQ/VT" : "mẫu";
 
   // D001's photo gallery: the nurse matches the photo against what arrived, so two facts
   // and the photo large — not the whole journey.
@@ -322,7 +333,7 @@ function buildEvents(
     return [
       {
         tone: p?.activity_completed_ts ? "done" : "future", time: fmtTs(p?.activity_completed_ts),
-        label: `Lấy mẫu tại ${placeLabel(p?.customer_name ?? "")}`,
+        label: `Lấy ${what} tại ${placeLabel(p?.customer_name ?? "")}`,
         body: (
           <>
             <TodoNotes todos={pTodos} />
@@ -366,15 +377,15 @@ function buildEvents(
     return ev;
   }
 
-  if (p?.activity_started_ts) ev.push({ tone: "done", time: fmtTs(p.activity_started_ts), label: "Giao Nhận Mẫu bắt đầu đi lấy mẫu" });
-  else if (state === 5) ev.push({ tone: "now", label: "Chờ tới giờ hẹn lấy mẫu…" });
-  else ev.push({ tone: state === 0 ? "now" : "future", label: state === 0 ? "Đang chờ điều phối Giao Nhận Mẫu…" : "Giao Nhận Mẫu đi lấy mẫu" });
+  if (p?.activity_started_ts) ev.push({ tone: "done", time: fmtTs(p.activity_started_ts), label: `Giao Nhận Mẫu bắt đầu đi lấy ${what}` });
+  else if (state === 5) ev.push({ tone: "now", label: `Chờ tới giờ hẹn lấy ${what}…` });
+  else ev.push({ tone: state === 0 ? "now" : "future", label: state === 0 ? "Đang chờ điều phối Giao Nhận Mẫu…" : `Giao Nhận Mẫu đi lấy ${what}` });
 
-  if (p?.activity_arrived_ts) ev.push({ tone: "done", time: fmtTs(p.activity_arrived_ts), label: "Đến điểm lấy mẫu", body: addr(p) });
-  else if (state === 1) ev.push({ tone: "now", label: "Đang đến điểm lấy mẫu", body: addr(p) });
+  if (p?.activity_arrived_ts) ev.push({ tone: "done", time: fmtTs(p.activity_arrived_ts), label: `Đến điểm lấy ${what}`, body: addr(p) });
+  else if (state === 1) ev.push({ tone: "now", label: `Đang đến điểm lấy ${what}`, body: addr(p) });
 
-  if (p?.activity_completed_ts) ev.push({ tone: "done", time: fmtTs(p.activity_completed_ts), label: "Lấy mẫu xong", body: pTodos.length ? <><TodoNotes todos={pTodos} /><Photos todos={pTodos} /></> : undefined });
-  else ev.push({ tone: "future", label: "Lấy mẫu" });
+  if (p?.activity_completed_ts) ev.push({ tone: "done", time: fmtTs(p.activity_completed_ts), label: `Lấy ${what} xong`, body: pTodos.length ? <><TodoNotes todos={pTodos} /><Photos todos={pTodos} /></> : undefined });
+  else ev.push({ tone: "future", label: `Lấy ${what}` });
 
   if (d?.activity_started_ts) ev.push({ tone: "done", time: fmtTs(d.activity_started_ts), label: `Bắt đầu giao đến ${destName}` });
   else ev.push({ tone: "future", label: `Giao đến ${destName}` });
@@ -463,7 +474,7 @@ function JobSheet({ job, onClose, brief = false, photos }: { job: Job; onClose: 
             {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-4 h-4 text-slate-500 mx-0.5 shrink-0" /> {placeLabel(d?.customer_name ?? "")}
           </p>
           <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {stateText(state)}
+            {stateText(state, isKqvt(shown))}
           </span>
         </div>
 
@@ -614,7 +625,7 @@ function IncomingBlock({ jobs, etaMins, now, notes, onOpen }: { jobs: Job[]; eta
                 </td>
                 <td className="py-2.5 px-1 truncate text-slate-600">{driverText(j.driver?.last_name)}</td>
                 <td className="py-2.5 px-1">
-                  <span className={`inline-block px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${STATE_STYLE[state]}`}>{SHORT_STATE[state] ?? stateText(state)}</span>
+                  <span className={`inline-block px-1.5 py-0.5 rounded-md text-[11px] font-semibold ${STATE_STYLE[state]}`}>{SHORT_STATE[state] ?? stateText(state, isKqvt(j))}</span>
                 </td>
                 <td className={`py-2.5 pl-1 pr-4 text-right tabular-nums ${late ? "text-amber-700" : "text-slate-900"}`}>
                   {eta == null ? <span className="text-slate-400">—</span> : (
@@ -749,11 +760,14 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
   const cancellable = !rejected && !!p && p.customer_id === code && p.stop_status_id === 1 &&
     !p.activity_started_ts && !p.activity_arrived_ts && !p.activity_completed_ts;
   // 3PL handoff stays open until the sample is actually collected.
-  const via3plEligible = !rejected && !!p && p.customer_id === code && !p.activity_completed_ts && p.stop_status_id !== 5;
+  const kqvt = isKqvt(job);
+  // Grab hands samples to D001; a KQ/VT trip goes out to a client, so it is never offered.
+  const openHere = !rejected && !!p && p.customer_id === code && !p.activity_completed_ts && p.stop_status_id !== 5;
+  const via3plEligible = !kqvt && openHere;
   // Picking or changing the driver stays open until the samples are collected — the moment
   // a branch usually discovers the assigned driver is not coming. Not on a trip parked for
   // its appointment time: nobody should be sent before then.
-  const changeDriverEligible = via3plEligible && state !== 5;
+  const changeDriverEligible = openHere && state !== 5;
 
   const target = { job_id: job.job_id, reference: job.reference_number };
   const change: ChangeTarget = {
@@ -779,7 +793,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
             </div>
           </div>
           <span className={`flex-none text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {threePl ? "Đã gửi qua đối tác" : stateText(state)}
+            {threePl ? "Đã gửi qua đối tác" : stateText(state, kqvt)}
           </span>
         </div>
 
@@ -808,7 +822,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
 
       {/* Outside the card's open-button: a button inside a button is invalid, and the
           driver action must not also open the trip sheet. */}
-      {state === 0 && changeDriverEligible && noDriver ? (
+      {state === 0 && changeDriverEligible && noDriver && !kqvt ? (
         <NoDriverBlock onGrab={() => onSendVia3pl(target)} />
       ) : state === 0 && changeDriverEligible ? (
         <div className="mt-3 pt-3 border-t border-slate-100">
@@ -817,7 +831,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
       ) : isWaiting(state) ? (
         <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 text-[13px] font-semibold text-amber-700">
           <Clock aria-hidden className="w-4 h-4 shrink-0" />
-          {state === 5 ? "Đã đặt lịch, chờ tới giờ hẹn lấy mẫu" : "Đang chờ điều phối Giao Nhận Mẫu"}
+          {state === 5 ? `Đã đặt lịch, chờ tới giờ hẹn lấy ${kqvt ? "KQ/VT" : "mẫu"}` : "Đang chờ điều phối Giao Nhận Mẫu"}
         </div>
       ) : state === 4 ? null : !threePl && (
         <DriverRow name={driver} onOpen={onOpen}

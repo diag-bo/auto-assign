@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, Package, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -26,6 +26,7 @@ import { ShiftGrid } from "./shift-grid";
 import { FtPlanPanel } from "./ft-plan-panel";
 import { SundayRosterPanel } from "./sunday-roster-panel";
 import { SalesTool } from "./sales-tool";
+import { KqvtBookingPanel } from "./kqvt-booking-panel";
 import { DriverListPanel } from "./driver-list-panel";
 import { PayTeamPanel } from "./pay-team-panel";
 import { OvertimeReviewPanel } from "./overtime-review-panel";
@@ -47,7 +48,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer" | "kqvt";
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -787,6 +788,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 </span>
               )}
             </button>
+            {/* Book a results / supplies trip from any PSC, as the PSC does on /qr. */}
+            <button aria-pressed={rightTab === "kqvt"} onClick={() => setRightTab("kqvt")} className={navBtn(rightTab === "kqvt")}
+              title="Tạo chuyến giao kết quả / vật tư từ PSC tới khách hàng">
+              <Package aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Giao KQ/VT
+            </button>
             {/* Nhật ký and Tra cứu VID / Batch are both for looking into what
                 happened, so they are one menu entry with a sub-menu. */}
             <button aria-pressed={investigateActive} onClick={() => { if (!investigateActive) setRightTab("live"); }} className={navBtn(investigateActive)}
@@ -1113,6 +1119,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               <div className="h-[72vh] lg:h-full"><HolidayPanel /></div>
             ) : rightTab === "drivers" ? (
               <div className="h-[72vh] lg:h-full"><DriverListPanel /></div>
+            ) : rightTab === "kqvt" ? (
+              <div className="h-[72vh] lg:h-full overflow-y-auto"><KqvtBookingPanel /></div>
             ) : rightTab === "newcustomer" ? (
               <div className="h-[72vh] lg:h-full overflow-y-auto"><SalesTool /></div>
             ) : rightTab === "tpl" ? (
