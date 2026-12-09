@@ -1,0 +1,136 @@
+// ── ERP import for new pharmacy items (/pharmacy, "Nhập nhiều thuốc") ────────
+// A batch of rows is created in KiotViet one by one, then downloaded as the ERP's
+// "Create inventory item" CSV, laid out exactly like Finance's sample (user,
+// 2026-12-09: "Create inventory item for new vendor Pharma 1311.csv"). Pure helpers
+// only, so scripts/pharmacy-import.test.mts can pin the file offline.
+
+import { fold } from "@/lib/pharmacy-drugs";
+
+export interface Vendor { id: number; code: string | null; name: string }
+
+/** One row of the batch table. Strings, because they come from typing and pasting. */
+export interface ImportRow {
+  name: string;          // Tên thuốc
+  code: string;          // Item code = KiotViet Mã hàng
+  active: string;        // hoạt chất + hàm lượng, goes after "/" in the display name
+  unit: string;          // Đơn vị tính
+  packaging: string;     // Package size
+  vendor_id: number | null;
+  cost: string;          // buying price of ONE selling unit, VAT INCLUDED
+  vat: string;           // VAT %, "5"
+  reg_no: string;
+  rx: boolean;           // thuốc kê đơn (KiotViet only)
+  // Filled by a DAV pick, sent to KiotViet, not to the ERP file.
+  ingredient: string; strength: string; company: string; country: string;
+}
+
+export const emptyRow = (): ImportRow => ({
+  name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, cost: "", vat: "5", reg_no: "", rx: false,
+  ingredient: "", strength: "", company: "", country: "",
+});
+
+/** Same on every row (user, 2026-12-09). */
+export const ERP_FIXED = {
+  stockCategory: "Pharma", tag: "Pharma", location: "3",
+  department: "Branch Operations : Branch Operations General", leadTime: "30",
+  cogs: "1046", asset: "1040", income: "1043", gainLoss: "585", variance: "585",
+} as const;
+
+export const ERP_HEADER = [
+  "ExternalID", "Stock category", "Tag", "Item code (*)", "Display name (*)", "Unit", "Package size (*)", "Location",
+  "Vendor (*)", "Purchase price (before VAT)", "VAT rate", "Department (*)", "Lead time delivery (*)", "COGS account",
+  "Asset account", "Income account", "Gain loss account", "Variance account",
+];
+
+const num = (s: string) => Number(String(s).replace(/[^\d.]/g, ""));
+export const vatRate = (r: ImportRow) => num(r.vat);
+export const costInclVat = (r: ImportRow) => num(r.cost);
+/** The ERP wants the price BEFORE VAT; the row holds it with VAT. */
+export const costExVat = (r: ImportRow) => Math.round(costInclVat(r) / (1 + vatRate(r) / 100));
+/** "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG". */
+export const displayName = (r: ImportRow) => `${r.name.trim()}/${r.active.trim().toUpperCase()}`;
+export const vendorLabel = (v: Vendor) => `${v.code ?? ""} ${v.name}`.trim();
+
+/** What stops a row from being submitted, in the words the table shows. */
+export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
+  const out: string[] = [];
+  if (!r.name.trim()) out.push("tên thuốc");
+  if (!/^[A-Z0-9-]{3,30}$/.test(r.code.trim())) out.push("mã hàng");
+  if (!r.active.trim()) out.push("hoạt chất");
+  if (!r.unit.trim()) out.push("đơn vị");
+  if (!r.packaging.trim()) out.push("quy cách");
+  const v = vendors.find((x) => x.id === r.vendor_id);
+  if (!v) out.push("nhà cung cấp");
+  else if (!v.code) out.push("mã nhà cung cấp");
+  if (!(costInclVat(r) > 0)) out.push("giá mua");
+  const vat = vatRate(r);
+  if (!(r.vat.trim() !== "" && vat >= 0 && vat <= 20)) out.push("VAT");
+  return out;
+}
+export const isBlank = (r: ImportRow) => !r.name.trim() && !r.code.trim() && !r.cost.trim() && !r.active.trim();
+
+const cell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+export function erpCsv(rows: ImportRow[], vendors: Vendor[]): string {
+  const lines = rows.map((r) => {
+    const v = vendors.find((x) => x.id === r.vendor_id);
+    return [
+      `ITEM_${r.code.trim()}`, ERP_FIXED.stockCategory, ERP_FIXED.tag, r.code.trim(), displayName(r), r.unit.trim(),
+      r.packaging.trim(), ERP_FIXED.location, v ? vendorLabel(v) : "", String(costExVat(r)), `${vatRate(r)}%`,
+      ERP_FIXED.department, ERP_FIXED.leadTime, ERP_FIXED.cogs, ERP_FIXED.asset, ERP_FIXED.income, ERP_FIXED.gainLoss,
+      ERP_FIXED.variance,
+    ].map(cell).join(",");
+  });
+  return "﻿" + [ERP_HEADER.map(cell).join(","), ...lines].join("\r\n") + "\r\n";
+}
+
+/** "ERP Pharmacy Import 09.12.26", Vietnam's date. */
+export function batchName(at: Date): string {
+  const [y, m, d] = at.toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).split("-");
+  return `ERP Pharmacy Import ${d}.${m}.${y.slice(2)}`;
+}
+
+/** The columns a paste fills, left to right, as the table shows them. */
+export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "vendor_id", "cost", "vat", "reg_no", "rx"] as const;
+export type PasteColumn = (typeof PASTE_COLUMNS)[number];
+
+/** Excel puts tabs between cells and newlines between rows; a quoted cell may hold
+ *  a newline. Trailing empty line dropped. */
+export function parseClipboard(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cur = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"' && cur === "") quoted = true;
+    else if (c === "\t") { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cur); rows.push(row); row = []; cur = "";
+    } else cur += c;
+  }
+  if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
+  return rows.map((r) => r.map((x) => x.trim()));
+}
+
+/** A pasted vendor: its code ("V001210"), its full label, or its name, accents and case aside. */
+export function matchVendor(text: string, vendors: Vendor[]): Vendor | null {
+  const t = fold(text);
+  if (!t) return null;
+  const code = t.match(/^v\d{3,}/)?.[0];
+  if (code) return vendors.find((v) => fold(v.code) === code) ?? null;
+  return vendors.find((v) => fold(v.name) === t || fold(vendorLabel(v)) === t) ?? null;
+}
+
+const YES = new Set(["x", "1", "co", "yes", "true", "ke don", "y"]);
+/** Put one pasted value into a row; a vendor that matches nothing is left unset. */
+export function setPasted(r: ImportRow, col: PasteColumn, value: string, vendors: Vendor[]): ImportRow {
+  if (col === "vendor_id") return { ...r, vendor_id: matchVendor(value, vendors)?.id ?? null };
+  if (col === "rx") return { ...r, rx: YES.has(fold(value)) };
+  if (col === "cost") return { ...r, cost: value.replace(/[^\d]/g, "") };
+  if (col === "vat") return { ...r, vat: value.replace(/[^\d.]/g, "") };
+  if (col === "code") return { ...r, code: value.toUpperCase().replace(/\s+/g, "") };
+  return { ...r, [col]: value };
+}

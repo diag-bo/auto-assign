@@ -34,7 +34,7 @@ const items = parseDavItems({ result: { totalCount: 1, items: [{
   thongTinThuocCoBan: { dangBaoChe: "Viên nang cứng", dongGoi: "Hộp 3 vỉ x 10 viên nang cứng", hamLuong: "Fenofibrate 200mg", hoatChatChinh: "Fenofibrate 200mg" },
   congTySanXuat: { tenCongTySanXuat: "Recipharm Fontaine", nuocSanXuat: "France" },
 }] } });
-assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg",
+assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg", active: "Fenofibrate 200mg",
   dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", company: "Recipharm Fontaine", country: "France",
   expires: "2027-12-30", expired: false }]);
 
@@ -68,7 +68,7 @@ assert.equal(pgInList(['a,b|x|1', 'say "hi"']), '("a,b|x|1","say \\"hi\\"")');
 assert.deepEqual(davPageBody(1000).SoDangKyThuoc, {});
 assert.equal(davPageBody(1000).skipCount, 1000);
 const at = "2026-12-08T12:00:00.000Z";
-const base = { product: "Lipanthyl NT 145mg", ingredient: "Fenofibrat", strength: "145mg", dosage_form: "Viên nén", packaging: "Hộp 3 vỉ x 10 viên", maker: "", company: "Recipharm", country: "Pháp", expires: "2027-01-31", expired: false };
+const base = { product: "Lipanthyl NT 145mg", active: "Fenofibrat 145mg", ingredient: "Fenofibrat", strength: "145mg", dosage_form: "Viên nén", packaging: "Hộp 3 vỉ x 10 viên", maker: "", company: "Recipharm", country: "Pháp", expires: "2027-01-31", expired: false };
 const regRows = davRegistryRows([
   { ...base, reg_no: "vn-17205-13 " },
   { ...base, reg_no: "" },                                // no number: nothing to key on
