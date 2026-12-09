@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
-import { BadgeCheck, Building2, Calculator, Search, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Building2, Calculator, Search, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Info, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
@@ -10,8 +10,8 @@ import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharma
 import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
-  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
-  type ImportRow, type PasteColumn, type Vendor,
+  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
+  type ImportRow, type Vendor,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 
@@ -26,7 +26,7 @@ interface Batch { id: number; name: string; row_count: number; created_by: strin
 const DRAFT_KEY = "pharmacy-import-draft-v1";
 const PAUSE_MS = 1000;
 const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
-const ADD_VENDOR = -1;
+const VENDOR_KEY = "pharmacy-import-vendor-v1";
 /** A row started from "Cần gắn thuốc": the prescribed name, ticked to link. `nonce` makes each click a new row. */
 export interface RowSeed { name: string; active: string; rx_names: string[]; nonce: number }
 /** What /api/pharmacy/kiotviet did in Danh mục for the row (lib/pharmacy-catalog.ts). */
@@ -50,14 +50,13 @@ function download(name: string, csv: string) {
 }
 const strip = ({ _done, _error, ...r }: Row): ImportRow => { void _done; void _error; return r; };
 
-const COLS: { key: PasteColumn; label: string; w: string }[] = [
+const COLS: { key: (typeof PASTE_COLUMNS)[number]; label: string; w: string }[] = [
   { key: "name", label: "Tên thuốc *", w: "min-w-52" },
   { key: "code", label: "Mã hàng *", w: "min-w-28" },
   { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-64" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
   { key: "packaging", label: "Quy cách *", w: "min-w-44" },
   { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
-  { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-44" },
   { key: "box_cost", label: "Giá mua 1 hộp gồm VAT *", w: "min-w-28" },
   { key: "vat", label: "VAT % *", w: "min-w-16" },
   { key: "reg_no", label: "SĐK", w: "min-w-28" },
@@ -71,8 +70,10 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
   const [batches, setBatches] = useState<Batch[] | null>(null);
   const [stage, setStage] = useState<"idle" | "confirm" | "busy">("idle");
   const [progress, setProgress] = useState("");
-  const [newVendor, setNewVendor] = useState<{ row: number; name: string } | null>(null);
-  const [codes, setCodes] = useState<Record<number, string>>({});
+  // ONE vendor for the whole batch, picked (or added, code included) at the top
+  // — rows carry no vendor of their own (user, 2026-12-10). Each row still
+  // stores it as vendor_id, filled from here, so the ERP file is unchanged.
+  const [vendorId, setVendorId] = useState<number | null>(null);
   const loaded = useRef(false);
 
   // The table survives a reload: kept in this browser until it is submitted.
@@ -80,10 +81,14 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Row[] | null;
       if (Array.isArray(saved) && saved.length) setRows(saved.map((r) => normalizeRow(r)));
+      const v = Number(localStorage.getItem(VENDOR_KEY)) || (Array.isArray(saved) ? saved.find((r) => r?.vendor_id)?.vendor_id : null) || null;
+      setVendorId(v);
     } catch { /* a broken draft is dropped */ }
     loaded.current = true;
   }, []);
   useEffect(() => { if (loaded.current) localStorage.setItem(DRAFT_KEY, JSON.stringify(rows)); }, [rows]);
+  useEffect(() => { if (loaded.current) localStorage.setItem(VENDOR_KEY, vendorId ? String(vendorId) : ""); }, [vendorId]);
+  const withVendor = useCallback((r: Row): Row => (r._done ? r : { ...r, vendor_id: vendorId }), [vendorId]);
   // "Nhập thuốc mới" on a prescribed name: into the first empty row, else a new one.
   useEffect(() => {
     if (!seed) return;
@@ -117,25 +122,19 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
 
   const problems = useMemo(() => rows.map((r, i) => {
     if (isBlank(r) || r._done) return [];
-    const p = rowProblems(r, vendors);
+    const p = rowProblems(withVendor(r), vendors).filter((x) => x !== "nhà cung cấp" && x !== "mã nhà cung cấp");
     if (r.code.trim() && rows.some((x, j) => j !== i && x.code.trim() === r.code.trim())) p.push("mã trùng dòng khác");
     if (r.code.trim() && skuCodes.some((c) => c.code === r.code.trim())) p.push("mã đã có trên KiotViet");
     return p;
-  }), [rows, vendors, skuCodes]);
-  const ready = live.length > 0 && problems.every((p) => p.length === 0);
+  }), [rows, vendors, skuCodes, withVendor]);
+  const vendor = vendors.find((v) => v.id === vendorId) ?? null;
+  const vendorProblem = !vendor ? "chọn nhà cung cấp của lô" : !vendor.code ? `điền mã nhà cung cấp ${vendor.name}` : "";
+  const ready = live.length > 0 && !vendorProblem && problems.every((p) => p.length === 0);
   const todo = live.filter((r) => !r._done).length;
   const done = live.length - todo;
   const waiting = problems.filter((p) => p.length > 0).length;
   /** The rows holding the submit back, in words beside the button (the column is off to the right). */
-  // Rows are SHOWN grouped by vendor (user, 2026-12-10), each group under the vendor's
-  // full name; groups in the order their first row was entered, rows without a vendor
-  // last. Only the display moves: the rows keep their order underneath (paste, ERP file).
-  const order = useMemo(() => {
-    const first = new Map<number, number>();
-    rows.forEach((r, i) => { if (r.vendor_id != null && !first.has(r.vendor_id)) first.set(r.vendor_id, i); });
-    const rank = (r: Row) => (r.vendor_id != null ? first.get(r.vendor_id)! : rows.length);
-    return rows.map((_, i) => i).sort((a, b) => rank(rows[a]) - rank(rows[b]) || a - b);
-  }, [rows]);
+  const order = useMemo(() => rows.map((_, i) => i), [rows]);
   const shownAs = useMemo(() => { const m: number[] = []; order.forEach((i, n) => { m[i] = n + 1; }); return m; }, [order]);
   const blockers = order.flatMap((i) => (problems[i].length && !isBlank(rows[i]) && !rows[i]._done ? [[shownAs[i], problems[i].join(", ")] as const] : []));
 
@@ -155,7 +154,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
 
   // Excel: tab between cells, newline between rows. Fills right and down from the
   // cell pasted into, adding rows as needed; a single value pastes normally.
-  const paste = (i: number, col: PasteColumn) => (e: ClipboardEvent) => {
+  const paste = (i: number, col: (typeof PASTE_COLUMNS)[number]) => (e: ClipboardEvent) => {
     const text = e.clipboardData.getData("text/plain");
     if (!/[\t\n]/.test(text.replace(/\n$/, ""))) return;
     e.preventDefault();
@@ -177,28 +176,9 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     toast.success(`Đã dán ${grid.length} dòng`);
   };
 
-  const addVendor = async () => {
-    if (!newVendor) return;
-    try {
-      const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { name: newVendor.name }));
-      await loadVendors();
-      if (newVendor.row >= 0) edit(newVendor.row, { vendor_id: vendor.id });
-      setNewVendor(null);
-      toast.success(`Đã thêm ${vendor.name} — cần điền mã nhà cung cấp`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
-  };
-  const saveVendorCode = async (v: Vendor) => {
-    try {
-      await getJson("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { id: v.id, code: codes[v.id] ?? "" }, "PATCH"));
-      setCodes((c) => { const n = { ...c }; delete n[v.id]; return n; });
-      await loadVendors();
-      toast.success("Đã lưu mã nhà cung cấp");
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
-  };
-
   const submit = async () => {
     setStage("busy");
-    let list = rows;
+    let list = rows.map(withVendor);
     const order = list.map((r, i) => i).filter((i) => !isBlank(list[i]) && !list[i]._done);
     const cat = { linked: 0, added: 0, names: 0, missed: 0 };
     const tally = (c?: Catalogued) => {
@@ -238,6 +218,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
         description: `Danh mục: ${cat.linked} sản phẩm đã gắn thuốc (${cat.added} thuốc mới), ${cat.names} tên kê đơn đã gắn${cat.missed ? ` · ${cat.missed} chưa gắn được, xem Cần gắn thuốc` : ""}`,
       });
       setRows([emptyRow(), emptyRow(), emptyRow()]);
+      setVendorId(null);
       void loadBatches();
       onCreated?.();   // the new drugs are in Danh mục now
     } catch (e) {
@@ -252,38 +233,12 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   };
 
-  const noCode = vendors.filter((v) => !v.code);
   const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white">
       {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
-      {noCode.length > 0 && (
-        <div className="mx-3 mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-          <p className="flex items-center gap-1 font-semibold"><Building2 aria-hidden="true" className="size-3.5" /> Cần mã nhà cung cấp ({noCode.length}) — dòng dùng nhà cung cấp này chưa tạo được.</p>
-          <ul className="mt-1 flex flex-col gap-1">
-            {noCode.map((v) => (
-              <li key={v.id} className="flex flex-wrap items-center gap-2">
-                <span className="min-w-48">{v.name}</span>
-                <input className={`${cell.replace("w-full", "w-28")}`} placeholder="V001234" value={codes[v.id] ?? ""} aria-label={`Mã của ${v.name}`}
-                  onChange={(e) => setCodes((c) => ({ ...c, [v.id]: e.target.value.toUpperCase().trim() }))} />
-                <Button type="button" size="xs" variant="outline" disabled={!codes[v.id]} onClick={() => void saveVendorCode(v)}>Lưu mã</Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {newVendor && (
-        <form className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs"
-          onSubmit={(e) => { e.preventDefault(); void addVendor(); }}>
-          <label htmlFor="new-vendor" className="font-medium">Nhà cung cấp mới</label>
-          <input id="new-vendor" autoFocus className={`${cell.replace("w-full", "w-80")}`} value={newVendor.name} placeholder="Tên công ty"
-            onChange={(e) => setNewVendor({ ...newVendor, name: e.target.value })} />
-          <Button type="submit" size="xs" disabled={newVendor.name.trim().length < 3}>Thêm</Button>
-          <Button type="button" size="xs" variant="ghost" onClick={() => setNewVendor(null)}>Huỷ</Button>
-          <span className="text-slate-500">Mã nhà cung cấp điền sau, ở danh sách “Cần mã”.</span>
-        </form>
-      )}
+      <BatchVendor vendors={vendors} value={vendorId} disabled={busy || done > 0} onChange={(id) => { setStage("idle"); setVendorId(id); }} onChanged={loadVendors} />
 
       <div className="relative mt-2 overflow-x-auto">
         <table className="w-full border-separate border-spacing-0 text-xs">
@@ -292,7 +247,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               <th className="sticky left-0 z-10 bg-white" />
               <Group span={4} icon={Pill} label="Thuốc" hint="Gõ Tên thuốc rồi chọn từ DAV, hoặc dán từ Excel vào ô đầu (cột theo thứ tự bảng)" />
               <Group span={2} icon={Package} label="Hộp" hint="Ô vàng: DAV ghi nhiều loại hộp — chọn hộp nhà cung cấp bán" />
-              <Group span={3} icon={ShoppingCart} label="Mua vào" hint="Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" />
+              <Group span={2} icon={ShoppingCart} label="Mua vào" hint="Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" />
               <Group span={2} icon={BadgeCheck} label="Đăng ký" />
               <Group span={1} icon={Stethoscope} label="Bác sĩ kê" hint="Tên bác sĩ đã kê mà chưa gắn thuốc: tick tên thuốc này đáp ứng, sẽ gắn khi tạo" />
               <Group span={2} icon={Calculator} label="Tự tính" right hint="Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163/2025" />
@@ -314,10 +269,6 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
             {order.map((i, n) => {
               const r = rows[i];
               const num = n + 1;
-              const prev = n > 0 ? rows[order[n - 1]] : null;
-              const vendor = vendors.find((v) => v.id === r.vendor_id);
-              const groupStart = (n === 0 || prev?.vendor_id !== r.vendor_id) && rows.some((x) => x.vendor_id != null);
-              const inGroup = rows.filter((x) => x.vendor_id === r.vendor_id && !isBlank(x)).length;
               const off = busy || Boolean(r._done);
               const unitCost = costInclVat(r);
               const price = finalPrice(String(unitCost || ""), null)?.price;
@@ -332,17 +283,6 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               );
               return (
                 <Fragment key={i}>
-                {groupStart && (
-                  <tr className="bg-slate-50">
-                    <td colSpan={COLS.length + 6} className="border-y border-slate-200 px-1.5 py-1.5">
-                      <span className="sticky left-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                        <Building2 aria-hidden="true" className="size-3.5 text-sky-700" />
-                        {vendor ? <>{vendor.name}{vendor.code ? <span className="font-mono font-normal text-slate-600">{vendor.code}</span> : <span className="font-normal text-amber-800">chưa có mã</span>}</> : "Chưa chọn nhà cung cấp"}
-                        {inGroup > 0 && <span className="font-normal text-slate-600">· {inGroup} thuốc</span>}
-                      </span>
-                    </td>
-                  </tr>
-                )}
                 <tr className={bg}>
                   <td className={`sticky left-0 z-10 w-12 min-w-12 px-1.5 ${bg}`}>
                     <span className="flex items-center gap-1 text-slate-600">{num}<RowMark r={r} p={p} /></span>
@@ -368,18 +308,6 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                     <PerBoxField className={cell} value={r.per_box} disabled={off} onPaste={paste(i, "per_box")}
                       auto={autoPerBox} pending={pending} label={`Số đv / hộp dòng ${num}`}
                       onChange={(v) => edit(i, { per_box: v })} />
-                  </td>
-                  <td className="px-0.5 py-0.5">
-                    <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${num}`}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (v === ADD_VENDOR) setNewVendor({ row: i, name: "" });
-                        else edit(i, { vendor_id: v || null });
-                      }}>
-                      <option value="">— chọn —</option>
-                      {vendors.map((v) => <option key={v.id} value={v.id}>{v.code ? vendorLabel(v) : `${v.name} (chưa có mã)`}</option>)}
-                      <option value={ADD_VENDOR}>+ Thêm nhà cung cấp mới…</option>
-                    </select>
                   </td>
                   <td className="px-0.5 py-0.5">{field("box_cost", { inputMode: "numeric", className: `${cell} text-right tabular-nums`, value: r.box_cost ? Number(r.box_cost).toLocaleString("vi-VN") : "" })}</td>
                   <td className="px-0.5 py-0.5">{field("vat", { inputMode: "decimal", className: `${cell} text-right` })}</td>
@@ -430,7 +358,11 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
             </>
           ) : (
             <>
-            {blockers.length > 0 && (
+            {vendorProblem && live.length > 0 ? (
+              <span className="inline-flex items-center gap-1 text-xs text-amber-800">
+                <Building2 aria-hidden="true" className="size-3.5 shrink-0" /> Cả lô: {vendorProblem}
+              </span>
+            ) : blockers.length > 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-amber-800">
                 <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
                 Dòng {blockers[0][0]}: {blockers[0][1]}{blockers.length > 1 ? ` · +${blockers.length - 1} dòng` : ""}
@@ -567,5 +499,82 @@ function RxPicker({ names, product, drug, value, disabled, row, onChange }: {
         </div>
       )}
     </>
+  );
+}
+
+// ── Nhà cung cấp của lô: ONE vendor for every row (user, 2026-12-10) ────────
+// The one place a vendor is picked, added (name + code together) or given the
+// code it still lacks. A vendor without a code holds the whole batch back.
+const ONE_VENDOR = "Mọi dòng trong bảng dùng nhà cung cấp này. Hàng của nhà cung cấp khác: tạo xong lô này rồi nhập lô sau.";
+function BatchVendor({ vendors, value, disabled, onChange, onChanged }: {
+  vendors: Vendor[]; value: number | null; disabled: boolean;
+  onChange: (id: number | null) => void; onChanged: () => Promise<void>;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [fix, setFix] = useState("");
+  const [saving, setSaving] = useState(false);
+  const v = vendors.find((x) => x.id === value) ?? null;
+  const small = cell.replace("w-full", "");
+  const sorted = [...vendors].sort((a, b) => a.name.localeCompare(b.name, "vi"));
+
+  const run = async (fn: () => Promise<void>) => {
+    setSaving(true);
+    try { await fn(); } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setSaving(false); }
+  };
+  const add = () => run(async () => {
+    const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { name, code }));
+    await onChanged();
+    onChange(vendor.id);
+    setAdding(false); setName(""); setCode("");
+    toast.success(`Đã thêm ${vendor.name}`);
+  });
+  const saveCode = () => run(async () => {
+    if (!v) return;
+    await getJson("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { id: v.id, code: fix }, "PATCH"));
+    await onChanged();
+    setFix("");
+    toast.success(`Đã lưu mã của ${v.name}`);
+  });
+
+  return (
+    <div className={`mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 text-xs ${v?.code ? "border-slate-200" : "border-amber-300 bg-amber-50"}`}>
+      <label htmlFor="batch-vendor" className="flex items-center gap-1.5 font-semibold text-slate-800">
+        <Building2 aria-hidden="true" className="size-4 text-sky-700" /> Nhà cung cấp của lô *
+      </label>
+      {adding ? (
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <input autoFocus className={`${small} w-80`} value={name} placeholder="Tên công ty" aria-label="Tên nhà cung cấp mới"
+            onChange={(e) => setName(e.target.value)} />
+          <input className={`${small} w-28`} value={code} placeholder="Mã V001234" aria-label="Mã nhà cung cấp mới"
+            onChange={(e) => setCode(e.target.value.toUpperCase().trim())} />
+          <Button type="submit" size="xs" disabled={saving || name.trim().length < 3}>Thêm</Button>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)}>Huỷ</Button>
+        </form>
+      ) : (
+        <>
+          <select id="batch-vendor" className={`${small} w-96`} value={value ?? ""} disabled={disabled}
+            onChange={(e) => { setFix(""); onChange(Number(e.target.value) || null); }}>
+            <option value="">— chọn nhà cung cấp —</option>
+            {sorted.map((x) => <option key={x.id} value={x.id}>{x.code ? `${x.name} · ${x.code}` : `${x.name} · chưa có mã`}</option>)}
+          </select>
+          {v && !v.code && (
+            <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void saveCode(); }}>
+              <TriangleAlert aria-hidden="true" className="size-3.5 text-amber-700" />
+              <input className={`${small} w-28 border-amber-400`} value={fix} placeholder="V001234" aria-label={`Mã của ${v.name}`}
+                onChange={(e) => setFix(e.target.value.toUpperCase().trim())} />
+              <Button type="submit" size="xs" disabled={saving || !fix}>Lưu mã</Button>
+            </form>
+          )}
+          {!disabled && (
+            <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(true)}><Plus aria-hidden="true" /> Nhà cung cấp mới</Button>
+          )}
+          <span title={ONE_VENDOR} className="inline-flex cursor-help text-slate-400 hover:text-slate-600">
+            <Info aria-hidden="true" className="size-3.5" /><span className="sr-only">{ONE_VENDOR}</span>
+          </span>
+        </>
+      )}
+    </div>
   );
 }
