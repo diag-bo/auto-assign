@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, type ClipboardEventHandler } from "react";
 import { toast } from "sonner";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { REFRESH_PAUSE_MS, type DavItem } from "@/lib/pharmacy-drugs";
+import {
+  newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_GIVE_UP, REFRESH_PAGE, REFRESH_PAUSE_MS, REFRESH_RETRY_WAITS_MS,
+  type DavItem, type RefreshState,
+} from "@/lib/pharmacy-drugs";
 
 // The add form's "Tên thuốc" box searches OUR copy of the DAV registry as you type
 // (pharmacy_dav_registry, /api/pharmacy/dav-registry); "Cập nhật DAV" re-takes that
@@ -107,51 +110,113 @@ export function ActiveLine({ it }: { it: DavItem }) {
 }
 
 /** How fresh our DAV copy is, and the button that takes it again. */
+const SAVED = "pharmacy-dav-refresh-v1";
+const saveRun = (s: RefreshState | null) => {
+  try { if (s) localStorage.setItem(SAVED, JSON.stringify(s)); else localStorage.removeItem(SAVED); } catch { /* private mode: no resume */ }
+};
+const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
 export function DavRefresh() {
   const [last, setLast] = useState<string | null | undefined>(undefined);
-  const [run, setRun] = useState<{ done: number; total: number } | null>(null);
+  const [run, setRun] = useState<{ done: number; total: number; note?: string } | null>(null);
+  const [saved, setSaved] = useState<RefreshState | null>(null);
   const stop = useRef(false);
 
   useEffect(() => {
     getJson<{ refreshed_at: string | null }>("/api/pharmacy/dav-registry").then((r) => setLast(r.refreshed_at), () => setLast(null));
+    try { setSaved(readRefreshState(localStorage.getItem(SAVED))); } catch { /* no storage */ }
   }, []);
 
-  const refresh = async () => {
-    stop.current = false;
-    const at = new Date().toISOString();
-    let skip = 0, total = 0;
-    setRun({ done: 0, total: 0 });
-    try {
-      for (;;) {
-        const r = await getJson<{ got: number; total: number; next: number }>(
+  /** One DAV page, tried 1 + REFRESH_RETRY_WAITS_MS.length times. null = still failing. */
+  const page = async (skip: number, at: string, show: (note?: string) => void) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await getJson<{ got: number; total: number; next: number }>(
           `/api/pharmacy/dav-registry/refresh?skip=${skip}&at=${encodeURIComponent(at)}`, { method: "POST" });
-        total = r.total; skip = r.next;
-        setRun({ done: skip, total });
-        if (r.got === 0 || skip >= total || stop.current) break;
-        await new Promise((ok) => setTimeout(ok, REFRESH_PAUSE_MS));
+      } catch (e) {
+        if (i >= REFRESH_RETRY_WAITS_MS.length || stop.current) { console.warn(`DAV page ${skip}:`, e); return null; }
+        show(`trang lỗi, thử lại lần ${i + 2}…`);
+        await wait(REFRESH_RETRY_WAITS_MS[i]);
       }
-      if (skip === 0) toast.error("DAV không trả về thuốc nào — danh sách giữ nguyên.");
-      else if (stop.current && skip < total) toast.message(`Đã dừng ở ${n(skip)} / ${n(total)} thuốc. Bấm lại để chép lại từ đầu.`);
-      else { toast.success(`Đã chép ${n(skip)} thuốc từ DAV`); setLast(at); }
-    } catch (e) {
-      toast.error(`Dừng ở ${n(skip)}${total ? ` / ${n(total)}` : ""} thuốc: ${e instanceof Error ? e.message : String(e)}`);
-      if (skip > 0) setLast(at);
+    }
+  };
+
+  const refresh = async (resume: boolean) => {
+    stop.current = false;
+    let s: RefreshState = resume && saved ? { ...saved } : newRefresh(new Date().toISOString());
+    let streak = 0, down = false;
+    const show = (note?: string) => setRun({ done: s.next, total: s.total, note });
+    const keep = () => { saveRun(s); setSaved(s); };
+    show();
+    try {
+      // 1. Pages that failed last time, first.
+      for (const skip of [...s.failed]) {
+        if (stop.current) break;
+        const r = await page(skip, s.at, show);
+        if (r) { s = { ...s, total: r.total || s.total, failed: s.failed.filter((f) => f !== skip) }; streak = 0; }
+        else if (++streak >= REFRESH_GIVE_UP) { down = true; break; }
+        keep(); show();
+        await wait(REFRESH_PAUSE_MS);
+      }
+      // 2. Then on from where the copy stopped.
+      streak = 0;
+      while (!down && !stop.current && (s.total === 0 || s.next < s.total)) {
+        const skip = s.next;
+        const r = await page(skip, s.at, show);
+        if (r) {
+          s = { ...s, total: r.total, next: r.next };
+          streak = 0;
+          if (r.got === 0) { s = { ...s, next: skip, total: skip }; break; }   // DAV has nothing past here
+        } else {
+          const f = pageFailed(s, skip, streak);
+          s = f.state; streak++;
+          if (f.stop) { down = true; keep(); break; }
+        }
+        keep(); show();
+        await wait(REFRESH_PAUSE_MS);
+      }
     } finally {
       setRun(null);
     }
+    const doneCount = n(Math.min(s.next, s.total || s.next));
+    if (refreshDone(s)) {
+      saveRun(null); setSaved(null); setLast(s.at);
+      toast.success(`Đã chép xong ${n(s.total)} thuốc từ DAV`);
+      return;
+    }
+    if (s.next === 0 && s.failed.length === 0) {   // nothing was read: no point keeping a resume point
+      saveRun(null); setSaved(null);
+      if (down) toast.error("Cục Quản lý Dược không trả lời — danh sách giữ nguyên. Thử lại sau.");
+      else if (!stop.current) toast.error("DAV không trả về thuốc nào — danh sách giữ nguyên.");
+      return;
+    }
+    keep();
+    if (s.next > 0) setLast(s.at);
+    const failedRows = s.failed.length * REFRESH_PAGE;
+    if (down) toast.error(`Cục Quản lý Dược không trả lời. Đã lưu chỗ dừng (${doneCount}${s.total ? ` / ${n(s.total)}` : ""} thuốc) — bấm "Chép tiếp" sau.`);
+    else if (stop.current) toast.message(`Đã dừng ở ${doneCount} / ${n(s.total)} thuốc. Bấm "Chép tiếp" để đi tiếp.`);
+    else toast.message(`Đã chép hết, còn ${s.failed.length} trang (~${n(failedRows)} thuốc) lỗi — bấm "Chép tiếp" để thử lại những trang đó.`);
   };
+
+  const left = saved ? `Lần chép trước chưa xong: ${n(Math.min(saved.next, saved.total || saved.next))}${saved.total ? ` / ${n(saved.total)}` : ""} thuốc${saved.failed.length ? `, ${saved.failed.length} trang lỗi` : ""}.` : "";
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
       {run ? (
         <>
-          <span aria-live="polite">Đang chép từ DAV: {n(run.done)}{run.total ? ` / ${n(run.total)}` : ""} thuốc…</span>
+          <span aria-live="polite">Đang chép từ DAV: {n(run.done)}{run.total ? ` / ${n(run.total)}` : ""} thuốc…{run.note ? ` (${run.note})` : ""}</span>
           <Button type="button" size="xs" variant="ghost" onClick={() => { stop.current = true; }}>Dừng</Button>
+        </>
+      ) : saved ? (
+        <>
+          <span>{left}</span>
+          <Button type="button" size="xs" variant="outline" onClick={() => void refresh(true)}><RefreshCw aria-hidden="true" /> Chép tiếp</Button>
+          <Button type="button" size="xs" variant="ghost" onClick={() => void refresh(false)}>Chép lại từ đầu</Button>
         </>
       ) : (
         <>
           <span>{last === undefined ? "" : last ? `Danh sách DAV chép lúc ${when(last)}` : "Chưa có danh sách DAV — bấm Cập nhật DAV một lần (vài phút)."}</span>
-          <Button type="button" size="xs" variant="outline" onClick={() => void refresh()}><RefreshCw aria-hidden="true" /> Cập nhật DAV</Button>
+          <Button type="button" size="xs" variant="outline" onClick={() => void refresh(false)}><RefreshCw aria-hidden="true" /> Cập nhật DAV</Button>
         </>
       )}
     </div>
