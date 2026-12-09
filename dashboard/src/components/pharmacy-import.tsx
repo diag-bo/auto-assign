@@ -5,8 +5,8 @@ import { toast } from "sonner";
 import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
-import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
-import { boxOptions, type DavItem } from "@/lib/pharmacy-drugs";
+import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
+import { type DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
@@ -48,7 +48,7 @@ const COLS: { key: PasteColumn; label: string; w: string }[] = [
   { key: "code", label: "Mã hàng *", w: "min-w-28" },
   { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-56" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
-  { key: "packaging", label: "Quy cách *", w: "min-w-40" },
+  { key: "packaging", label: "Quy cách *", w: "min-w-56" },
   { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
   { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-56" },
   { key: "box_cost", label: "Giá mua 1 hộp gồm VAT *", w: "min-w-28" },
@@ -207,7 +207,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
     <section className="rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
         <h2 className="text-sm font-semibold">Nhập nhiều thuốc → KiotViet + file ERP</h2>
-        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá mua là giá 1 hộp nhà cung cấp báo; số đơn vị / hộp đọc từ quy cách, gõ số khác nếu sai. Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163.</p>
+        <p className="text-xs text-slate-500">Gõ hoặc dán từ Excel (Ctrl+V vào ô đầu tiên, các cột theo thứ tự bảng). Giá mua là giá 1 hộp nhà cung cấp báo; thuốc có nhiều loại hộp thì chọn hộp nhà cung cấp bán ở Quy cách, số đơn vị / hộp tự điền theo hộp đó. Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163.</p>
       </div>
 
       {vendorError && <p role="alert" className="mx-3 mt-2 text-xs text-red-700">Không tải được nhà cung cấp: {vendorError}</p>}
@@ -256,7 +256,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               const unitCost = costInclVat(r);
               const price = finalPrice(String(unitCost || ""), null)?.price;
               const autoPerBox = perBox({ ...r, per_box: "" });
-              const sizes = autoPerBox ? [] : boxOptions(r.packaging);
+              const pending = packPending(r.pack_all, r.packaging);
               const p = problems[i];
               const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
@@ -273,12 +273,15 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
                   <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
-                  <td className="px-0.5 py-0.5">{field("packaging")}</td>
-                  <td className="px-0.5 py-0.5">{field("per_box", {
-                    inputMode: "numeric", className: `${cell} text-right`, placeholder: autoPerBox ? String(autoPerBox) : sizes.length ? sizes.join("/") : "?",
-                    title: autoPerBox ? `Đọc từ quy cách: ${autoPerBox} ${r.unit || "đơn vị"} / hộp. Gõ số khác để sửa.`
-                      : sizes.length ? `Quy cách có nhiều loại hộp (${sizes.join(", ")}) — gõ số của hộp nhà cung cấp bán.` : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp.",
-                  })}</td>
+                  <td className="px-0.5 py-0.5">
+                    <PackField className={cell} all={r.pack_all} value={r.packaging} disabled={off} onPaste={paste(i, "packaging")}
+                      label={`Quy cách dòng ${i + 1}`} onChange={(v) => edit(i, { packaging: v, per_box: "" })} />
+                  </td>
+                  <td className="px-0.5 py-0.5">
+                    <PerBoxField className={cell} value={r.per_box} disabled={off} onPaste={paste(i, "per_box")}
+                      auto={autoPerBox} pending={pending} label={`Số đv / hộp dòng ${i + 1}`}
+                      onChange={(v) => edit(i, { per_box: v })} />
+                  </td>
                   <td className="px-0.5 py-0.5">
                     <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}
                       onChange={(e) => {

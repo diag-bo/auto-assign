@@ -4,7 +4,7 @@
 // 2026-12-09: "Create inventory item for new vendor Pharma 1311.csv"). Pure helpers
 // only, so scripts/pharmacy-import.test.mts can pin the file offline.
 
-import { fold, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
+import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
 export interface Vendor { id: number; code: string | null; name: string }
 
@@ -14,7 +14,8 @@ export interface ImportRow {
   code: string;          // Item code = KiotViet Mã hàng
   active: string;        // hoạt chất + hàm lượng, goes after "/" in the display name
   unit: string;          // Đơn vị tính
-  packaging: string;     // Package size
+  packaging: string;     // Package size: the ONE box picked (packOptions), else DAV's text as is
+  pack_all: string;      // DAV's packaging as written, every box it names; "" = typed by hand
   vendor_id: number | null;
   box_cost: string;      // buying price of ONE BOX, VAT INCLUDED — what the vendor quotes
   per_box: string;       // selling units in that box; "" = worked out from packaging (unitsPerBox)
@@ -33,7 +34,7 @@ export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r
   return { ...emptyRow(), ...rest, ...old } as ImportRow & Omit<R, "cost">;
 }
 export const emptyRow = (): ImportRow => ({
-  name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
+  name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
   ingredient: "", strength: "", company: "", country: "",
 });
 
@@ -47,7 +48,10 @@ export function pickIntoRow<R extends ImportRow>(row: R, it: DavItem): R {
   const base = (same ? row : { ...row, ...emptyRow() }) as R;
   return {
     ...base, name: it.product, active: it.active || [it.ingredient, it.strength].filter(Boolean).join(" "),
-    unit: sellingUnit(it.packaging) || base.unit, packaging: it.packaging || base.packaging, reg_no: it.reg_no,
+    unit: sellingUnit(it.packaging) || base.unit, reg_no: it.reg_no,
+    // the same drug keeps a Quy cách already there — a box picked, or one pasted from
+    // the vendor's sheet; DAV's full text is kept beside it to pick from
+    packaging: same && base.packaging.trim() ? base.packaging : it.packaging || base.packaging, pack_all: it.packaging,
     ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country,
   };
 }
@@ -86,6 +90,7 @@ export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   if (!r.active.trim()) out.push("hoạt chất");
   if (!r.unit.trim()) out.push("đơn vị");
   if (!r.packaging.trim()) out.push("quy cách");
+  else if (packOptions(r.pack_all).length > 1 && r.packaging === r.pack_all) out.push("chọn hộp ở quy cách");
   const v = vendors.find((x) => x.id === r.vendor_id);
   if (!v) out.push("nhà cung cấp");
   else if (!v.code) out.push("mã nhà cung cấp");

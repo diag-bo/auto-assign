@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { boxOptions, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -181,3 +181,15 @@ assert.equal(unitCostFromBox(381390, 30), 12713);
 assert.equal(unitCostFromBox(381390, 0), 0);
 console.log("units per box: ok");
 assert.equal(unitsPerBox("Hộp 10 hoàn mềm x 9g"), 10);
+
+// Quy cách is PICKED from the boxes DAV names (user, 2026-12-09)
+assert.deepEqual(packOptions("Hộp 3 vỉ, 10 vỉ x 10 viên"), [{ label: "Hộp 3 vỉ x 10 viên", n: 30 }, { label: "Hộp 10 vỉ x 10 viên", n: 100 }]);
+assert.deepEqual(packOptions("Hộp 2, 3 vỉ x 10 viên").map((o) => o.label), ["Hộp 2 vỉ x 10 viên", "Hộp 3 vỉ x 10 viên"]);
+assert.deepEqual(packOptions("Hộp 1 chai 30 viên, 60 viên").map((o) => o.label), ["Hộp 1 chai 30 viên", "Hộp 1 chai 60 viên"]);
+assert.deepEqual(packOptions("- Hộp 3 vỉ x 10 viên\n- Hộp 6 vỉ x 10 viên").map((o) => o.label), ["Hộp 3 vỉ x 10 viên", "Hộp 6 vỉ x 10 viên"]);
+// a picked box is one size: its units per box follow without a second pick
+assert.equal(unitsPerBox(packOptions("Hộp 3 vỉ, 10 vỉ x 10 viên")[1].label), 100);
+// picking a size picks the box only when one box has it
+assert.equal(packFor("Hộp 3 vỉ x 10 viên; Hộp 10 vỉ x 10 viên", 30), "Hộp 3 vỉ x 10 viên");
+assert.equal(packFor("Hộp 3 vỉ x 10 viên; Hộp 1 lọ 30 viên", 30), "");
+console.log("pick quy cách: ok");
