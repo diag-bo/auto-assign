@@ -6,6 +6,9 @@
  *   GET ?date=YYYY-MM-DD  the list plus that day's record: every driver who worked
  *                       it, FT and PT, with Lịch ca, taps, first/last trip and hours
  *   POST {date, name, multiplier?}   add or rename a holiday (×3 by default)
+ *   PUT {date, shifts}  the shifts the holiday offers drivers ([{name, start, end}],
+ *                       usually one per site, half-hour times; [] = drivers type
+ *                       their own hours)
  *   DELETE {date}       remove one
  *   PATCH {id, action: "approve"|"reject", note?}   decide a driver's sign-up
  *                       (Thu Nhập → "Đăng ký làm ngày lễ"). Approving writes its
@@ -22,7 +25,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sbDelete, sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
 import { writeShiftDay } from "@/lib/driver-shifts";
 import { invalidateShiftCache } from "@/lib/shift-window";
-import type { DayWindow } from "@/lib/shift-day";
+import { checkHolidayShifts, cleanHolidayShifts, type DayWindow, type HolidayShift } from "@/lib/shift-day";
 import { masterDriverNames } from "@/lib/master-store";
 import { employmentOf } from "@/lib/driver-label";
 import { staffCode } from "@/lib/display-names";
@@ -43,6 +46,8 @@ const num = (v: number | string | null | undefined) => { const n = Number(v); re
 
 export interface HolidaySignup {
   id: number; holiday_date: string; driver_id: string; driver_name: string | null; windows: DayWindow[];
+  /** The holiday shifts picked (site + hours); absent/[] for typed hours. */
+  shifts?: HolidayShift[];
   note: string; status: "pending" | "approved" | "rejected"; decided_by: string | null; decision_note: string; created_at: string;
 }
 
@@ -132,8 +137,9 @@ export async function GET(req: NextRequest) {
         "shift_date.asc,employee_code.asc"),
       // Sign-ups still waiting, for the count on each holiday.
       sbSelectAll<{ holiday_date: string }>("holiday_signups", `select=holiday_date&status=eq.pending&holiday_date=gte.${today}`, "id.asc"),
+      // select=*: works before and after the `shifts` column exists.
       date ? sbSelectAll<HolidaySignup>("holiday_signups",
-        `select=id,holiday_date,driver_id,driver_name,windows,note,status,decided_by,decision_note,created_at&holiday_date=eq.${date}&status=neq.withdrawn`,
+        `select=*&holiday_date=eq.${date}&status=neq.withdrawn`,
         "id.asc") : Promise.resolve([]),
     ]);
     const pending: Record<string, number> = {};
@@ -165,6 +171,24 @@ export async function POST(req: NextRequest) {
   await sbUpsert("pay_holidays", [{ holiday_date: date, name, multiplier, created_by: adminName(req) || null }], "holiday_date");
   clearHolidayCache();
   return NextResponse.json({ ok: true });
+}
+
+export async function PUT(req: NextRequest) {
+  if (!supabaseConfigured()) return NextResponse.json({ error: "Supabase chưa cấu hình" }, { status: 503 });
+  const b = (await req.json().catch(() => null)) as { date?: unknown; shifts?: unknown } | null;
+  const date = typeof b?.date === "string" && DATE.test(b.date) ? b.date : null;
+  if (!date) return NextResponse.json({ error: "Cần ngày" }, { status: 400 });
+  const bad = checkHolidayShifts(b?.shifts);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
+  try {
+    const rows = await sbPatch<{ holiday_date: string }>("pay_holidays", `holiday_date=eq.${date}`,
+      { shifts: cleanHolidayShifts(b!.shifts as HolidayShift[]) });
+    if (!rows.length) return NextResponse.json({ error: "Không có ngày lễ này" }, { status: 404 });
+    clearHolidayCache();
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
 }
 
 export async function DELETE(req: NextRequest) {

@@ -5,7 +5,10 @@
  * does. FT holiday work is overtime in MISA and is not signed up here.
  *
  *   GET            upcoming holidays (next 60 days) + this driver's sign-ups
- *   POST {date, windows, note}   sign up; replaces a pending one for that day
+ *   POST {date, shifts|windows, note}   sign up; replaces a pending one for that
+ *                  day. A holiday that offers shifts takes `shifts` (their
+ *                  shiftKey), stored with their hours as windows; one with none
+ *                  takes typed `windows`.
  *   DELETE {id}    withdraw a pending one
  *
  * Nothing a driver sends changes Lịch ca: điều phối approves on Lương → Ngày lễ,
@@ -17,7 +20,7 @@ import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbInsert, sbPatch, sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
 import { payAccountFor } from "@/lib/pay-days";
 import { loadHolidays } from "@/lib/holidays";
-import { checkDayWindows, cleanWindows, type DayWindow } from "@/lib/shift-day";
+import { checkDayWindows, cleanWindows, windowsFromShifts, type DayWindow, type HolidayShift } from "@/lib/shift-day";
 import { addDays, vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -44,9 +47,10 @@ export async function GET(req: NextRequest) {
   if (w.error) return w.error;
   try {
     const holidays = await upcoming();
-    const signups = holidays.length ? await sbSelectAll<{ id: number; holiday_date: string; windows: DayWindow[]; note: string; status: string; decision_note: string }>(
+    // select=* so this read works before and after the `shifts` column exists.
+    const signups = holidays.length ? await sbSelectAll<{ id: number; holiday_date: string; windows: DayWindow[]; shifts?: HolidayShift[]; note: string; status: string; decision_note: string }>(
       "holiday_signups",
-      `select=id,holiday_date,windows,note,status,decision_note&driver_id=eq.${w.session.driver_id}&holiday_date=gte.${holidays[0].holiday_date}&status=neq.withdrawn`,
+      `select=*&driver_id=eq.${w.session.driver_id}&holiday_date=gte.${holidays[0].holiday_date}&status=neq.withdrawn`,
       "id.asc") : [];
     return NextResponse.json({ ok: true, holidays, signups });
   } catch (e) {
@@ -57,15 +61,25 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const w = await who(req);
   if (w.error) return w.error;
-  const body = (await req.json().catch(() => null)) as { date?: unknown; windows?: unknown; note?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { date?: unknown; windows?: unknown; shifts?: unknown; note?: unknown } | null;
   const date = typeof body?.date === "string" ? body.date : "";
   const note = typeof body?.note === "string" ? body.note.trim().slice(0, 300) : "";
-  const bad = checkDayWindows(body?.windows);
-  if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400 });
   try {
-    if (!(await upcoming()).some((h) => h.holiday_date === date)) {
-      return NextResponse.json({ ok: false, error: "Ngày này không phải ngày lễ sắp tới." }, { status: 400 });
+    const holiday = (await upcoming()).find((h) => h.holiday_date === date);
+    if (!holiday) return NextResponse.json({ ok: false, error: "Ngày này không phải ngày lễ sắp tới." }, { status: 400 });
+    // Offered shifts are the only choice when there are any; otherwise typed hours.
+    let windows: DayWindow[];
+    let picked: HolidayShift[] | null = null;
+    if (holiday.shifts.length) {
+      const r = windowsFromShifts(holiday.shifts, body?.shifts);
+      if ("error" in r) return NextResponse.json({ ok: false, error: r.error }, { status: 400 });
+      windows = r.windows;
+      picked = r.shifts;
+    } else {
+      windows = body?.windows as DayWindow[];
     }
+    const bad = checkDayWindows(windows);
+    if (bad) return NextResponse.json({ ok: false, error: bad }, { status: 400 });
     const id = w.session.driver_id;
     const open = await sbSelectAll<{ id: number; status: string }>("holiday_signups",
       `select=id,status&driver_id=eq.${id}&holiday_date=eq.${date}&status=in.(pending,approved)`, "id.asc");
@@ -74,7 +88,7 @@ export async function POST(req: NextRequest) {
     }
     if (open.length) await sbPatch("holiday_signups", `driver_id=eq.${id}&holiday_date=eq.${date}&status=eq.pending`, { status: "withdrawn" });
     await sbInsert("holiday_signups", [{ holiday_date: date, driver_id: id, driver_name: w.session.driver_name,
-      windows: cleanWindows(body!.windows as DayWindow[]), note }]);
+      windows: cleanWindows(windows), note, ...(picked ? { shifts: picked } : {}) }]);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });

@@ -4,15 +4,18 @@
  * Lương → "Ngày lễ": the public holidays hours are multiplied on, and for each
  * one, every driver who worked it. PT lines are Lương PT's own hours (×3 already
  * applied); FT lines are a record — first to last activity — to match against
- * the overtime filed in MISA. Fetches only while the tab is open.
+ * the overtime filed in MISA. Each holiday can offer named shifts (half-hour
+ * from–to) that drivers pick from when they sign up in Thu Nhập. Fetches only
+ * while the tab is open.
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CalendarPlus, Check, Download, Hand, Loader2, PartyPopper, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Check, Clock, Download, Hand, Loader2, PartyPopper, Plus, Save, X } from "lucide-react";
 import type { HolidaySignup, HolidayWorker } from "@/app/api/pay/holidays/route";
-import { windowsText } from "@/lib/shift-day";
+import { checkHolidayShifts, MAX_HOLIDAY_SHIFTS, shiftKey, windowsText, type HolidayShift } from "@/lib/shift-day";
+import { PatternTimeSelect } from "./pattern-time-select";
 
-interface Holiday { holiday_date: string; name: string; multiplier: number }
+interface Holiday { holiday_date: string; name: string; multiplier: number; shifts?: HolidayShift[] }
 interface Data {
   holidays: Holiday[]; misa_suggestions: { holiday_date: string; name: string }[]; pending: Record<string, number>;
   date?: string; multiplier?: number; workers?: HolidayWorker[]; signups?: HolidaySignup[];
@@ -74,7 +77,7 @@ export function HolidayPanel() {
     return () => { current = false; };
   }, [picked, load]);
 
-  const write = async (method: "POST" | "DELETE" | "PATCH", body: Record<string, unknown>) => {
+  const write = async (method: "POST" | "DELETE" | "PATCH" | "PUT", body: Record<string, unknown>) => {
     setBusy(true); setError(null);
     try {
       const res = await fetch("/api/pay/holidays", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -92,6 +95,7 @@ export function HolidayPanel() {
   const pt = workers?.filter((w) => w.kind === "PT") ?? [];
   const ft = workers?.filter((w) => w.kind !== "PT") ?? [];
   const picking = data?.holidays.find((h) => h.holiday_date === picked);
+  const offered = picking?.shifts ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-auto pb-2">
@@ -150,6 +154,12 @@ export function HolidayPanel() {
         </section>
       )}
 
+      {picking && (
+        <ShiftEditor key={`${picking.holiday_date}:${JSON.stringify(offered)}`} shifts={offered} busy={busy}
+          taken={signupCounts(data?.date === picking.holiday_date ? data?.signups : undefined)}
+          onSave={(shifts) => write("PUT", { date: picking.holiday_date, shifts })} />
+      )}
+
       {picked && workers && (data?.signups?.length ?? 0) > 0 && (
         <section aria-label="Đăng ký làm ngày lễ" className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
           <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Hand className="size-4 text-amber-700" aria-hidden /> Tài xế đăng ký làm</h3>
@@ -158,7 +168,11 @@ export function HolidayPanel() {
             {data!.signups!.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
                 <span className="min-w-40 font-medium text-slate-900">{s.driver_name ?? s.driver_id.slice(0, 8)}</span>
-                <span className="tabular-nums text-slate-800">{windowsText(s.windows)}</span>
+                <span className="tabular-nums text-slate-800">
+                  {s.shifts?.length
+                    ? s.shifts.map((x) => <span key={shiftKey(x)} className="mr-2"><span className="font-medium">{x.name}</span> {x.start}–{x.end}</span>)
+                    : windowsText(s.windows)}
+                </span>
                 {s.note && <span className="text-slate-600">“{s.note}”</span>}
                 {s.status === "pending" ? (
                   <span className="ml-auto flex gap-1.5">
@@ -233,5 +247,68 @@ export function HolidayPanel() {
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * The shifts a holiday offers drivers: usually one per site (name + from–to on
+ * the half hour), overlapping freely. Drivers pick one in Thu Nhập (two if at
+ * different times); with none set they type their own hours. Beside each shift:
+ * how many drivers signed up for it.
+ * Changing the list never touches sign-ups already sent: those keep their hours.
+ */
+/** Pending + approved sign-ups per shift (by shiftKey), to see which sites are covered. */
+function signupCounts(signups: HolidaySignup[] | undefined) {
+  const m = new Map<string, number>();
+  for (const s of signups ?? []) if (s.status !== "rejected") for (const x of s.shifts ?? []) m.set(shiftKey(x), (m.get(shiftKey(x)) ?? 0) + 1);
+  return m;
+}
+
+function ShiftEditor({ shifts, busy, onSave, taken }: { shifts: HolidayShift[]; busy: boolean; taken: Map<string, number>; onSave: (shifts: HolidayShift[]) => Promise<boolean> }) {
+  const [rows, setRows] = useState<HolidayShift[]>(shifts.length ? shifts.map((s) => ({ ...s })) : []);
+  const dirty = JSON.stringify(rows) !== JSON.stringify(shifts);
+  const bad = checkHolidayShifts(rows);
+  const set = (i: number, k: keyof HolidayShift, v: string) => setRows((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const complete = rows.every((r) => r.name.trim() && r.start && r.end);
+  return (
+    <section aria-label="Ca làm ngày lễ" className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
+      <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Clock className="size-4 text-indigo-700" aria-hidden /> Ca làm ngày lễ</h3>
+      <p className="mb-2 text-xs text-slate-600">
+        Mỗi ca thường là một điểm và giờ làm (vd. Q1 07:00–15:00, D003 07:00–12:00). Tài xế chọn ca khi đăng ký; chưa có ca nào thì tài xế tự chọn giờ. Đổi danh sách không đổi các đăng ký đã gửi.
+      </p>
+      {rows.length > 0 && (
+        <ul className="mb-2 space-y-1.5">
+          {rows.map((r, i) => (
+            <li key={i} className="flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor={`hs-name-${i}`}>Tên ca {i + 1}</label>
+              <input id={`hs-name-${i}`} value={r.name} maxLength={60} placeholder="Điểm / tên ca (vd. Q1)" onChange={(e) => set(i, "name", e.target.value)}
+                disabled={busy} className={`${input} h-10 w-48`} />
+              <span className="w-24"><PatternTimeSelect label={`Ca ${i + 1} từ`} value={r.start} onChange={(v) => set(i, "start", v)} disabled={busy} /></span>
+              <span className="text-slate-400" aria-hidden>–</span>
+              <span className="w-24"><PatternTimeSelect label={`Ca ${i + 1} đến`} value={r.end} onChange={(v) => set(i, "end", v)} disabled={busy} /></span>
+              <button type="button" aria-label={`Xoá ca ${r.name || i + 1}`} disabled={busy} onClick={() => setRows((xs) => xs.filter((_, j) => j !== i))}
+                className="grid size-9 place-items-center rounded-md text-slate-500 hover:bg-red-50 hover:text-red-700"><X className="size-4" aria-hidden /></button>
+              {r.name && r.start && r.end && (taken.get(shiftKey(r)) ?? 0) > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs text-slate-700"><Hand className="size-3.5 text-amber-700" aria-hidden />{taken.get(shiftKey(r))} đăng ký</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {rows.length < MAX_HOLIDAY_SHIFTS && (
+          <button type="button" disabled={busy} onClick={() => setRows((xs) => [...xs, { name: "", start: xs.at(-1)?.start ?? "", end: xs.at(-1)?.end ?? "" }])} className={btn}>
+            <Plus className="size-4" aria-hidden /> Thêm ca
+          </button>
+        )}
+        {dirty && (
+          <button type="button" disabled={busy || !!bad} onClick={() => void onSave(rows)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+            <Save className="size-4" aria-hidden /> Lưu ca
+          </button>
+        )}
+        {dirty && bad && complete && <span role="alert" className="text-xs text-red-800">{bad}</span>}
+      </div>
+    </section>
   );
 }
