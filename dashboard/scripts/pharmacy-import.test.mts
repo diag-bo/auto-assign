@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -104,4 +104,11 @@ console.log("pick over another drug: ok");
   assert.equal(pickIntoRow(pasted, it).packaging, "Hộp 3 vỉ x 10 viên nén");
   assert.equal(pickIntoRow(pasted, it).pack_all, "Hộp 3 vỉ, 10 vỉ x 10 viên");
   console.log("box still to pick: ok");
+}
+{ // a row with no DAV pick behind it (pasted, or kept from before the pick list) still gets the pick list
+  const old = { ...emptyRow(), packaging: "Hộp 3 vỉ, 10 vỉ x 10 viên" };
+  assert.equal(packAll(old), "Hộp 3 vỉ, 10 vỉ x 10 viên");
+  assert.ok(rowProblems(old, []).includes("chọn hộp ở quy cách"));
+  assert.equal(packAll({ ...emptyRow(), packaging: "Hộp 10 vỉ x 10 viên" }), "");
+  console.log("old rows pick too: ok");
 }

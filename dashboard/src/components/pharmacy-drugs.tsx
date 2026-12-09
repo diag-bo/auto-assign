@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Copy, ExternalLink, Link2, Loader2, LogOut, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
 import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, packFor, packOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
@@ -12,8 +12,20 @@ import { ActiveLine, DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-r
 import { PharmacyImport } from "@/components/pharmacy-import";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
-// /pharmacy (below the price calculator, signed in only) — add a drug (prefilled from DAV when it answers) and point the
-// prescribed names and KiotViet products nobody has matched yet at a drug.
+// /pharmacy, signed in: four tabs, one per job — many new drugs to KiotViet + ERP
+// (PharmacyImport), one drug (price, KiotViet, catalogue), names and KiotViet products
+// still pointing at no drug, and the catalogue itself.
+
+// Four jobs, one tab each, named for the job rather than the data.
+type Tab = "nhap" | "mot" | "gan" | "danh-muc";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "nhap", label: "Nhập thuốc mới" },
+  { id: "mot", label: "Tính giá · tạo 1 thuốc" },
+  { id: "gan", label: "Cần gắn thuốc" },
+  { id: "danh-muc", label: "Danh mục" },
+];
+const tabFromHash = (h: string): Tab =>
+  h === "#mot" || h === "#add-drug" ? "mot" : h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : "nhap";
 
 const POLICY_LABEL: Record<StockPolicy, string> = {
   stock: "Giữ trong kho", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới", not_stocking: "Không kinh doanh",
@@ -50,7 +62,7 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 /** Type to search the drug list (accents ignored); pick one. */
-function DrugPicker({ drugs, onPick, busy, placeholder = "Chọn thuốc có sẵn…" }: {
+function DrugPicker({ drugs, onPick, busy, placeholder = "Gắn vào thuốc có sẵn…" }: {
   drugs: DrugRow[]; onPick: (d: DrugRow) => void; busy?: boolean; placeholder?: string;
 }) {
   const [q, setQ] = useState("");
@@ -63,7 +75,7 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Chọn thuốc có s�
         onBlur={() => setTimeout(() => setOpen(false), 150)} />
       {open && q.trim() && (
         <ul className="absolute z-20 mt-1 max-h-72 w-full min-w-72 overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg">
-          {hits.length === 0 && <li className="px-3 py-2 text-slate-500">Không có thuốc khớp — dùng “Tạo thuốc mới”</li>}
+          {hits.length === 0 && <li className="px-3 py-2 text-slate-500">Không có thuốc khớp — bấm “Tạo thuốc mới”</li>}
           {hits.map((d) => (
             <li key={d.id}>
               <button type="button" className="w-full px-3 py-1.5 text-left hover:bg-slate-100 focus-visible:bg-slate-100 outline-none"
@@ -124,7 +136,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
   return (
     <div className="mt-3 border-t border-slate-200 pt-2">
       <p className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
-        Điền vào KiotViet
+        Điền tay vào KiotViet, hoặc bấm Tạo bên dưới
         <Button type="button" size="xs" variant="outline" onClick={() => void copy(filled.map(([k, v]) => `${k}: ${v}`).join("\n"))}><Copy aria-hidden="true" /> Chép tất cả</Button>
       </p>
       <dl className="mt-1 grid grid-cols-[7.5rem_1fr_auto] items-center gap-x-2 gap-y-1 text-xs">
@@ -136,7 +148,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
           </div>
         ))}
       </dl>
-      <p className="mt-1 text-[11px] text-slate-500">Chọn thuốc từ DAV ở trên để có số đăng ký, quy cách, hãng và nước sản xuất. Giá vốn do phiếu nhập hàng ghi.</p>
+      <p className="mt-1 text-[11px] text-slate-500">Chọn thuốc từ DAV ở bước 1 để có số đăng ký, quy cách, hãng và nước sản xuất. Giá vốn do phiếu nhập hàng ghi.</p>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <label className="flex items-center gap-1 text-slate-700">
           <input type="checkbox" checked={rx} onChange={(e) => { setRx(e.target.checked); setStage("idle"); }} /> Thuốc kê đơn
@@ -173,6 +185,17 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   const [davBusy, setDavBusy] = useState(false);
   const [davError, setDavError] = useState("");
   const [catalogQ, setCatalogQ] = useState("");
+  // The open tab lives in the address (#nhap, #mot, #gan, #danh-muc) so a reload or a link lands on it.
+  const [tab, setTab] = useState<Tab>("nhap");
+  useEffect(() => {
+    const read = () => setTab(tabFromHash(window.location.hash));
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const go = (t: Tab) => { setTab(t); history.replaceState(null, "", `#${t}`); };
+  // On a phone the tab row scrolls sideways: keep the open tab in view.
+  useEffect(() => { document.getElementById(`tab-${tab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tab]);
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -234,12 +257,12 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
     const w = draftFromWritten(n);
     setDraft({ ...EMPTY, ingredient: w.ingredient, strength: w.strength, proposed_product: w.product, link_names: [n] });
     setDup(null); setDav(null); setDavQ(n.name);
-    document.getElementById("add-drug")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    go("mot"); window.scrollTo({ top: 0, behavior: "smooth" });
   };
   const startFromSku = (s: UnmappedSku) => {
     setDraft({ ...EMPTY, ingredient: s.active_element || s.name, strength: s.content, proposed_product: s.name, unit: (s.unit || "").toLowerCase(), link_skus: [s] });
     setDup(null); setDav(null); setDavQ(s.name);
-    document.getElementById("add-drug")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    go("mot"); window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const link = async (body: Record<string, unknown>, key: string, ok: string) => {
@@ -281,109 +304,293 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
   };
 
   const catalog = useMemo(() => (data ? (catalogQ.trim() ? data.drugs.filter((d) => matchesDrug(d, catalogQ)) : data.drugs) : []), [data, catalogQ]);
+  const toLink = data ? data.unmappedNames.length + data.unmappedSkus.length : 0;
+  const count: Record<Tab, number | null> = { nhap: null, mot: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null };
+  const tabKeys = (e: React.KeyboardEvent, i: number) => {
+    const j = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : -1;
+    if (j < 0) return;
+    e.preventDefault(); go(TABS[j].id); document.getElementById(`tab-${TABS[j].id}`)?.focus();
+  };
+  const panel = (id: Tab) => ({ role: "tabpanel", id: `panel-${id}`, "aria-labelledby": `tab-${id}`, hidden: tab !== id, className: "p-3 sm:p-4" }) as const;
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-4 sm:px-4">
-        <h2 className="flex items-center gap-2 text-base font-semibold"><Pill aria-hidden="true" className="size-5" /> Danh mục thuốc</h2>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void load()} className="h-9">
-            <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
-          </Button>
-          <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`} className="h-9">
-            <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span><LogOut aria-hidden="true" /><span className="sr-only">Đăng xuất</span>
-          </Button>
+      <div className="border-b border-slate-200 bg-white">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 px-3 pt-2 sm:px-4">
+          <div role="tablist" aria-label="Việc trên trang nhà thuốc" className="-mb-px flex max-w-full gap-1 overflow-x-auto">
+            {TABS.map((t, i) => {
+              const on = tab === t.id;
+              const n = count[t.id];
+              return (
+                <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={on} aria-controls={`panel-${t.id}`} tabIndex={on ? 0 : -1}
+                  onClick={() => go(t.id)} onKeyDown={(e) => tabKeys(e, i)}
+                  className={`flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium outline-none focus-visible:bg-sky-50 ${on ? "border-sky-600 text-slate-900" : "border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900"}`}>
+                  {t.label}
+                  {n !== null && <span className={`rounded-full px-1.5 text-xs tabular-nums ${t.id === "gan" && n > 0 ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600"}`}>{n.toLocaleString("vi-VN")}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2 py-1.5">
+            <Button variant="outline" size="sm" onClick={() => void load()} title="Tải lại danh mục và danh sách cần gắn">
+              <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`}>
+              <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span><LogOut aria-hidden="true" /><span className="sr-only">Đăng xuất</span>
+            </Button>
+          </div>
         </div>
       </div>
 
-      {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}</p>}
+      {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}. Bấm Tải lại.</p>}
       {!data && !loadError && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
 
-      {data && <div className="px-3 pt-3 sm:px-4"><PharmacyImport skuCodes={data.skuCodes} /></div>}
+      {/* One copy for both add tabs (a run must survive a tab switch): how fresh our DAV list is. */}
+      <div className={tab === "nhap" || tab === "mot" ? "flex justify-end px-3 pt-2 sm:px-4" : "hidden"}><DavRefresh /></div>
 
       {data && (
-        <main className="grid gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_28rem] lg:items-start">
-          <div className="flex min-w-0 flex-col gap-4">
-            {/* 1. Prescribed names nobody has matched: each one counts as NOT filled. */}
-            <section className="rounded-lg border border-slate-200 bg-white">
-              <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
-                Tên kê đơn chưa gắn thuốc <span className="text-slate-500">({data.unmappedNames.length})</span>
-                <span className="block text-xs font-normal text-slate-500">Đến khi được gắn, các dòng kê đơn này bị tính là KHÔNG đáp ứng được.</span>
-              </h2>
-              {data.unmappedNames.length === 0 ? <p className="px-3 py-4 text-sm text-slate-500">Không còn tên nào cần gắn.</p> : (
-                <ul className="divide-y divide-slate-100">
-                  {data.unmappedNames.map((n) => {
-                    const key = `n:${n.written_key}`;
-                    return (
-                      <li key={n.written_key} className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium">{n.name || "(không tên)"}</p>
-                          <p className="text-xs text-slate-600">{[n.ingredient, n.dosage].filter(Boolean).join(" · ") || "—"}</p>
-                          <p className="text-xs text-slate-500">{n.lines} dòng kê · tổng {n.qty.toLocaleString("vi-VN")} · lần cuối {fmtDate(n.last_at)}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 md:w-[33rem] md:shrink-0 md:flex-nowrap">
-                          <DrugPicker drugs={data.drugs} busy={busyKey === key}
-                            onPick={(d) => void link({ kind: "name", written_key: n.written_key, drug_id: d.id }, key, `Đã gắn “${n.name}” → ${drugLabel(d)}`)} />
-                          <Button size="sm" variant="outline" onClick={() => startFromName(n)} disabled={busyKey === key}><Plus aria-hidden="true" /> Tạo mới</Button>
-                          <Button size="sm" variant="ghost" className="text-slate-600" disabled={busyKey === key} title="Không phải thuốc (dụng cụ, ghi chú…): bỏ khỏi tỷ lệ đáp ứng"
-                            onClick={() => void link({ kind: "name", written_key: n.written_key, ignore: true }, key, `Đã bỏ qua “${n.name}”`)}>Không phải thuốc</Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
+        <>
+          {/* 1. Many new drugs at once: KiotViet + the ERP file. */}
+          <section {...panel("nhap")}>
+            <PanelHead title="Nhập thuốc mới">
+              Mỗi dòng là một thuốc mới. Bấm tạo: từng thuốc được tạo trên KiotViet, rồi tải về file nhập ERP cho Finance.
+            </PanelHead>
+            <PharmacyImport skuCodes={data.skuCodes} />
+          </section>
 
-            {/* 2. KiotViet products on no drug: their stock counts toward nothing. */}
-            <section className="rounded-lg border border-slate-200 bg-white">
-              <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
-                Sản phẩm KiotViet chưa gắn thuốc <span className="text-slate-500">({data.unmappedSkus.length})</span>
-                <span className="block text-xs font-normal text-slate-500">Tồn kho của sản phẩm chưa gắn không được tính cho thuốc nào.</span>
-              </h2>
-              {data.unmappedSkus.length === 0 ? <p className="px-3 py-4 text-sm text-slate-500">Mọi sản phẩm đều đã gắn thuốc.</p> : (
-                <ul className="max-h-[28rem] divide-y divide-slate-100 overflow-auto">
-                  {data.unmappedSkus.map((s) => {
-                    const key = `s:${s.kiotviet_id}`;
-                    return (
-                      <li key={s.kiotviet_id} className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium">{s.name} <span className="text-xs font-normal text-slate-500">{s.code}</span></p>
-                          <p className="text-xs text-slate-600">{[s.active_element, s.content].filter(Boolean).join(" · ") || "—"} · tồn {Number(s.on_hand).toLocaleString("vi-VN")} {s.unit}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 md:w-[33rem] md:shrink-0 md:flex-nowrap">
-                          <DrugPicker drugs={data.drugs} busy={busyKey === key}
-                            onPick={(d) => void link({ kind: "sku", kiotviet_id: s.kiotviet_id, drug_id: d.id }, key, `Đã gắn ${s.code} → ${drugLabel(d)}`)} />
-                          <Button size="sm" variant="outline" onClick={() => startFromSku(s)} disabled={busyKey === key}><Plus aria-hidden="true" /> Tạo mới</Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
+          {/* 2. One drug: the price, KiotViet, and our own catalogue. */}
+          <section {...panel("mot")}>
+            <PanelHead title="Tính giá · tạo 1 thuốc">
+              Tính giá bán cho khách từ giá mua 1 hộp, tạo sản phẩm trên KiotViet, và lưu thuốc vào danh mục Diag. Mỗi bước dùng được riêng.
+            </PanelHead>
+            <form id="add-drug" onSubmit={save} className="grid gap-4 lg:grid-cols-2 lg:items-start">
+              <Card step="1" title="Thuốc nào" className="lg:col-start-1 lg:row-start-1">
+                {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
+                  <div className="rounded-md bg-sky-50 px-2.5 py-2 text-xs text-sky-900">
+                    <p className="flex items-center gap-1 font-medium"><Link2 className="size-3.5" aria-hidden="true" /> Khi lưu vào danh mục, sẽ gắn luôn:</p>
+                    <ul className="mt-1 flex flex-wrap gap-1">
+                      {draft.link_names.map((n) => <li key={n.written_key} className="flex items-center gap-1 rounded bg-white px-1.5 py-0.5">{n.name}
+                        <button type="button" aria-label={`Bỏ ${n.name}`} onClick={() => set("link_names", draft.link_names.filter((x) => x !== n))}><X className="size-3" /></button></li>)}
+                      {draft.link_skus.map((s) => <li key={s.kiotviet_id} className="flex items-center gap-1 rounded bg-white px-1.5 py-0.5">{s.code}
+                        <button type="button" aria-label={`Bỏ ${s.code}`} onClick={() => set("link_skus", draft.link_skus.filter((x) => x !== s))}><X className="size-3" /></button></li>)}
+                    </ul>
+                  </div>
+                )}
+                <div className="grid grid-cols-[1fr_7rem] gap-2">
+                  <label className="text-xs font-medium text-slate-700">Tên thuốc <span className="font-normal text-slate-500">— gõ để chọn từ DAV</span>
+                    <DrugNameBox className={input} value={draft.proposed_product} onChange={(v) => set("proposed_product", v)} onPick={applyDav} />
+                  </label>
+                  <label className="text-xs font-medium text-slate-700">Đơn vị tính
+                    <input className={`${input} mt-1`} list="selling-units" value={draft.unit} onChange={(e) => set("unit", e.target.value)} placeholder="viên" />
+                    <datalist id="selling-units">{SELLING_UNITS.map((u) => <option key={u} value={u} />)}</datalist>
+                  </label>
+                </div>
+                <details className="text-xs">
+                  <summary className="cursor-pointer font-medium text-slate-600">Không có trong danh sách? Tra trực tiếp trang Cục Quản lý Dược</summary>
+                  <div className="mt-1 flex gap-2">
+                    <input id="dav-q" className={input} value={davQ} onChange={(e) => setDavQ(e.target.value)} placeholder="Lipanthyl hoặc VN-17205-13" aria-label="Tên thuốc hoặc số đăng ký"
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void searchDav(); } }} />
+                    <Button type="button" size="sm" className="h-9" disabled={davBusy} onClick={() => void searchDav()}>{davBusy ? <Loader2 className="motion-safe:animate-spin" /> : <Search aria-hidden="true" />} Tra</Button>
+                  </div>
+                  {davError && (
+                    <p role="alert" className="mt-2 text-amber-800">{davError}. Có thể <a className="underline" href={DAV_PAGE} target="_blank" rel="noreferrer">mở trang DAV <ExternalLink className="inline size-3" /></a> và nhập tay.</p>
+                  )}
+                  {dav && (
+                    <div className="mt-2">
+                      <p className="text-slate-600">{dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}. Bấm một dòng để điền form.`}</p>
+                      <ul className="mt-1 max-h-64 divide-y divide-slate-100 overflow-auto rounded-md border border-slate-200">
+                        {dav.items.map((it) => (
+                          <li key={it.reg_no + it.product}>
+                            <button type="button" onClick={() => applyDav(it)} className="w-full px-2.5 py-1.5 text-left text-sm hover:bg-sky-50 focus-visible:bg-sky-50 outline-none">
+                              <span className="font-medium">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}</span>
+                              {it.expired && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span>}
+                              <ActiveLine it={it} />
+                              {it.maker && <span className="block text-xs text-slate-500">{it.maker}</span>}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </details>
+                <label className="text-xs font-medium text-slate-700">Hoạt chất *
+                  <input className={`${input} mt-1`} value={draft.ingredient} onChange={(e) => set("ingredient", e.target.value)} placeholder="Fenofibrate" />
+                </label>
+                {similar.length > 0 && (
+                  <div className="-mt-1 text-xs text-slate-600">
+                    Danh mục đã có cùng hoạt chất:
+                    <ul className="mt-0.5">{similar.map((d) => <li key={d.id}>· {drugLabel(d)}</li>)}</ul>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs font-medium text-slate-700">Hàm lượng
+                    <input className={`${input} mt-1`} value={draft.strength} onChange={(e) => set("strength", e.target.value)} placeholder="145mg" />
+                  </label>
+                  <label className="text-xs font-medium text-slate-700">Dạng
+                    <input className={`${input} mt-1`} list="pharmacy-forms" value={draft.form} onChange={(e) => set("form", e.target.value)} placeholder="Chọn hoặc gõ" />
+                    <datalist id="pharmacy-forms">{data.forms.map((f) => <option key={f} value={f} />)}</datalist>
+                    {draft.dav_form && <span className="mt-0.5 block font-normal text-slate-500">DAV: {draft.dav_form}</span>}
+                  </label>
+                </div>
+              </Card>
 
-            {/* 3. The catalogue, to check before adding. */}
-            <details className="rounded-lg border border-slate-200 bg-white">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Danh mục thuốc <span className="text-slate-500">({data.drugs.length})</span></summary>
-              <div className="border-t border-slate-200 p-3">
-                <input className={input} value={catalogQ} onChange={(e) => setCatalogQ(e.target.value)} placeholder="Tìm theo hoạt chất, hàm lượng, dạng, tên sản phẩm…" aria-label="Tìm trong danh mục" />
-                <table className="mt-2 w-full text-left text-sm">
-                  <thead className="text-xs text-slate-500"><tr><th className="py-1 pr-2">Hoạt chất</th><th className="py-1 pr-2">Hàm lượng</th><th className="py-1 pr-2">Dạng</th><th className="py-1">Chính sách</th></tr></thead>
-                  <tbody>
-                    {catalog.slice(0, 200).map((d) => (
-                      <tr key={d.id} className="border-t border-slate-100"><td className="py-1 pr-2">{d.ingredient}</td><td className="py-1 pr-2">{d.strength}</td><td className="py-1 pr-2">{d.form}</td><td className="py-1 text-xs">{POLICY_LABEL[d.stock_policy] ?? d.stock_policy}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-                {catalog.length > 200 && <p className="mt-1 text-xs text-slate-500">Hiện 200 / {catalog.length} — gõ để lọc.</p>}
-              </div>
-            </details>
+              <Card step="2" title="Giá bán và tạo trên KiotViet" className="lg:col-start-2 lg:row-span-2 lg:row-start-1">
+                {packOptions(draft.pack_all).length > 1 && (
+                  <label className="block text-xs font-medium text-slate-700">Quy cách — hộp nhà cung cấp bán
+                    <span className="mt-1 block">
+                      <PackField className={input} all={draft.pack_all} value={draft.packaging} label="Quy cách"
+                        onChange={(v) => setDraft((d) => ({ ...d, packaging: v, per_box: "" }))} />
+                    </span>
+                  </label>
+                )}
+                <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} unit={draft.unit}
+                  perBox={draft.per_box} boxSizes={boxOptions(draft.packaging)}
+                  onPerBox={(v) => { const box = packFor(draft.pack_all, Number(v)); setDraft((d) => (box ? { ...d, packaging: box, per_box: "" } : { ...d, per_box: v })); }} />
+                <div className="border-t border-slate-200 pt-2.5">
+                  <p className="text-xs font-medium text-slate-700">{kv.existing ? "Mã hàng — sản phẩm này đã có trên KiotViet, giữ mã cũ" : "Mã hàng đề xuất (theo Tên thuốc)"}</p>
+                  {kv.code ? (
+                    <p className="mt-0.5 flex items-center gap-2">
+                      <span className="font-mono text-base font-semibold">{kv.code}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => void copy(kv.code)}><Copy aria-hidden="true" /> Chép</Button>
+                    </p>
+                  ) : <p className="mt-0.5 text-xs text-slate-500">Gõ Tên thuốc ở bước 1 để có mã.</p>}
+                  {kv.samePrefix.length > 0 && (
+                    <div className="mt-1 text-xs text-slate-600">
+                      Đã có sản phẩm cùng đầu mã — nếu là cùng một sản phẩm, dùng mã cũ:
+                      <ul className="mt-0.5">{kv.samePrefix.slice(0, 6).map((c) => <li key={c.code}>· <span className="font-mono">{c.code}</span> {c.name}</li>)}</ul>
+                      {kv.samePrefix.length > 6 && <p>… và {kv.samePrefix.length - 6} mã nữa</p>}
+                    </div>
+                  )}
+                </div>
+                <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
+                  price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />
+              </Card>
 
-            {/* 4. KiotViet codes made before the rule stripped accents and signs. */}
+              <Card step="3" title="Lưu vào danh mục Diag" className="lg:col-start-1 lg:row-start-2">
+                <p className="text-xs text-slate-600">Để gắn tên kê đơn và sản phẩm KiotViet vào thuốc này. Tạo trên KiotViet ở bước 2 không cần bước này.</p>
+                <p className="text-xs text-slate-600">Một thuốc = hoạt chất + hàm lượng + dạng, không theo biệt dược: Lipanthyl NT 145 và fenofibrate 145 generic là một thuốc.</p>
+                <label className="text-xs font-medium text-slate-700">Chính sách tồn kho
+                  <select className={`${input} mt-1`} value={draft.stock_policy} onChange={(e) => set("stock_policy", e.target.value as StockPolicy)}>
+                    {STOCK_POLICIES.map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs font-medium text-slate-700">Giá tham khảo / đv kê (đ)
+                    <input className={`${input} mt-1`} inputMode="numeric" value={draft.proposed_unit_price} onChange={(e) => set("proposed_unit_price", e.target.value.replace(/[^\d.]/g, ""))} />
+                  </label>
+                  <label className="text-xs font-medium text-slate-700">Nguồn giá tham khảo
+                    <input className={`${input} mt-1`} list="price-sources" value={draft.price_source} onChange={(e) => set("price_source", e.target.value)} />
+                    <datalist id="price-sources">{["Buymed", "DAV declared", "DAV median", "KiotViet"].map((s) => <option key={s} value={s} />)}</datalist>
+                  </label>
+                </div>
+                <label className="text-xs font-medium text-slate-700">Ghi chú
+                  <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />
+                </label>
+                {dup && (
+                  <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+                    <p><span className="font-semibold">Danh mục đã có thuốc này:</span> {drugLabel(dup)}</p>
+                    {(draft.link_names.length > 0 || draft.link_skus.length > 0) &&
+                      <Button type="button" size="xs" className="mt-1.5" onClick={() => void linkToExisting(dup)}>Gắn vào thuốc đã có</Button>}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={saving || !draft.ingredient.trim()} title={draft.ingredient.trim() ? undefined : "Cần Hoạt chất ở bước 1"}>
+                    {saving ? <Loader2 className="motion-safe:animate-spin" /> : <Plus aria-hidden="true" />} Lưu vào danh mục
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={() => { setDraft(EMPTY); setDup(null); setDav(null); setDavQ(""); }}>Xoá hết, làm thuốc khác</Button>
+                </div>
+              </Card>
+            </form>
+          </section>
+
+          {/* 3. Prescribed names and KiotViet products that point at no drug. */}
+          <section {...panel("gan")}>
+            <PanelHead title="Cần gắn thuốc">
+              Tên bác sĩ kê và sản phẩm KiotViet chưa trỏ tới thuốc nào trong danh mục. Gắn vào thuốc có sẵn, hoặc tạo thuốc mới từ chính dòng đó.
+            </PanelHead>
+            <div className="flex flex-col gap-4">
+              <section className="rounded-lg border border-slate-200 bg-white">
+                <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+                  Tên kê đơn chưa gắn <span className="font-normal text-slate-500">({data.unmappedNames.length})</span>
+                  <span className="block text-xs font-normal text-slate-600">Đến khi được gắn, các dòng kê đơn này bị tính là KHÔNG đáp ứng được.</span>
+                </h3>
+                {data.unmappedNames.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Không còn tên nào cần gắn.</p> : (
+                  <ul className="divide-y divide-slate-100">
+                    {data.unmappedNames.map((n) => {
+                      const key = `n:${n.written_key}`;
+                      return (
+                        <li key={n.written_key} className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium">{n.name || "(không tên)"}</p>
+                            <p className="text-xs text-slate-600">{[n.ingredient, n.dosage].filter(Boolean).join(" · ") || "—"}</p>
+                            <p className="text-xs text-slate-500">{n.lines} dòng kê · tổng {n.qty.toLocaleString("vi-VN")} · lần cuối {fmtDate(n.last_at)}</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 md:w-[36rem] md:shrink-0 md:flex-nowrap">
+                            <DrugPicker drugs={data.drugs} busy={busyKey === key}
+                              onPick={(d) => void link({ kind: "name", written_key: n.written_key, drug_id: d.id }, key, `Đã gắn “${n.name}” → ${drugLabel(d)}`)} />
+                            <Button size="sm" variant="outline" onClick={() => startFromName(n)} disabled={busyKey === key} title="Mở “Tính giá · tạo 1 thuốc”, điền sẵn từ tên này"><Plus aria-hidden="true" /> Tạo thuốc mới</Button>
+                            <Button size="sm" variant="ghost" className="text-slate-600" disabled={busyKey === key} title="Dụng cụ, ghi chú…: bỏ khỏi tỷ lệ đáp ứng"
+                              onClick={() => void link({ kind: "name", written_key: n.written_key, ignore: true }, key, `Đã bỏ qua “${n.name}”`)}>Không phải thuốc</Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              <section className="rounded-lg border border-slate-200 bg-white">
+                <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+                  Sản phẩm KiotViet chưa gắn <span className="font-normal text-slate-500">({data.unmappedSkus.length})</span>
+                  <span className="block text-xs font-normal text-slate-600">Tồn kho của sản phẩm chưa gắn không được tính cho thuốc nào.</span>
+                </h3>
+                {data.unmappedSkus.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Mọi sản phẩm đều đã gắn thuốc.</p> : (
+                  <ul className="divide-y divide-slate-100">
+                    {data.unmappedSkus.map((s) => {
+                      const key = `s:${s.kiotviet_id}`;
+                      return (
+                        <li key={s.kiotviet_id} className="flex flex-col gap-2 px-3 py-2.5 md:flex-row md:items-center">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium">{s.name} <span className="font-mono text-xs font-normal text-slate-500">{s.code}</span></p>
+                            <p className="text-xs text-slate-600">{[s.active_element, s.content].filter(Boolean).join(" · ") || "—"} · tồn {Number(s.on_hand).toLocaleString("vi-VN")} {s.unit}</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 md:w-[36rem] md:shrink-0 md:flex-nowrap">
+                            <DrugPicker drugs={data.drugs} busy={busyKey === key}
+                              onPick={(d) => void link({ kind: "sku", kiotviet_id: s.kiotviet_id, drug_id: d.id }, key, `Đã gắn ${s.code} → ${drugLabel(d)}`)} />
+                            <Button size="sm" variant="outline" onClick={() => startFromSku(s)} disabled={busyKey === key} title="Mở “Tính giá · tạo 1 thuốc”, điền sẵn từ sản phẩm này"><Plus aria-hidden="true" /> Tạo thuốc mới</Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </section>
+
+          {/* 4. The catalogue, to check before adding. */}
+          <section {...panel("danh-muc")}>
+            <PanelHead title="Danh mục thuốc Diag">
+              Mỗi thuốc là hoạt chất + hàm lượng + dạng, không theo biệt dược. Tìm ở đây trước khi thêm thuốc mới.
+            </PanelHead>
+            <div className="rounded-lg border border-slate-200 bg-white p-3">
+              <input className={input} value={catalogQ} onChange={(e) => setCatalogQ(e.target.value)} placeholder="Tìm theo hoạt chất, hàm lượng, dạng, tên sản phẩm…" aria-label="Tìm trong danh mục" />
+              <table className="mt-2 w-full text-left text-sm">
+                <thead className="text-xs text-slate-600"><tr><th className="py-1 pr-2 font-medium">Hoạt chất</th><th className="py-1 pr-2 font-medium">Hàm lượng</th><th className="py-1 pr-2 font-medium">Dạng</th><th className="py-1 font-medium">Chính sách tồn kho</th></tr></thead>
+                <tbody>
+                  {catalog.slice(0, 200).map((d) => (
+                    <tr key={d.id} className="border-t border-slate-100"><td className="py-1 pr-2">{d.ingredient}</td><td className="py-1 pr-2">{d.strength}</td><td className="py-1 pr-2">{d.form}</td><td className="py-1 text-xs">{POLICY_LABEL[d.stock_policy] ?? d.stock_policy}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {catalog.length === 0 && <p className="mt-2 text-sm text-slate-600">Không có thuốc khớp. Thêm ở “Tính giá · tạo 1 thuốc”.</p>}
+              {catalog.length > 200 && <p className="mt-1 text-xs text-slate-600">Hiện 200 / {catalog.length} — gõ để lọc.</p>}
+            </div>
+
+            {/* KiotViet codes made before the rule stripped accents and signs. */}
             {badCodes.length > 0 && (
-              <details className="rounded-lg border border-amber-200 bg-white">
-                <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Mã KiotViet sai chuẩn <span className="text-slate-500">({badCodes.length})</span></summary>
+              <details className="mt-4 rounded-lg border border-amber-200 bg-white">
+                <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">Mã KiotViet không theo quy tắc <span className="font-normal text-slate-500">({badCodes.length})</span></summary>
                 <div className="border-t border-amber-200 p-3 text-sm">
                   <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Các mã này được GIỮ NGUYÊN (ví dụ Oral-B giữ ORAL--001): đơn kê bên Labcenter đang trỏ vào chúng. Chỉ sản phẩm mới dùng mã theo quy tắc.</p>
                   <ul className="mt-2 divide-y divide-slate-100">
@@ -392,148 +599,32 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                 </div>
               </details>
             )}
-          </div>
-
-          {/* The add form: sticky beside the lists on a wide screen. */}
-          <section id="add-drug" className="rounded-lg border border-slate-200 bg-white lg:sticky lg:top-4">
-            <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">Thêm thuốc mới</h2>
-
-            <details className="border-b border-slate-200 p-3">
-              <summary className="cursor-pointer text-xs font-medium text-slate-600">Không thấy trong danh sách? Tra trực tiếp Cục Quản lý Dược</summary>
-              <label className="sr-only" htmlFor="dav-q">Tên thuốc hoặc số đăng ký</label>
-              <form className="mt-1 flex gap-2" onSubmit={(e) => { e.preventDefault(); void searchDav(); }}>
-                <input id="dav-q" className={input} value={davQ} onChange={(e) => setDavQ(e.target.value)} placeholder="Lipanthyl hoặc VN-17205-13" />
-                <Button type="submit" size="sm" className="h-9" disabled={davBusy}>{davBusy ? <Loader2 className="motion-safe:animate-spin" /> : <Search aria-hidden="true" />}<span className="sr-only">Tra</span></Button>
-              </form>
-              {davError && (
-                <p role="alert" className="mt-2 text-xs text-amber-800">{davError}. Có thể <a className="underline" href={DAV_PAGE} target="_blank" rel="noreferrer">mở trang DAV <ExternalLink className="inline size-3" /></a> và nhập tay.</p>
-              )}
-              {dav && (
-                <div className="mt-2">
-                  <p className="text-xs text-slate-500">{dav.items.length === 0 ? "DAV không có kết quả." : `${dav.total.toLocaleString("vi-VN")} kết quả${dav.total > dav.items.length ? `, hiện ${dav.items.length} — gõ cụ thể hơn` : ""}`}</p>
-                  <ul className="mt-1 max-h-64 divide-y divide-slate-100 overflow-auto rounded-md border border-slate-200">
-                    {dav.items.map((it) => (
-                      <li key={it.reg_no + it.product}>
-                        <button type="button" onClick={() => applyDav(it)} className="w-full px-2.5 py-1.5 text-left text-sm hover:bg-sky-50 focus-visible:bg-sky-50 outline-none">
-                          <span className="font-medium">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}</span>
-                          {it.expired && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span>}
-                          <ActiveLine it={it} />
-                          {it.maker && <span className="block text-xs text-slate-500">{it.maker}</span>}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </details>
-
-            <form className="flex flex-col gap-3 p-3" onSubmit={save}>
-              {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
-                <div className="rounded-md bg-sky-50 px-2.5 py-2 text-xs text-sky-900">
-                  <p className="flex items-center gap-1 font-medium"><Link2 className="size-3.5" aria-hidden="true" /> Sẽ gắn vào thuốc này:</p>
-                  <ul className="mt-1 flex flex-wrap gap-1">
-                    {draft.link_names.map((n) => <li key={n.written_key} className="flex items-center gap-1 rounded bg-white px-1.5 py-0.5">{n.name}
-                      <button type="button" aria-label={`Bỏ ${n.name}`} onClick={() => set("link_names", draft.link_names.filter((x) => x !== n))}><X className="size-3" /></button></li>)}
-                    {draft.link_skus.map((s) => <li key={s.kiotviet_id} className="flex items-center gap-1 rounded bg-white px-1.5 py-0.5">{s.code}
-                      <button type="button" aria-label={`Bỏ ${s.code}`} onClick={() => set("link_skus", draft.link_skus.filter((x) => x !== s))}><X className="size-3" /></button></li>)}
-                  </ul>
-                </div>
-              )}
-              <div className="grid grid-cols-[1fr_7rem] gap-2">
-                <label className="text-xs font-medium text-slate-600">Tên thuốc
-                  <DrugNameBox className={input} value={draft.proposed_product} onChange={(v) => set("proposed_product", v)} onPick={applyDav} />
-                </label>
-                <label className="text-xs font-medium text-slate-600">Đơn vị tính
-                  <input className={`${input} mt-1`} list="selling-units" value={draft.unit} onChange={(e) => set("unit", e.target.value)} placeholder="viên" />
-                  <datalist id="selling-units">{SELLING_UNITS.map((u) => <option key={u} value={u} />)}</datalist>
-                </label>
-              </div>
-              <DavRefresh />
-              <label className="text-xs font-medium text-slate-600">Hoạt chất *
-                <input className={`${input} mt-1`} required value={draft.ingredient} onChange={(e) => set("ingredient", e.target.value)} placeholder="Fenofibrate" />
-              </label>
-              {similar.length > 0 && (
-                <div className="-mt-1 text-xs text-slate-600">
-                  Đã có cùng hoạt chất:
-                  <ul className="mt-0.5">{similar.map((d) => <li key={d.id}>· {drugLabel(d)}</li>)}</ul>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                <label className="text-xs font-medium text-slate-600">Hàm lượng
-                  <input className={`${input} mt-1`} value={draft.strength} onChange={(e) => set("strength", e.target.value)} placeholder="145mg" />
-                </label>
-                <label className="text-xs font-medium text-slate-600">Dạng
-                  <input className={`${input} mt-1`} list="pharmacy-forms" value={draft.form} onChange={(e) => set("form", e.target.value)} placeholder="Chọn hoặc gõ" />
-                  <datalist id="pharmacy-forms">{data.forms.map((f) => <option key={f} value={f} />)}</datalist>
-                  {draft.dav_form && <span className="mt-0.5 block font-normal text-slate-500">DAV: {draft.dav_form}</span>}
-                </label>
-              </div>
-              <p className="-mt-1 text-xs text-slate-500">Một thuốc = hoạt chất + hàm lượng + dạng, không theo biệt dược: Lipanthyl NT 145 và fenofibrate 145 generic là một thuốc.</p>
-              <label className="text-xs font-medium text-slate-600">Chính sách
-                <select className={`${input} mt-1`} value={draft.stock_policy} onChange={(e) => set("stock_policy", e.target.value as StockPolicy)}>
-                  {STOCK_POLICIES.map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
-                </select>
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="text-xs font-medium text-slate-600">Giá / đơn vị kê (đ)
-                  <input className={`${input} mt-1`} inputMode="numeric" value={draft.proposed_unit_price} onChange={(e) => set("proposed_unit_price", e.target.value.replace(/[^\d.]/g, ""))} />
-                </label>
-                <label className="text-xs font-medium text-slate-600">Nguồn giá
-                  <input className={`${input} mt-1`} list="price-sources" value={draft.price_source} onChange={(e) => set("price_source", e.target.value)} />
-                  <datalist id="price-sources">{["Buymed", "DAV declared", "DAV median", "KiotViet"].map((s) => <option key={s} value={s} />)}</datalist>
-                </label>
-              </div>
-              <fieldset className="rounded-md border border-slate-200 p-2.5">
-                <legend className="px-1 text-xs font-semibold text-slate-700">Giá bán và tạo trên KiotViet</legend>
-                <p className="text-xs text-slate-600">{kv.existing ? "Sản phẩm này đã có trên KiotViet — giữ mã cũ" : "Mã đề xuất (từ “Tên thuốc”)"}</p>
-                {kv.code ? (
-                  <p className="mt-0.5 flex items-center gap-2">
-                    <span className="font-mono text-base font-semibold">{kv.code}</span>
-                    <Button type="button" size="xs" variant="outline" onClick={() => void copy(kv.code)}><Copy aria-hidden="true" /> Chép</Button>
-                  </p>
-                ) : <p className="mt-0.5 text-xs text-slate-500">Nhập tên thuốc để có mã.</p>}
-                {kv.samePrefix.length > 0 && (
-                  <div className="mt-1 text-xs text-slate-600">
-                    Đã có sản phẩm cùng đầu mã — nếu là cùng một sản phẩm, dùng mã cũ:
-                    <ul className="mt-0.5">{kv.samePrefix.slice(0, 6).map((c) => <li key={c.code}>· <span className="font-mono">{c.code}</span> {c.name}</li>)}</ul>
-                    {kv.samePrefix.length > 6 && <p>… và {kv.samePrefix.length - 6} mã nữa</p>}
-                  </div>
-                )}
-                <div className="mt-3 border-t border-slate-200 pt-2.5">
-                  {packOptions(draft.pack_all).length > 1 && (
-                    <label className="mb-2.5 block text-xs font-medium text-slate-600">Quy cách — hộp nhà cung cấp bán
-                      <span className="mt-1 block">
-                        <PackField className={input} all={draft.pack_all} value={draft.packaging} label="Quy cách"
-                          onChange={(v) => setDraft((d) => ({ ...d, packaging: v, per_box: "" }))} />
-                      </span>
-                    </label>
-                  )}
-                  <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} unit={draft.unit}
-                    perBox={draft.per_box} boxSizes={boxOptions(draft.packaging)}
-                    onPerBox={(v) => { const box = packFor(draft.pack_all, Number(v)); setDraft((d) => (box ? { ...d, packaging: box, per_box: "" } : { ...d, per_box: v })); }} />
-                </div>
-                <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
-                  price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />
-              </fieldset>
-              <label className="text-xs font-medium text-slate-600">Ghi chú
-                <textarea className={`${input} mt-1 h-16 py-1.5`} value={draft.note} onChange={(e) => set("note", e.target.value)} />
-              </label>
-
-              {dup && (
-                <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
-                  <p><span className="font-semibold">Thuốc này đã có:</span> {drugLabel(dup)}</p>
-                  {(draft.link_names.length > 0 || draft.link_skus.length > 0) &&
-                    <Button type="button" size="xs" className="mt-1.5" onClick={() => void linkToExisting(dup)}>Gắn vào thuốc đã có</Button>}
-                </div>
-              )}
-              <div className="flex gap-2">
-                <Button type="submit" disabled={saving || !draft.ingredient.trim()}>{saving ? <Loader2 className="motion-safe:animate-spin" /> : <Plus aria-hidden="true" />} Lưu thuốc</Button>
-                <Button type="button" variant="ghost" onClick={() => { setDraft(EMPTY); setDup(null); }}>Xoá form</Button>
-              </div>
-            </form>
           </section>
-        </main>
+        </>
       )}
     </div>
+  );
+}
+
+/** A tab's title and one sentence on what it is for. */
+function PanelHead({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="mb-3">
+      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+      <p className="mt-0.5 max-w-3xl text-sm text-slate-600">{children}</p>
+    </div>
+  );
+}
+
+/** One numbered step of the one-drug form. */
+function Card({ step, title, className = "", children }: { step: string; title: string; className?: string; children: React.ReactNode }) {
+  return (
+    <section className={`rounded-lg border border-slate-200 bg-white ${className}`}>
+      <h3 className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+        <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-slate-900 text-xs text-white tabular-nums">{step}</span>
+        <span><span className="sr-only">Bước {step}: </span>{title}</span>
+      </h3>
+      <div className="flex flex-col gap-3 p-3">{children}</div>
+    </section>
   );
 }
