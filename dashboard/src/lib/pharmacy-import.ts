@@ -83,6 +83,11 @@ export const displayName = (r: ImportRow) => `${r.name.trim()}/${r.active.trim()
 export const vendorLabel = (v: Vendor) => `${v.code ?? ""} ${v.name}`.trim();
 
 /** What stops a row from being submitted, in the words the table shows. */
+/** DAV's full packaging to pick a box from: kept by a DAV pick, else the Quy cách
+ *  itself when it names several boxes — a row pasted from Excel, or kept from before
+ *  the pick list (2026-12-09), gets the same pick list. */
+export const packAll = (r: Pick<ImportRow, "pack_all" | "packaging">) => r.pack_all || (packOptions(r.packaging).length > 1 ? r.packaging : "");
+
 export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   const out: string[] = [];
   if (!r.name.trim()) out.push("tên thuốc");
@@ -90,7 +95,7 @@ export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   if (!r.active.trim()) out.push("hoạt chất");
   if (!r.unit.trim()) out.push("đơn vị");
   if (!r.packaging.trim()) out.push("quy cách");
-  else if (packOptions(r.pack_all).length > 1 && r.packaging === r.pack_all) out.push("chọn hộp ở quy cách");
+  else if (packOptions(packAll(r)).length > 1 && r.packaging === packAll(r)) out.push("chọn hộp ở quy cách");
   const v = vendors.find((x) => x.id === r.vendor_id);
   if (!v) out.push("nhà cung cấp");
   else if (!v.code) out.push("mã nhà cung cấp");

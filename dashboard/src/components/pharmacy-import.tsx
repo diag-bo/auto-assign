@@ -9,7 +9,7 @@ import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/componen
 import { type DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
-  costExVat, costInclVat, emptyRow, normalizeRow, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
+  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
   type ImportRow, type PasteColumn, type Vendor,
 } from "@/lib/pharmacy-import";
 import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
@@ -256,7 +256,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               const unitCost = costInclVat(r);
               const price = finalPrice(String(unitCost || ""), null)?.price;
               const autoPerBox = perBox({ ...r, per_box: "" });
-              const pending = packPending(r.pack_all, r.packaging);
+              const pending = packPending(packAll(r), r.packaging);
               const p = problems[i];
               const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
@@ -274,8 +274,8 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
                   <td className="px-0.5 py-0.5">
-                    <PackField className={cell} all={r.pack_all} value={r.packaging} disabled={off} onPaste={paste(i, "packaging")}
-                      label={`Quy cách dòng ${i + 1}`} onChange={(v) => edit(i, { packaging: v, per_box: "" })} />
+                    <PackField className={cell} all={packAll(r)} value={r.packaging} disabled={off} onPaste={paste(i, "packaging")}
+                      label={`Quy cách dòng ${i + 1}`} onChange={(v) => edit(i, { packaging: v, per_box: "", pack_all: packAll(r) })} />
                   </td>
                   <td className="px-0.5 py-0.5">
                     <PerBoxField className={cell} value={r.per_box} disabled={off} onPaste={paste(i, "per_box")}
