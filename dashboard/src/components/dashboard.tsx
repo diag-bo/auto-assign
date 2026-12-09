@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -14,6 +14,7 @@ import { ScheduleListPanel } from "./schedule-list-panel";
 import { type HeldJob } from "./note-review-panel";
 import { JobAdminPanel, type JobAdminRequest } from "./job-admin-panel";
 import { BatchLookupPanel } from "./batch-lookup-panel";
+import { BatchTripsPanel } from "./batch-trips-panel";
 import { DistanceTab } from "./distance-tab";
 import { FailedJobsPanel, type ScheduleErrorRow } from "./failed-jobs-panel";
 import type { StuckBatch } from "@/lib/batch-arrival";
@@ -47,7 +48,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "batchtrips" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -712,7 +713,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     leave.invalid.filter((r) => !r.recovered).length;
 
   const setupActive = ["config", "schedule", "shifts", "ftplan", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
-  const investigateActive = rightTab === "live" || rightTab === "batch";
+  const investigateActive = rightTab === "live" || rightTab === "batch" || rightTab === "batchtrips";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking" || rightTab === "holidays";
 
@@ -904,6 +905,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             <button aria-pressed={rightTab === "batch"} onClick={() => setRightTab("batch")} className={tabBtn(rightTab === "batch")}>
               <Search aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> VID / Batch
             </button>
+            <button aria-pressed={rightTab === "batchtrips"} onClick={() => setRightTab("batchtrips")} className={tabBtn(rightTab === "batchtrips")}>
+              <Boxes aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Batch → chuyến
+            </button>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
             <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}><Route aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách</button>
@@ -1047,6 +1051,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             ) : rightTab === "batch" ? (
               <div className="h-[72vh] lg:h-full">
                 <BatchLookupPanel />
+              </div>
+            ) : rightTab === "batchtrips" ? (
+              <div className="h-[72vh] lg:h-full">
+                <BatchTripsPanel />
               </div>
             ) : rightTab === "config" ? (
               /* Mounted only while the tab is open, so the ~1,700-row fetch
