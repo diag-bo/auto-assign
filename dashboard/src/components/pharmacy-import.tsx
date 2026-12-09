@@ -5,8 +5,8 @@ import { toast } from "sonner";
 import { Download, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
-import { finalPrice, vnd } from "@/components/pharmacy-price-calc";
-import { boxOptions, type DavItem } from "@/lib/pharmacy-drugs";
+import { finalPrice, PackField, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
+import { boxOptions, packFor, type DavItem } from "@/lib/pharmacy-drugs";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
@@ -273,12 +273,15 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
                   <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
                   <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
-                  <td className="px-0.5 py-0.5">{field("packaging")}</td>
-                  <td className="px-0.5 py-0.5">{field("per_box", {
-                    inputMode: "numeric", className: `${cell} text-right`, placeholder: autoPerBox ? String(autoPerBox) : sizes.length ? sizes.join("/") : "?",
-                    title: autoPerBox ? `Đọc từ quy cách: ${autoPerBox} ${r.unit || "đơn vị"} / hộp. Gõ số khác để sửa.`
-                      : sizes.length ? `Quy cách có nhiều loại hộp (${sizes.join(", ")}) — gõ số của hộp nhà cung cấp bán.` : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp.",
-                  })}</td>
+                  <td className="px-0.5 py-0.5">
+                    <PackField className={cell} all={r.pack_all} value={r.packaging} disabled={off} onPaste={paste(i, "packaging")}
+                      label={`Quy cách dòng ${i + 1}`} onChange={(v) => edit(i, { packaging: v, per_box: "" })} />
+                  </td>
+                  <td className="px-0.5 py-0.5">
+                    <PerBoxField className={cell} value={r.per_box} disabled={off} onPaste={paste(i, "per_box")}
+                      sizes={autoPerBox ? [autoPerBox] : sizes} unit={r.unit} label={`Số đv / hộp dòng ${i + 1}`}
+                      onChange={(v) => { const box = packFor(r.pack_all, Number(v)); edit(i, box ? { per_box: "", packaging: box } : { per_box: v }); }} />
+                  </td>
                   <td className="px-0.5 py-0.5">
                     <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}
                       onChange={(e) => {

@@ -211,33 +211,75 @@ function countTokens(piece: string): [number, string][] {
  *  "Chai 100, 200 viên" → a bare number takes the next size's units.
  *  A pack with no count anywhere ("Chai 100ml", "Túi PE hàn kín chứa 50g") is one
  *  unit of itself; "Hộp, 3 vỉ x 10 viên" is 30 viên, not 1 hộp. */
-function packChains(packaging: string): [number, string][][] {
+type Chain = [number, string][];
+const fmtChain = (t: Chain) => t.map(([c, u]) => `${c} ${u}`).join(" x ");
+function packChains(packaging: string): { t: Chain; label: string }[] {
   const pieces = packText(packaging)
     .replace(/(?<=[a-zà-ỹđ])\s+(?=(?:hộp|chai|lọ|túi|tuýp)\s+\d)/g, ";")
     .split(/[;\n\r]|\.(?!\d)|(?<!\d),|,(?!\d)|\s+(?:hoặc|và)\s+/)
-    .map((x) => part(x.split(/\+|\skèm\s/)[0])).filter(Boolean);
+    .map((x) => part(x.split(/\+|\skèm\s/)[0]).replace(/^[^\p{L}\d]+/u, "")).filter(Boolean);   // "- Hộp…" bullets
   const tokens = pieces.map(countTokens);
   const counted = tokens.some((t) => t.length);
-  return pieces.map((piece, i) => {
+  // A size written as a bare count takes the words before the same count in an
+  // earlier size: "Hộp 3 vỉ, 10 vỉ x 10 viên" → "Hộp 10 vỉ…"; "Hộp 1 chai 30 viên,
+  // 60 viên" → "Hộp 1 chai 60 viên". Else the first size's container word.
+  const container = pieces[0]?.match(/^([a-zà-ỹđ]+)\s/)?.[1] ?? "";
+  const named = (label: string, i: number) => {
+    if (!/^\d/.test(label)) return label;
+    const unit = label.match(/^\d+\s*([a-zà-ỹđ]+)/)?.[1] ?? "";
+    for (let j = i - 1; j >= 0 && unit; j--) {
+      const before = pieces[j].match(new RegExp(`^(\\D.*?)\\d+\\s*${unit}(?![a-zà-ỹđ])`))?.[1];
+      if (before?.trim()) return `${before.trim()} ${label}`;
+    }
+    return container ? `${container} ${label}` : label;
+  };
+  return pieces.map((piece, i): { t: Chain; label: string } => {
     let t = tokens[i];
-    const bare = t.length ? null : piece.match(/^\D*?(\d+)$/);
+    const bare = t.length ? null : piece.match(/^(\D*?)(\d+)$/);
     if (bare) {
       const next = tokens.slice(i + 1).find((x) => x.length);
-      return next ? [[Number(bare[1]), next[0][1]] as [number, string], ...next.slice(1)] : [];
+      if (!next) return { t: [], label: "" };
+      const chain: Chain = [[Number(bare[2]), next[0][1]], ...next.slice(1)];
+      return { t: chain, label: named(`${bare[1]}${fmtChain(chain)}`.trim(), i) };
     }
     if (t.length) {
       const u = t[t.length - 1][1];
-      const next = tokens.slice(i + 1).find((x) => x.findIndex(([, v]) => v === u) >= 0 && x.findIndex(([, v]) => v === u) < x.length - 1);
-      if (next) t = [...t, ...next.slice(next.findIndex(([, v]) => v === u) + 1)];
-      return t.filter(([c]) => c > 0);
+      const at = (x: Chain) => x.findIndex(([, v]) => v === u);
+      const next = tokens.slice(i + 1).find((x) => at(x) >= 0 && at(x) < x.length - 1);
+      const rest = next ? next.slice(at(next) + 1) : [];
+      t = [...t, ...rest].filter(([c]) => c > 0);
+      return { t, label: named(rest.length ? `${piece} x ${fmtChain(rest)}` : piece, i) };
     }
     const head = unitOf(piece.split(/[\s,x×]+/).filter(Boolean)[0] ?? "");
-    return head && i === 0 && !counted ? [[1, head] as [number, string]] : [];
-  }).filter((t) => t.length);
+    return head && i === 0 && !counted ? { t: [[1, head]], label: piece } : { t: [], label: "" };
+  }).filter((c) => c.t.length);
+}
+
+/** The boxes DAV's packaging names, one per size it lists, each with the text to
+ *  use as Quy cách once a person picks it and the selling units it holds:
+ *  "Hộp 3 vỉ, 10 vỉ x 10 viên" → "Hộp 3 vỉ x 10 viên" (30), "Hộp 10 vỉ x 10 viên"
+ *  (100). Only boxes counted in the same unit as the first; distinct by text. */
+export function packOptions(packaging: string): { label: string; n: number }[] {
+  const chains = packChains(packaging);
+  const unit = chains[0]?.t[chains[0].t.length - 1][1];
+  const out: { label: string; n: number }[] = [];
+  for (const { t, label } of chains) {
+    if (t[t.length - 1][1] !== unit) continue;
+    const text = label.charAt(0).toUpperCase() + label.slice(1);
+    if (!out.some((o) => o.label === text)) out.push({ label: text, n: t.reduce((a, [c]) => a * c, 1) });
+  }
+  return out;
+}
+
+/** The one box of that size, when exactly one has it ("" otherwise): picking a size
+ *  also picks the Quy cách when there is no doubt which box it is. */
+export function packFor(packaging: string, n: number): string {
+  const hits = packOptions(packaging).filter((o) => o.n === n);
+  return hits.length === 1 ? hits[0].label : "";
 }
 
 export function sellingUnit(packaging: string): string {
-  const first = packChains(packaging)[0];
+  const first = packChains(packaging)[0]?.t;
   return first ? first[first.length - 1][1] : "";
 }
 
@@ -247,14 +289,8 @@ export function sellingUnit(packaging: string): string {
  *  another product to stock, with its own unit). Checked against every packaging in
  *  the DAV registry (20,184 texts, 55,016 drugs), 2026-12-09. */
 export function boxOptions(packaging: string): number[] {
-  const chains = packChains(packaging);
-  const unit = chains[0]?.[chains[0].length - 1][1];
   const out: number[] = [];
-  for (const t of chains) {
-    if (t[t.length - 1][1] !== unit) continue;
-    const n = t.reduce((a, [c]) => a * c, 1);
-    if (!out.includes(n)) out.push(n);
-  }
+  for (const { n } of packOptions(packaging)) if (!out.includes(n)) out.push(n);
   return out;
 }
 

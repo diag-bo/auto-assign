@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Link2, Loader2, LogOut, Pill, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
+import { DAV_PAGE, draftFromWritten, matchesDrug, SELLING_UNITS, sellingUnit, unitsPerBox, boxOptions, packFor, packOptions, STOCK_POLICIES, suggestForm, type DavItem, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, existingProduct, isCleanCode, nextDrugCode, sameFamily } from "@/lib/pharmacy-pricing";
-import { finalPrice, PriceCalc, unitCostOf } from "@/components/pharmacy-price-calc";
+import { finalPrice, PackField, PriceCalc, unitCostOf } from "@/components/pharmacy-price-calc";
 import { ActiveLine, DavRefresh, DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { PharmacyImport } from "@/components/pharmacy-import";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
@@ -28,11 +28,12 @@ type Draft = {
   per_box: string;  // selling units in that box; "" = read from the packaging
   // From the DAV row picked, for KiotViet's product form only (not stored on the drug).
   reg_no: string; packaging: string; company: string; country: string; unit: string;
+  pack_all: string; // DAV's packaging as written; `packaging` is the one box picked from it
 };
 const EMPTY: Draft = {
   ingredient: "", strength: "", form: "", stock_policy: "stock", proposed_product: "", proposed_unit_price: "",
   price_source: "", note: "", link_names: [], link_skus: [], dav_form: "", cost: "", per_box: "",
-  reg_no: "", packaging: "", company: "", country: "", unit: "",
+  reg_no: "", packaging: "", company: "", country: "", unit: "", pack_all: "",
 };
 
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
@@ -219,8 +220,9 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
       form: suggestForm(it.dosage_form, data?.forms ?? []) || d.form,
       dav_form: it.dosage_form,
       proposed_product: it.product,
-      reg_no: it.reg_no, packaging: it.packaging, company: it.company, country: it.country, unit: sellingUnit(it.packaging) || d.unit,
-      per_box: it.reg_no === d.reg_no ? d.per_box : "",   // a typed box size belongs to the drug it was typed for
+      reg_no: it.reg_no, company: it.company, country: it.country, unit: sellingUnit(it.packaging) || d.unit,
+      // a picked box and a typed box size belong to the drug they were chosen for
+      ...(it.reg_no === d.reg_no && d.pack_all === it.packaging ? {} : { packaging: it.packaging, pack_all: it.packaging, per_box: "" }),
       note: [`SĐK ${it.reg_no}`, it.dosage_form, it.packaging, it.maker, it.expires ? `hết hạn SĐK ${it.expires}` : ""]
         .filter(Boolean).join(" · "),
     }));
@@ -498,8 +500,17 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
                   </div>
                 )}
                 <div className="mt-3 border-t border-slate-200 pt-2.5">
+                  {packOptions(draft.pack_all).length > 1 && (
+                    <label className="mb-2.5 block text-xs font-medium text-slate-600">Quy cách — hộp nhà cung cấp bán
+                      <span className="mt-1 block">
+                        <PackField className={input} all={draft.pack_all} value={draft.packaging} label="Quy cách"
+                          onChange={(v) => setDraft((d) => ({ ...d, packaging: v, per_box: "" }))} />
+                      </span>
+                    </label>
+                  )}
                   <PriceCalc cost={draft.cost} cap={kv.cap} onChange={(v) => set("cost", v)} unit={draft.unit}
-                    perBox={draft.per_box} onPerBox={(v) => set("per_box", v)} boxSizes={boxOptions(draft.packaging)} />
+                    perBox={draft.per_box} boxSizes={boxOptions(draft.packaging)}
+                    onPerBox={(v) => { const box = packFor(draft.pack_all, Number(v)); setDraft((d) => (box ? { ...d, packaging: box, per_box: "" } : { ...d, per_box: v })); }} />
                 </div>
                 <KiotFields key={`${kv.code}|${draft.reg_no}`} exists={Boolean(kv.existing)} draft={draft} code={kv.code}
                   price={finalPrice(String(unitCostOf(draft.cost, draft.per_box, unitsPerBox(draft.packaging)) || ""), kv.cap)?.price ?? null} />

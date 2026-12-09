@@ -85,3 +85,13 @@ console.log("pharmacy-import: ok");
   assert.equal(fresh.name, "Lipanthyl");
 }
 console.log("pick over another drug: ok");
+
+{ // a DAV pick keeps DAV's full packaging to pick a box from; re-picking the same drug keeps the box picked
+  const it = { product: "X", reg_no: "VD-1-23", packaging: "Hộp 3 vỉ, 10 vỉ x 10 viên", ingredient: "", strength: "", company: "", country: "", active: "" } as unknown as Parameters<typeof pickIntoRow>[1];
+  const r = pickIntoRow(emptyRow(), it);
+  assert.equal(r.pack_all, "Hộp 3 vỉ, 10 vỉ x 10 viên");
+  const boxed = { ...r, packaging: "Hộp 10 vỉ x 10 viên" };
+  assert.equal(pickIntoRow(boxed, it).packaging, "Hộp 10 vỉ x 10 viên");
+  assert.equal(perBox(boxed), 100);
+  console.log("pick quy cách row: ok");
+}

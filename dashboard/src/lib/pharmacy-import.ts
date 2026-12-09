@@ -14,7 +14,8 @@ export interface ImportRow {
   code: string;          // Item code = KiotViet Mã hàng
   active: string;        // hoạt chất + hàm lượng, goes after "/" in the display name
   unit: string;          // Đơn vị tính
-  packaging: string;     // Package size
+  packaging: string;     // Package size: the ONE box picked (packOptions), else DAV's text as is
+  pack_all: string;      // DAV's packaging as written, every box it names; "" = typed by hand
   vendor_id: number | null;
   box_cost: string;      // buying price of ONE BOX, VAT INCLUDED — what the vendor quotes
   per_box: string;       // selling units in that box; "" = worked out from packaging (unitsPerBox)
@@ -33,7 +34,7 @@ export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r
   return { ...emptyRow(), ...rest, ...old } as ImportRow & Omit<R, "cost">;
 }
 export const emptyRow = (): ImportRow => ({
-  name: "", code: "", active: "", unit: "", packaging: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
+  name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: false,
   ingredient: "", strength: "", company: "", country: "",
 });
 
@@ -47,7 +48,8 @@ export function pickIntoRow<R extends ImportRow>(row: R, it: DavItem): R {
   const base = (same ? row : { ...row, ...emptyRow() }) as R;
   return {
     ...base, name: it.product, active: it.active || [it.ingredient, it.strength].filter(Boolean).join(" "),
-    unit: sellingUnit(it.packaging) || base.unit, packaging: it.packaging || base.packaging, reg_no: it.reg_no,
+    unit: sellingUnit(it.packaging) || base.unit, reg_no: it.reg_no,
+    ...(same && base.pack_all === it.packaging ? {} : { packaging: it.packaging || base.packaging, pack_all: it.packaging }),
     ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country,
   };
 }
