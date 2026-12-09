@@ -78,34 +78,19 @@ export function finalPrice(cost: string, cap: number | null): { price: number; m
 export const unitCostOf = (boxCost: string, perBox: string, autoPerBox: number) =>
   unitCostFromBox(Number(boxCost) || 0, Number(perBox) || autoPerBox);
 
-/** "Số đv / hộp": when DAV lists several box sizes it is a PICK LIST of them, plus
- *  "Khác…" to type a size DAV does not name (user, 2026-12-09: pick, not type).
- *  One size or none: a number box, prefilled from the packaging as its placeholder. */
-const OTHER = "__other";
-export function PerBoxField({ value, onChange, sizes, unit, className, disabled, label, onPaste }: {
-  value: string; onChange: (v: string) => void; sizes: number[]; unit: string;
+/** "Số đv / hộp": the units in the box. Read from the Quy cách and SHOWN as the
+ *  value (not a grey placeholder that reads as empty); typing overrides it, clearing
+ *  goes back to the reading. Choosing between DAV's boxes happens in Quy cách only
+ *  (design review, 2026-12-09: one choice, asked once). */
+export function PerBoxField({ value, onChange, auto, pending, className, disabled, label, onPaste }: {
+  value: string; onChange: (v: string) => void; auto: number; pending: boolean;
   className: string; disabled?: boolean; label: string; onPaste?: (e: ClipboardEvent<HTMLElement>) => void;
 }) {
-  const [other, setOther] = useState(false);
-  const auto = sizes.length === 1 ? sizes[0] : 0;
-  const u = unit || "đơn vị";
-  if (sizes.length > 1 && !other && (value === "" || sizes.includes(Number(value)))) {
-    return (
-      <select className={className} value={value} disabled={disabled} aria-label={label} onPaste={onPaste}
-        title={`Quy cách có nhiều loại hộp — chọn hộp nhà cung cấp bán.`}
-        onChange={(e) => { if (e.target.value === OTHER) { setOther(true); onChange(""); } else onChange(e.target.value); }}>
-        <option value="">— chọn —</option>
-        {sizes.map((n) => <option key={n} value={n}>{n} {u}</option>)}
-        <option value={OTHER}>Khác…</option>
-      </select>
-    );
-  }
   return (
-    <input className={`${className} text-right`} inputMode="numeric" value={value} disabled={disabled} aria-label={label} onPaste={onPaste}
-      placeholder={auto ? String(auto) : "?"} autoFocus={other && value === ""}
-      title={auto ? `Đọc từ quy cách: ${auto} ${u} / hộp. Gõ số khác để sửa.` : sizes.length > 1 ? "Gõ số đơn vị trong hộp nhà cung cấp bán; xoá hết để chọn lại." : "Không đọc được từ quy cách — gõ số đơn vị trong 1 hộp."}
-      onChange={(e) => { const v = digits(e.target.value); onChange(v); if (!v) setOther(false); }}
-      onBlur={() => { if (!value) setOther(false); }} />
+    <input className={`${className} text-right tabular-nums`} inputMode="numeric" disabled={disabled} aria-label={label} onPaste={onPaste}
+      value={value || (auto ? String(auto) : "")} placeholder={pending ? "← hộp" : "?"}
+      title={pending ? "Chọn hộp ở Quy cách trước." : auto && !value ? "Đọc từ quy cách. Gõ số khác để sửa." : undefined}
+      onChange={(e) => { const v = digits(e.target.value); onChange(v === String(auto) ? "" : v); }} />
   );
 }
 
@@ -113,6 +98,7 @@ export function PerBoxField({ value, onChange, sizes, unit, className, disabled,
  *  2026-12-09) — picking one makes it the Quy cách sent to KiotViet and the ERP
  *  file, and fixes the units per box. `all` is DAV's full text, kept so a person can
  *  pick again; "Khác…" types a box DAV does not name. One box or none: a text box. */
+const OTHER = "__other";
 export function PackField({ all, value, onChange, className, disabled, label, onPaste }: {
   all: string; value: string; onChange: (v: string) => void;
   className: string; disabled?: boolean; label: string; onPaste?: (e: ClipboardEvent<HTMLElement>) => void;
@@ -122,21 +108,30 @@ export function PackField({ all, value, onChange, className, disabled, label, on
   const picked = opts.some((o) => o.label === value);
   if (opts.length > 1 && !other && (picked || value === all || value === "")) {
     return (
-      <select className={className} value={picked ? value : ""} disabled={disabled} aria-label={label} onPaste={onPaste}
-        title={`DAV: ${all}`}
+      <select className={`${className} ${picked ? "" : "border-amber-400 bg-amber-50 text-amber-900"}`} value={picked ? value : ""}
+        disabled={disabled} aria-label={label} aria-invalid={!picked} onPaste={onPaste} title={`DAV ghi: ${all}`}
         onChange={(e) => { if (e.target.value === OTHER) { setOther(true); onChange(""); } else onChange(e.target.value || all); }}>
-        <option value="">— chọn hộp ({opts.length} loại) —</option>
-        {opts.map((o) => <option key={o.label} value={o.label}>{o.label}</option>)}
+        <option value="">Chọn hộp ({opts.length} loại)</option>
+        {opts.map((o) => <option key={o.label} value={o.label}>{o.label} · {o.n}</option>)}
         <option value={OTHER}>Khác…</option>
       </select>
     );
   }
+  const back = () => { setOther(false); onChange(all); };
   return (
-    <input className={className} value={value} disabled={disabled} aria-label={label} onPaste={onPaste} autoFocus={other && value === ""}
-      title={opts.length > 1 ? `DAV: ${all} — xoá hết để chọn lại.` : undefined}
-      onChange={(e) => onChange(e.target.value)} onBlur={() => { if (!value.trim()) { setOther(false); if (all) onChange(all); } }} />
+    <span className="flex gap-0.5">
+      <input className={`${className} min-w-0`} value={value} disabled={disabled} aria-label={label} onPaste={onPaste} autoFocus={other && value === ""}
+        onChange={(e) => onChange(e.target.value)} onBlur={() => { if (!value.trim() && all) back(); }} />
+      {opts.length > 1 && !disabled && (
+        <button type="button" onClick={back} title="Chọn lại từ các hộp DAV ghi" aria-label={`Chọn lại ${label}`}
+          className="shrink-0 rounded border border-slate-300 px-1.5 text-xs text-slate-600 hover:bg-slate-50">↺</button>
+      )}
+    </span>
   );
 }
+
+/** A box still to pick: DAV names several and the Quy cách is still its full text. */
+export const packPending = (all: string, value: string) => packOptions(all).length > 1 && (value === all || value.trim() === "");
 
 export function PriceCalc({ cost, onChange, perBox, onPerBox, boxSizes, unit, cap }: {
   cost: string;                      // one BOX, VAT included
@@ -163,11 +158,11 @@ export function PriceCalc({ cost, onChange, perBox, onPerBox, boxSizes, unit, ca
         </label>
         <label className="w-28 text-xs font-medium text-slate-600">Số {u} / hộp
           <span className="mt-1 block">
-            <PerBoxField className={field} value={perBox} onChange={onPerBox} sizes={boxSizes} unit={unit} label={`Số ${u} / hộp`} />
+            <PerBoxField className={field} value={perBox} onChange={onPerBox} auto={autoPerBox} pending={boxSizes.length > 1} label={`Số ${u} / hộp`} />
           </span>
         </label>
       </div>
-      {Number(cost) > 0 && !(Number(perBox) || autoPerBox) && <p className="text-xs text-amber-800">{boxSizes.length > 1 ? "Chọn" : "Gõ"} số {u} trong 1 hộp để tính giá 1 {u}.</p>}
+      {Number(cost) > 0 && !(Number(perBox) || autoPerBox) && <p className="text-xs text-amber-800">{boxSizes.length > 1 ? "Chọn hộp ở Quy cách" : `Gõ số ${u} trong 1 hộp`} để tính giá 1 {u}.</p>}
       <div aria-live="polite" className="rounded-md bg-slate-50 px-3 py-2.5">
         <p className="flex items-center gap-1 text-xs text-slate-600">
           Giá bán cho khách, 1 {u} <TierCard markup={r?.markup ?? null} />

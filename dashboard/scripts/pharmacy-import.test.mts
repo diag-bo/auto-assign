@@ -95,3 +95,13 @@ console.log("pick over another drug: ok");
   assert.equal(perBox(boxed), 100);
   console.log("pick quy cách row: ok");
 }
+{ // a box still to pick holds the row; a Quy cách pasted for the same drug survives the DAV pick
+  const it = { product: "X", reg_no: "VD-1-23", packaging: "Hộp 3 vỉ, 10 vỉ x 10 viên", ingredient: "", strength: "", company: "", country: "", active: "" } as unknown as Parameters<typeof pickIntoRow>[1];
+  const r = pickIntoRow(emptyRow(), it);
+  assert.ok(rowProblems(r, []).includes("chọn hộp ở quy cách"));
+  assert.ok(!rowProblems({ ...r, packaging: "Hộp 3 vỉ x 10 viên" }, []).includes("chọn hộp ở quy cách"));
+  const pasted = { ...emptyRow(), reg_no: "VD-1-23", packaging: "Hộp 3 vỉ x 10 viên nén", per_box: "30" };
+  assert.equal(pickIntoRow(pasted, it).packaging, "Hộp 3 vỉ x 10 viên nén");
+  assert.equal(pickIntoRow(pasted, it).pack_all, "Hộp 3 vỉ, 10 vỉ x 10 viên");
+  console.log("box still to pick: ok");
+}
