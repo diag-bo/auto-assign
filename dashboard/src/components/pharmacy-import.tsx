@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
-import { BadgeCheck, Building2, Calculator, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Building2, Calculator, Search, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
-import { type DavItem } from "@/lib/pharmacy-drugs";
+import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharmacy-drugs";
+import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted, vendorLabel,
   type ImportRow, type PasteColumn, type Vendor,
 } from "@/lib/pharmacy-import";
-import type { SkuCode } from "@/app/api/pharmacy/drugs/route";
+import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy, tab "Nhập thuốc mới" — a table to type or paste from Excel, one row
 // per new item. Submitting creates every row in KiotViet, one at a time, then saves
@@ -26,6 +27,8 @@ const DRAFT_KEY = "pharmacy-import-draft-v1";
 const PAUSE_MS = 1000;
 const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
 const ADD_VENDOR = -1;
+/** A row started from "Cần gắn thuốc": the prescribed name, ticked to link. `nonce` makes each click a new row. */
+export interface RowSeed { name: string; active: string; rx_names: string[]; nonce: number }
 /** What /api/pharmacy/kiotviet did in Danh mục for the row (lib/pharmacy-catalog.ts). */
 type Catalogued = { drug_id: number; added: boolean; names: number } | { error: string };
 /** Tên thuốc stays in view beside "#" while the table scrolls right (# is w-12). */
@@ -50,7 +53,7 @@ const strip = ({ _done, _error, ...r }: Row): ImportRow => { void _done; void _e
 const COLS: { key: PasteColumn; label: string; w: string }[] = [
   { key: "name", label: "Tên thuốc *", w: "min-w-52" },
   { key: "code", label: "Mã hàng *", w: "min-w-28" },
-  { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-44" },
+  { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-64" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
   { key: "packaging", label: "Quy cách *", w: "min-w-44" },
   { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
@@ -61,7 +64,7 @@ const COLS: { key: PasteColumn; label: string; w: string }[] = [
   { key: "rx", label: "Kê đơn", w: "min-w-14" },
 ];
 
-export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; onCreated?: () => void }) {
+export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { skuCodes: SkuCode[]; rxNames?: UnmappedName[]; seed?: RowSeed | null; onCreated?: () => void }) {
   const [rows, setRows] = useState<Row[]>(() => [emptyRow(), emptyRow(), emptyRow()]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorError, setVendorError] = useState("");
@@ -81,6 +84,15 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
     loaded.current = true;
   }, []);
   useEffect(() => { if (loaded.current) localStorage.setItem(DRAFT_KEY, JSON.stringify(rows)); }, [rows]);
+  // "Nhập thuốc mới" on a prescribed name: into the first empty row, else a new one.
+  useEffect(() => {
+    if (!seed) return;
+    setRows((rs) => {
+      const row = { ...emptyRow(), name: seed.name, active: seed.active, rx_names: seed.rx_names };
+      const i = rs.findIndex((r) => isBlank(r) && !r._done);
+      return i < 0 ? [...rs, row] : rs.map((r, j) => (j === i ? row : r));
+    });
+  }, [seed]);
 
   const loadVendors = useCallback(async () => {
     try { setVendors((await getJson<{ vendors: Vendor[] }>("/api/pharmacy/vendors")).vendors); setVendorError(""); }
@@ -115,10 +127,31 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
   const done = live.length - todo;
   const waiting = problems.filter((p) => p.length > 0).length;
   /** The rows holding the submit back, in words beside the button (the column is off to the right). */
-  const blockers = problems.flatMap((p, i) => (p.length && !isBlank(rows[i]) && !rows[i]._done ? [[i + 1, p.join(", ")] as const] : []));
+  // Rows are SHOWN grouped by vendor (user, 2026-12-10), each group under the vendor's
+  // full name; groups in the order their first row was entered, rows without a vendor
+  // last. Only the display moves: the rows keep their order underneath (paste, ERP file).
+  const order = useMemo(() => {
+    const first = new Map<number, number>();
+    rows.forEach((r, i) => { if (r.vendor_id != null && !first.has(r.vendor_id)) first.set(r.vendor_id, i); });
+    const rank = (r: Row) => (r.vendor_id != null ? first.get(r.vendor_id)! : rows.length);
+    return rows.map((_, i) => i).sort((a, b) => rank(rows[a]) - rank(rows[b]) || a - b);
+  }, [rows]);
+  const shownAs = useMemo(() => { const m: number[] = []; order.forEach((i, n) => { m[i] = n + 1; }); return m; }, [order]);
+  const blockers = order.flatMap((i) => (problems[i].length && !isBlank(rows[i]) && !rows[i]._done ? [[shownAs[i], problems[i].join(", ")] as const] : []));
 
   const edit = (i: number, patch: Partial<Row>) => { setStage("idle"); setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch, _error: undefined } : r))); };
-  const pick = (i: number, it: DavItem) => { setStage("idle"); setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : { ...pickIntoRow(r, it), _error: undefined })), i)); };
+  const pick = (i: number, it: DavItem) => {
+    setStage("idle");
+    setRows((rs) => withCode(rs.map((r, j) => {
+      if (j !== i) return r;
+      const next = pickIntoRow(r, it);
+      // a new drug starts with the prescribed names plainly its own ticked; the same drug keeps what was ticked
+      const plain = rxNamesFor(rxNames, it.product, drugOf(next));
+      // a row never picked before keeps what it was started with ("Nhập thuốc mới" from a name)
+      const kept = r.reg_no.trim() ? next.rx_names : r.rx_names;
+      return { ...next, rx_names: kept.length && r.reg_no.trim() ? kept : [...new Set([...kept, ...plain])], _error: undefined };
+    }), i));
+  };
 
   // Excel: tab between cells, newline between rows. Fills right and down from the
   // cell pasted into, adding rows as needed; a single value pastes normally.
@@ -183,7 +216,7 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
             code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
             manufacturer: r.company, country: r.country, prescription: r.rx,
-            catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form },
+            catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) },
           }));
           done = res.product.code;
           tally(res.catalog);
@@ -194,7 +227,7 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
         }
         list = list.map((x, j) => (j === i ? { ...x, code: done || x.code, _done: done || undefined, _error: error || undefined } : x));
         setRows(list);
-        if (error) { toast.error(`Dừng ở dòng ${i + 1}: ${error}`); return; }
+        if (error) { toast.error(`Dừng ở dòng ${shownAs[i] ?? i + 1}: ${error}`); return; }
         if (n < order.length - 1) await new Promise((ok) => setTimeout(ok, PAUSE_MS));
       }
       setProgress("Đang lưu và xuất file…");
@@ -261,6 +294,7 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
               <Group span={2} icon={Package} label="Hộp" hint="Ô vàng: DAV ghi nhiều loại hộp — chọn hộp nhà cung cấp bán" />
               <Group span={3} icon={ShoppingCart} label="Mua vào" hint="Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" />
               <Group span={2} icon={BadgeCheck} label="Đăng ký" />
+              <Group span={1} icon={Stethoscope} label="Bác sĩ kê" hint="Tên bác sĩ đã kê mà chưa gắn thuốc: tick tên thuốc này đáp ứng, sẽ gắn khi tạo" />
               <Group span={2} icon={Calculator} label="Tự tính" right hint="Giá bán = giá tối đa cho 1 đơn vị theo Nghị định 163/2025" />
               <th colSpan={2} />
             </tr>
@@ -269,6 +303,7 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
               {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium ${c.key === "name" ? STICKY_NAME + " bg-white" : ""}`}>{c.key === "name"
                 ? <span className="flex items-center gap-1">{c.label}<span title="Dán được từ Excel vào ô này"><ClipboardPaste aria-hidden="true" className="size-3.5 text-slate-400" /><span className="sr-only">Dán được từ Excel</span></span></span>
                 : c.label}</th>)}
+              <th className="min-w-20 px-1 py-1 font-medium">Tên kê đơn</th>
               <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá mua 1 hộp ÷ số đv / hộp ÷ (1 + VAT) — cột giá mua trong file ERP">Giá mua 1 đv trước VAT</th>
               <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá tối đa cho khách, 1 đơn vị, theo Nghị định 163/2025">Giá bán 1 đv</th>
               <th className="min-w-40 px-1 py-1 font-medium">Tình trạng</th>
@@ -276,7 +311,13 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => {
+            {order.map((i, n) => {
+              const r = rows[i];
+              const num = n + 1;
+              const prev = n > 0 ? rows[order[n - 1]] : null;
+              const vendor = vendors.find((v) => v.id === r.vendor_id);
+              const groupStart = (n === 0 || prev?.vendor_id !== r.vendor_id) && rows.some((x) => x.vendor_id != null);
+              const inGroup = rows.filter((x) => x.vendor_id === r.vendor_id && !isBlank(x)).length;
               const off = busy || Boolean(r._done);
               const unitCost = costInclVat(r);
               const price = finalPrice(String(unitCost || ""), null)?.price;
@@ -285,33 +326,51 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
               const p = problems[i];
               const bg = r._done ? "bg-emerald-50" : r._error ? "bg-red-50" : "bg-white";
               const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
-                <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
+                <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${num}`}
                   onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "box_cost" || k === "per_box" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
                   {...extra} />
               );
               return (
-                <tr key={i} className={bg}>
+                <Fragment key={i}>
+                {groupStart && (
+                  <tr className="bg-slate-50">
+                    <td colSpan={COLS.length + 6} className="border-y border-slate-200 px-1.5 py-1.5">
+                      <span className="sticky left-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                        <Building2 aria-hidden="true" className="size-3.5 text-sky-700" />
+                        {vendor ? <>{vendor.name}{vendor.code ? <span className="font-mono font-normal text-slate-600">{vendor.code}</span> : <span className="font-normal text-amber-800">chưa có mã</span>}</> : "Chưa chọn nhà cung cấp"}
+                        {inGroup > 0 && <span className="font-normal text-slate-600">· {inGroup} thuốc</span>}
+                      </span>
+                    </td>
+                  </tr>
+                )}
+                <tr className={bg}>
                   <td className={`sticky left-0 z-10 w-12 min-w-12 px-1.5 ${bg}`}>
-                    <span className="flex items-center gap-1 text-slate-600">{i + 1}<RowMark r={r} p={p} /></span>
+                    <span className="flex items-center gap-1 text-slate-600">{num}<RowMark r={r} p={p} /></span>
                   </td>
                   <td className={`px-0.5 py-0.5 ${STICKY_NAME} ${bg}`}>
                     <DrugNameBox compact className={cell} value={r.name} disabled={off} placeholder="Tên hoặc SĐK"
                       onChange={(v) => edit(i, { name: v })} onPick={(it) => pick(i, it)} onPaste={paste(i, "name")} />
                   </td>
                   <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
-                  <td className="px-0.5 py-0.5">{field("active", { title: r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined })}</td>
+                  <td className="px-0.5 py-0.5">
+                    {/* the whole text, wrapped: an ingredient list with its strengths runs long (user, 2026-12-10) */}
+                    <textarea rows={1} className={`${cell.replace("h-8", "min-h-8")} block resize-none py-1.5 leading-snug [field-sizing:content]`} value={r.active} disabled={off}
+                      onPaste={paste(i, "active")} aria-label={`Hoạt chất, hàm lượng dòng ${num}`}
+                      title={r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined}
+                      onChange={(e) => edit(i, { active: e.target.value.replace(/\n/g, " ") })} />
+                  </td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
                   <td className="px-0.5 py-0.5">
                     <PackField className={cell} all={packAll(r)} value={r.packaging} disabled={off} onPaste={paste(i, "packaging")}
-                      label={`Quy cách dòng ${i + 1}`} onChange={(v) => edit(i, { packaging: v, per_box: "", pack_all: packAll(r) })} />
+                      label={`Quy cách dòng ${num}`} onChange={(v) => edit(i, { packaging: v, per_box: "", pack_all: packAll(r) })} />
                   </td>
                   <td className="px-0.5 py-0.5">
                     <PerBoxField className={cell} value={r.per_box} disabled={off} onPaste={paste(i, "per_box")}
-                      auto={autoPerBox} pending={pending} label={`Số đv / hộp dòng ${i + 1}`}
+                      auto={autoPerBox} pending={pending} label={`Số đv / hộp dòng ${num}`}
                       onChange={(v) => edit(i, { per_box: v })} />
                   </td>
                   <td className="px-0.5 py-0.5">
-                    <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${i + 1}`}
+                    <select className={cell} value={r.vendor_id ?? ""} disabled={off} aria-label={`Nhà cung cấp dòng ${num}`}
                       onChange={(e) => {
                         const v = Number(e.target.value);
                         if (v === ADD_VENDOR) setNewVendor({ row: i, name: "" });
@@ -322,11 +381,15 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
                       <option value={ADD_VENDOR}>+ Thêm nhà cung cấp mới…</option>
                     </select>
                   </td>
-                  <td className="px-0.5 py-0.5">{field("box_cost", { inputMode: "numeric", className: `${cell} text-right` })}</td>
+                  <td className="px-0.5 py-0.5">{field("box_cost", { inputMode: "numeric", className: `${cell} text-right tabular-nums`, value: r.box_cost ? Number(r.box_cost).toLocaleString("vi-VN") : "" })}</td>
                   <td className="px-0.5 py-0.5">{field("vat", { inputMode: "decimal", className: `${cell} text-right` })}</td>
                   <td className="px-0.5 py-0.5">{field("reg_no")}</td>
                   <td className="px-0.5 py-0.5 text-center">
-                    <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${i + 1}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
+                    <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${num}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
+                  </td>
+                  <td className="px-0.5">
+                    <RxPicker names={rxNames} product={r.name} drug={drugOf(r)} value={r.rx_names} disabled={off} row={num}
+                      onChange={(v) => edit(i, { rx_names: v })} />
                   </td>
                   <td className="px-1 text-right tabular-nums text-slate-600" title={unitCost > 0 ? `Gồm VAT: ${vnd(unitCost)} / ${r.unit || "đv"}` : undefined}>{unitCost > 0 ? vnd(costExVat(r)) : ""}</td>
                   <td className="px-1 text-right font-semibold tabular-nums">{price ? vnd(price) : ""}</td>
@@ -338,10 +401,11 @@ export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; o
                       : <Status icon={CircleCheck} tone="text-slate-500">Sẵn sàng</Status>}
                   </td>
                   <td className="px-0.5">
-                    <Button type="button" size="xs" variant="ghost" disabled={off} aria-label={`Xoá dòng ${i + 1}`}
+                    <Button type="button" size="xs" variant="ghost" disabled={off} aria-label={`Xoá dòng ${num}`}
                       onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((_, j) => j !== i) : [emptyRow()]))}><Trash2 aria-hidden="true" /></Button>
                   </td>
                 </tr>
+                </Fragment>
               );
             })}
           </tbody>
@@ -420,4 +484,88 @@ function RowMark({ r, p }: { r: Row; p: string[] }) {
     : [CircleCheck, "text-slate-500", "Sẵn sàng"];
   if (!Icon) return null;
   return <span title={text} className={tone}><Icon aria-hidden="true" className="size-3.5" /><span className="sr-only">{text}</span></span>;
+}
+
+/** The drug a row stands for, as the prescribed-name matching reads it. */
+const drugOf = (r: ImportRow) => ({
+  ingredient: cleanIngredient(r.ingredient || r.active),
+  strength: cleanStrength(r.strength || (/\d/.test(r.active) ? r.active : "")),
+});
+
+/** Where the picker's list floats: under its button, or above it near the bottom. */
+function spot(b: HTMLElement | null): { top: number; left: number } | null {
+  const r = b?.getBoundingClientRect();
+  if (!r) return null;
+  const below = window.innerHeight - r.bottom > 340;
+  return { top: below ? r.bottom + 4 : Math.max(8, r.top - 344), left: Math.max(8, Math.min(r.left, window.innerWidth - 368)) };
+}
+
+/** "Tên kê đơn": which prescribed names still waiting in "Cần gắn thuốc" this product
+ *  answers. Closest first; the ticked ones are linked when the row is created. The
+ *  list floats (position: fixed) because the table scrolls and would clip it. */
+function RxPicker({ names, product, drug, value, disabled, row, onChange }: {
+  names: UnmappedName[]; product: string; drug: { ingredient: string; strength: string }; value: string[];
+  disabled?: boolean; row: number; onChange: (v: string[]) => void;
+}) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null);
+  const [q, setQ] = useState("");
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const ranked = useMemo(() => names
+    .map((n) => ({ n, score: rxScore(n, product, drug) }))
+    .sort((a, b) => b.score - a.score || b.n.lines - a.n.lines), [names, product, drug]);
+  const related = ranked.filter((x) => x.score >= 2 && !value.includes(x.n.written_key)).length;
+  const shown = ranked.filter(({ n }) => !q.trim() || fold(q).split(" ").filter(Boolean).every((w) => fold(`${n.name} ${n.ingredient} ${n.dosage}`).includes(w))).slice(0, 60);
+
+  useEffect(() => {
+    if (!at) return;
+    const close = (e: Event) => { if (!panel.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { setAt(null); btn.current?.focus(); } };
+    // the table scrolls sideways (and the page down): follow the button rather than close
+    const away = (e: Event) => { if (!panel.current?.contains(e.target as Node)) { const p = spot(btn.current); if (p) setAt(p); } };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    window.addEventListener("scroll", away, true);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key); window.removeEventListener("scroll", away, true); };
+  }, [at]);
+
+  const open = () => { setQ(""); setAt(spot(btn.current)); };
+  const toggle = (k: string) => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k]);
+  const label = value.length ? `${value.length} tên kê đơn sẽ gắn` : related ? `${related} tên kê đơn có thể là thuốc này` : "Chưa gắn tên kê đơn nào";
+
+  return (
+    <>
+      <button ref={btn} type="button" disabled={disabled || names.length === 0} onClick={() => (at ? setAt(null) : open())}
+        aria-label={`Tên kê đơn dòng ${row}: ${label}`} aria-expanded={Boolean(at)} title={label}
+        className={`flex h-8 w-full items-center justify-center gap-1 rounded border px-1.5 text-xs disabled:opacity-50 ${value.length ? "border-emerald-300 bg-emerald-50 text-emerald-800" : related ? "border-sky-300 bg-sky-50 text-sky-800" : "border-slate-300 bg-white text-slate-500"}`}>
+        <Stethoscope aria-hidden="true" className="size-3.5" />{value.length || (related ? `${related}?` : "—")}
+      </button>
+      {at && (
+        <div ref={panel} role="dialog" aria-label={`Tên kê đơn dòng ${row}`} style={{ top: at.top, left: at.left }}
+          className="fixed z-50 flex max-h-80 w-90 flex-col rounded-md border border-slate-200 bg-white text-xs shadow-lg">
+          <label className="relative border-b border-slate-200 p-1.5">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-3.5 size-3.5 text-slate-500" />
+            <span className="sr-only">Tìm tên kê đơn</span>
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên, hoạt chất…"
+              className="h-8 w-full rounded border border-slate-300 pl-7 pr-2 outline-none placeholder:text-slate-500 focus-visible:border-sky-500" />
+          </label>
+          <ul className="overflow-y-auto py-1">
+            {shown.length === 0 && <li className="px-3 py-2 text-slate-600">Không có tên nào khớp</li>}
+            {shown.map(({ n, score }) => (
+              <li key={n.written_key}>
+                <label className="flex cursor-pointer items-start gap-2 px-3 py-1.5 hover:bg-slate-50">
+                  <input type="checkbox" className="mt-0.5" checked={value.includes(n.written_key)} onChange={() => toggle(n.written_key)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium text-slate-900">{n.name || "(không tên)"}</span>
+                    {score >= 2 && <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] font-medium text-sky-800">{score === 3 ? "trùng" : "cùng hoạt chất"}</span>}
+                    <span className="block text-slate-600">{[n.ingredient, n.dosage].filter(Boolean).join(" · ") || "—"} · {n.lines} lần kê</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
 }
