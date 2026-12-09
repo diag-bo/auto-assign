@@ -8,6 +8,7 @@ import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
   Hourglass, CalendarClock, Truck, CircleCheck, Package, MapPinCheck,
+  MapPin, Route, ArrowUpRight, ArrowDownLeft,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { placeLabel } from "@/lib/place-label";
@@ -17,6 +18,7 @@ import { proxyKind, driverLabel, THREE_PL_LABEL } from "@/lib/proxy-drivers";
 import { driverDisplayName } from "@/lib/display-names";
 import { PSC_DELIVERY_LABEL } from "@/lib/job-filters";
 import type { PickerDriver } from "@/lib/psc-driver-choices";
+import { WAIT_STOP_MINS, type PscWait } from "@/lib/psc-wait";
 import { retirePending, type PendingReq } from "@/lib/pending-cards";
 import { DeliveryBooking } from "./delivery-booking";
 import { ExpectedResults } from "./expected-results";
@@ -54,6 +56,8 @@ interface Job {
   // Set only on jobs from the unrouted pool (status 3).
   rejected_ts?: string | null;
   rejected_reason?: string | null;
+  /** A branch run the driver is on the way to: where they are, what is ahead (psc-wait). */
+  wait?: PscWait;
 }
 
 // A request this device created that hasn't surfaced on a driver's route yet.
@@ -743,6 +747,52 @@ function D001Receivers() {
   );
 }
 
+/** Minutes from "HH:MM" to a Cartrack timestamp the same day; null if it makes no sense. */
+function minsBetween(hm: string | null, ts?: string | null): number | null {
+  if (!hm || !ts) return null;
+  const [h, m] = hm.split(":").map(Number);
+  const [h2, m2] = ts.slice(11, 16).split(":").map(Number);
+  const d = h2 * 60 + m2 - (h * 60 + m);
+  return Number.isFinite(d) && d >= 0 ? d : null;
+}
+
+/** A finished PSC run: which way it went, how long the branch waited for the driver, and
+ *  the same two timestamps as any finished trip. */
+function PscDoneRow({ job: j, code, notes, onOpen }: { job: Job; code: string; notes?: StopNotes; onOpen: () => void }) {
+  const p = pickupOf(j), d = dropoffOf(j);
+  const sent = p?.customer_id === code;
+  const threePl = isThreePl(j.driver?.last_name);
+  const waited = sent && !threePl ? minsBetween(requestedAt(j), p?.activity_arrived_ts ?? p?.activity_completed_ts) : null;
+  return (
+    <button onClick={onOpen}
+      className="group w-full block px-4 py-3 border-t border-slate-100 text-left hover:bg-slate-50 active:bg-slate-100 transition-colors">
+      <span className="flex items-start gap-2.5">
+        {sent
+          ? <ArrowUpRight aria-hidden className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+          : <ArrowDownLeft aria-hidden className="w-4 h-4 text-green-700 shrink-0 mt-0.5" />}
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold text-slate-800">
+            {placeLabel(p?.customer_name ?? "")} <ArrowRight aria-hidden className="inline w-3.5 h-3.5 text-slate-500 mx-0.5 shrink-0" /> {placeLabel(d?.customer_name ?? "")}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px]">
+            <span className={`font-semibold ${sent ? "text-blue-700" : "text-green-700"}`}>{sent ? "Gửi đi" : "Nhận về"}</span>
+            {sent && <span className="text-slate-500">Yêu cầu {requestedAt(j) ?? "—"}</span>}
+            <span className="text-slate-500">{threePl ? `Qua ${THREE_PL_LABEL}` : driverText(j.driver?.last_name)}</span>
+            {waited != null && (
+              <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
+                <Hourglass aria-hidden className="w-3 h-3" />Chờ GNM {waited} phút
+              </span>
+            )}
+          </span>
+        </span>
+        <ChevronRight aria-hidden className="w-4 h-4 text-slate-400 shrink-0 mt-0.5 group-hover:text-slate-600 transition-colors" />
+      </span>
+      {!threePl && <Stepper job={j} state={3} />}
+      <NoteBlock notes={notes} />
+    </button>
+  );
+}
+
 /** In place of "Chỉ định GNM" when every driver rostered for the route is on leave. (The
  *  D001 receivers sit once at the top of a lab-bound branch's page.) */
 function NoDriverBlock({ onGrab }: { onGrab: () => void }) {
@@ -756,12 +806,116 @@ function NoDriverBlock({ onGrab }: { onGrab: () => void }) {
   );
 }
 
-function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
+/* ─────────────────────────── the driver on the way ─────────────────────────── */
+
+const vnTsMs = (ts?: string | null) => (ts ? Date.parse(`${ts.replace(" ", "T").slice(0, 19)}+07:00`) : NaN);
+
+/** A clock that moves on its own, for a countdown. Local only: it never asks the server. */
+function useNow(everyMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(t);
+  }, [everyMs]);
+  return now;
+}
+
+/** When the driver should reach the branch, from where they last were. Standing at a stop
+ *  they have not finished: at least the legs still to ride from now. */
+function waitEta(w: PscWait, now: number): number | null {
+  if (!w.from || w.mins == null) return null;
+  const at = vnTsMs(w.from.ts);
+  if (Number.isNaN(at)) return null;
+  const planned = at + w.mins * 60_000;
+  return w.from.left ? planned : Math.max(planned, now + Math.max(0, w.mins - WAIT_STOP_MINS) * 60_000);
+}
+
+/**
+ * "How long will we wait?" — the branch's one question while a driver is on the way.
+ * The answer first (time + minutes), a bar that fills as the time passes, then the route
+ * that stands between the driver and the branch. Read from the day the engine already
+ * publishes; the countdown moves on the phone's own clock.
+ */
+function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
+  const now = useNow(30_000);
+  if (wait.here) {
+    return (
+      <p className="mt-2.5 flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13px] font-bold text-green-800">
+        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Giao Nhận Mẫu đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
+      </p>
+    );
+  }
+  const eta = waitEta(wait, now);
+  const from = wait.from;
+  const fromMs = vnTsMs(from?.ts);
+  const left = eta == null ? null : Math.round((eta - now) / 60_000);
+  const late = left != null && left < -10;
+  const pct = eta == null || Number.isNaN(fromMs) || eta <= fromMs ? 0
+    : Math.min(96, Math.max(4, ((now - fromMs) / (eta - fromMs)) * 100));
+  const more = wait.aheadCount - wait.ahead.length;
+
+  return (
+    <div className="mt-2.5 rounded-xl bg-blue-50/70 border border-blue-100 p-3">
+      {eta == null ? (
+        <p className="flex items-center gap-2 text-[13px] font-bold text-slate-700">
+          <Hourglass aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />
+          Giao Nhận Mẫu chưa bắt đầu chạy hôm nay
+        </p>
+      ) : (
+        <>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-600">
+              <Bike aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />Dự kiến đến
+              <span className="text-lg font-extrabold tabular-nums text-slate-900">~{vnClock(eta)}</span>
+            </p>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold tabular-nums ${late ? "bg-amber-100 text-amber-800" : "bg-blue-700 text-white"}`}>
+              {left != null && left > 1 ? `còn ~${left} phút` : late ? "Chậm hơn dự kiến" : "Sắp đến"}
+            </span>
+          </div>
+          <div aria-hidden className="relative mt-2.5 h-1.5 rounded-full bg-blue-100">
+            <div className="absolute inset-y-0 left-0 rounded-full bg-blue-600 transition-[width] duration-700" style={{ width: `${pct}%` }} />
+            <MapPin className="absolute -right-1 -top-[7px] h-5 w-5 text-blue-700" />
+          </div>
+        </>
+      )}
+
+      {/* The route between the driver and the branch, in order. */}
+      <ol className="mt-3 space-y-1.5 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu">
+        {from && (
+          <li className="flex items-start gap-2 text-slate-600">
+            <Check aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-green-600" />
+            <span className="min-w-0">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b> · {fmtTs(from.ts)}</span>
+          </li>
+        )}
+        {wait.ahead.map((n, i) => (
+          <li key={`${n}-${i}`} className="flex items-start gap-2 text-slate-600">
+            <span aria-hidden className="mt-[3px] h-2.5 w-2.5 shrink-0 rounded-full border-2 border-slate-400 bg-white ml-0.5" />
+            <span className="min-w-0 truncate">{placeLabel(n)}</span>
+          </li>
+        ))}
+        {more > 0 && (
+          <li className="flex items-start gap-2 text-slate-500">
+            <Route aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />+{more} điểm khác
+          </li>
+        )}
+        <li className="flex items-start gap-2 font-bold text-blue-800">
+          <MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+          Chi nhánh của bạn{wait.aheadCount > 0 ? ` · sau ${wait.aheadCount} điểm` : " · điểm kế tiếp"}
+        </li>
+      </ol>
+      <p className="mt-2 text-[10px] text-slate-500">Ước tính theo lộ trình trên Cartrack{loadedAt ? `, tải lúc ${vnClock(loadedAt)}` : ""}. Bấm ⟳ để cập nhật.</p>
+    </div>
+  );
+}
+
+function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
   job: Job;
   code: string;
   notes?: StopNotes;
   /** Every driver rostered for this route is on leave right now. */
   noDriver?: boolean;
+  /** When the list was fetched, for the wait's "tải lúc". */
+  loadedAt?: number;
   onOpen: () => void;
   onCancel: (t: { job_id: number; reference: string }) => void;
   onSendVia3pl: (t: { job_id: number; reference: string }) => void;
@@ -836,6 +990,8 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
         ) : (
           <Stepper job={job} state={state} />
         )}
+
+        {state === 1 && !threePl && job.wait && <WaitTrack wait={job.wait} loadedAt={loadedAt} />}
 
         <NoteBlock notes={notes} />
       </button>
@@ -1098,7 +1254,10 @@ export default function QrPage() {
       // below then drop — and goes for good once Cartrack no longer has it (cancelled or
       // deleted), after 10 minutes' grace for a booking Cartrack has not indexed yet.
       // `settled`: the server has the trip but leaves it off the list (delivered) — done.
-      const settled = new Set<number>((data.settled ?? []).map(Number));
+      // A delivered trip of its own now stays on the list (today's PSC trips), so it no
+      // longer comes back as `settled`: retire its waiting card here instead.
+      const settled = new Set<number>([...(data.settled ?? []).map(Number),
+        ...raw.filter((j) => stateOf(j) === 3).map((j) => Number(j.job_id))]);
       setSeen(new Set([...raw.map((j) => Number(j.job_id)), ...settled]));
       const gone = new Set<number>((data.missing ?? []).map(Number));
       if (gone.size || settled.size) {
@@ -1401,7 +1560,7 @@ export default function QrPage() {
 
   const pendingShown = pending.filter((p) => !seen.has(Number(p.job_id)));
   // Another branch's run still on its way here: the compact "coming in" block, kept out
-  // of the main list. (The server drops it once delivered.)
+  // of the main list. Once delivered it moves to "Chuyến PSC hôm nay".
   const isIncoming = (j: Job) => {
     const p = pickupOf(j);
     return /^\s*BRA\b/i.test(p?.customer_name ?? "") && p?.customer_id !== code
@@ -1446,12 +1605,16 @@ export default function QrPage() {
   const active = isLab ? running : running.filter((j) => pickupOf(j)?.customer_id !== code);
   const tripCard = (j: Job) => (
     <div key={j.job_id} id={`trip-${j.job_id}`} className={ring(j.job_id)}>
-      <TripCard job={j} code={code} notes={notes[j.job_id]} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
+      <TripCard job={j} code={code} notes={notes[j.job_id]} loadedAt={loadedAt} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
         onCancel={(t) => { setCancelTarget(t); setCancelError(""); }} onSendVia3pl={openVia3pl}
         onChangeDriver={openChangeDriver} />
     </div>
   );
-  const done = listJobs.filter((j) => stateOf(j) === 3 && inScope(j));
+  // Today's finished PSC runs — sent from here, or another branch's arrived here — in
+  // their own block; "Đã xong" stays the clients' samples. (The lab lists clients only.)
+  const isPscRun = (j: Job) => /^\s*BRA\b/i.test(pickupOf(j)?.customer_name ?? "");
+  const pscDone = isLab ? [] : listJobs.filter((j) => stateOf(j) === 3 && isPscRun(j));
+  const done = listJobs.filter((j) => stateOf(j) === 3 && inScope(j) && !(!isLab && isPscRun(j)));
   const q = norm(doneQuery);
   const doneShown = q
     ? done.filter((j) => norm(`${j.stops.map((s) => s.customer_name).join(" ")} ${j.driver?.last_name ?? ""} ${(j.item_tracking_numbers ?? []).join(" ")}`).includes(q))
@@ -1671,6 +1834,14 @@ export default function QrPage() {
             {active.map(tripCard)}
           </div>
           {loading && !jobs.length && <p className="text-sm text-slate-600 py-2">Đang tải…</p>}
+          {pscDone.length > 0 && (
+            <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+              <p className="flex items-center gap-1.5 px-4 pt-3 pb-1 text-[12px] font-semibold text-slate-600">
+                <Route aria-hidden className="h-3.5 w-3.5" />Chuyến PSC {isToday ? "hôm nay" : "ngày này"} đã xong ({pscDone.length})
+              </p>
+              {pscDone.map((j) => <PscDoneRow key={j.job_id} job={j} code={code} notes={notes[j.job_id]} onOpen={() => setSheetJob(j)} />)}
+            </div>
+          )}
           {done.length > 0 && (
             <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
               <p className="px-4 pt-3 pb-1 text-[12px] font-semibold text-slate-600">Đã xong ({done.length})</p>

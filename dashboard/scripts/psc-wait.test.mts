@@ -1,0 +1,113 @@
+/**
+ * The branch's wait for its driver (lib/psc-wait.ts), offline.
+ *
+ *   npx tsx scripts/psc-wait.test.mts
+ */
+import type { TimelineRoute, TimelineStop } from "../src/lib/types";
+const { pscWaits, WAIT_STOP_MINS } = await import("../src/lib/psc-wait");
+
+let failed = 0;
+function ok(label: string, cond: boolean, detail?: string) {
+  if (cond) return console.log(`  ok   ${label}`);
+  failed++;
+  console.log(`  FAIL ${label}${detail ? `\n       ${detail}` : ""}`);
+}
+const eq = (label: string, got: unknown, want: unknown) =>
+  ok(label, JSON.stringify(got) === JSON.stringify(want), `got  ${JSON.stringify(got)}\n       want ${JSON.stringify(want)}`);
+
+let id = 0;
+/** One stop. `lat` in hundredths of a degree north of 10.7 (0.01° ≈ 1.11 km). */
+function stop(jobId: number, type: number, name: string, cust: string, lat: number, extra: Partial<TimelineStop> = {}): TimelineStop {
+  return {
+    stopId: ++id, jobId, stopTypeId: type, stopStatusId: 1, customerId: cust, customerName: name,
+    jobStatusId: 4, latitude: 10.7 + lat / 100, longitude: 106.7, jobLabels: [], referenceNumber: `R${jobId}`,
+    activityCompletedTs: null, activityArrivedTs: null, activityStartedTs: null,
+    ...extra,
+  } as TimelineStop;
+}
+const route = (...stops: TimelineStop[]): TimelineRoute => ({ routeId: "driver_d1", orderedStops: stops });
+const done = (ts: string) => ({ stopStatusId: 4, activityArrivedTs: ts, activityCompletedTs: ts });
+
+console.log("\nwhere the driver is and what is ahead");
+{
+  const r = route(
+    stop(1, 1, "50873452 - D3 - PK An Khang", "c1", 0, done("2026-12-09 10:05:00")),
+    stop(2, 1, "1234 - Q1 - PK X", "c2", 1),
+    stop(3, 1, "BRA - D010", "b10", 2),         // the branch's run
+    stop(1, 2, "BRA - D001", "lab", 5),
+  );
+  const w = pscWaits([r]).get(3)!;
+  eq("from = the last stop reached", w.from, { name: "50873452 - D3 - PK An Khang", ts: "2026-12-09 10:05:00", left: true });
+  eq("one stop ahead", [w.aheadCount, w.ahead], [1, ["1234 - Q1 - PK X"]]);
+  // two hops of 1.11 km × 1.3 road × 4 min/km ≈ 5.8 each, plus one stop worked.
+  ok("minutes = two hops + one stop", w.mins === Math.round(2 * 1.11 * 1.3 * 4 + WAIT_STOP_MINS), `got ${w.mins}`);
+  ok("a client pickup gets no wait", !pscWaits([r]).has(2));
+}
+
+console.log("\nedge cases");
+{
+  const arrived = route(stop(3, 1, "BRA - D010", "b10", 0, { activityArrivedTs: "2026-12-09 10:30:00", stopStatusId: 3 }));
+  eq("driver at the branch → here", pscWaits([arrived]).get(3), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-09 10:30:00" });
+
+  const fresh = route(stop(9, 1, "PK Y", "c9", 0), stop(3, 1, "BRA - D010", "b10", 1));
+  const w = pscWaits([fresh]).get(3)!;
+  ok("no stop reached today → no from, no minutes", !w.from && w.mins == null && w.aheadCount === 1);
+
+  const standing = route(stop(1, 1, "PK A", "c1", 0, { activityArrivedTs: "2026-12-09 10:00:00", stopStatusId: 3 }), stop(3, 1, "BRA - D010", "b10", 1));
+  const s = pscWaits([standing]).get(3)!;
+  ok("still at a stop → left=false, its own work counted", s.from?.left === false && s.mins === Math.round(1.11 * 1.3 * 4 + WAIT_STOP_MINS), `got ${JSON.stringify(s)}`);
+
+  const twice = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 09:00:00")),
+    stop(4, 1, "PK B", "c2", 1), stop(5, 1, "PK B", "c2", 1),
+    stop(3, 1, "BRA - D010", "b10", 2),
+  );
+  eq("two jobs at one clinic are one visit", pscWaits([twice]).get(3)!.aheadCount, 1);
+
+  const resequenced = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 09:00:00")),
+    stop(3, 1, "BRA - D010", "b10", 1),
+    stop(6, 1, "PK Z", "c6", 3, done("2026-12-09 09:40:00")),
+  );
+  eq("from = most recent, not last in planned order", pscWaits([resequenced]).get(3)!.from?.name, "PK Z");
+
+  const collected = route(stop(3, 1, "BRA - D010", "b10", 0, done("2026-12-09 10:00:00")));
+  ok("collected → no wait", !pscWaits([collected]).has(3));
+
+  const proxy = { routeId: "driver_proxy", orderedStops: [stop(3, 1, "BRA - D010", "b10", 0)] };
+  ok("a skipped driver (proxy) gives no wait", !pscWaits([proxy], (d) => d === "proxy").has(3));
+}
+
+console.log("\nmerged stops (several jobs at one place)");
+{
+  // Two clinic jobs merged at PK A: one finished, the other still being worked.
+  const r = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 10:00:00")),
+    stop(2, 1, "PK A", "c1", 0),
+    stop(7, 1, "PK B", "c7", 1),
+    stop(3, 1, "BRA - D010", "b10", 2),
+  );
+  const w = pscWaits([r]).get(3)!;
+  ok("still at the merged clinic → left=false", w.from?.left === false, JSON.stringify(w.from));
+  eq("the clinic's other job is not a stop ahead", w.ahead, ["PK B"]);
+
+  // Two requests from the same branch merged into one stop.
+  const two = route(
+    stop(1, 1, "PK A", "c1", 0, done("2026-12-09 10:00:00")),
+    stop(3, 1, "BRA - D010", "b10", 1),
+    stop(4, 1, "BRA - D010", "b10", 1),
+  );
+  const a = pscWaits([two]).get(3)!, b = pscWaits([two]).get(4)!;
+  ok("both requests get the same wait", JSON.stringify(a) === JSON.stringify(b), `${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+  eq("the branch is not ahead of itself", b.aheadCount, 0);
+
+  // Driver finished a drop-off at the branch; the branch's pickup is merged into it.
+  const atBranch = route(
+    stop(8, 2, "BRA - D010", "b10", 0, done("2026-12-09 10:10:00")),
+    stop(3, 1, "BRA - D010", "b10", 0),
+  );
+  eq("merged with a stop just done at the branch → here", pscWaits([atBranch]).get(3), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-09 10:10:00" });
+}
+
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+if (failed) process.exit(1);

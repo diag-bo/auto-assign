@@ -384,16 +384,14 @@ export function isLabWatchedClient(job: {
 // only the hub's configured feeders were kept and the lab's runs were dropped; the
 // branch asked to see everything heading its way.
 //
-// A branch ALSO keeps the trips it booked itself, but only WHILE THEY ARE UNDER WAY: the
-// supervisor's rule is that a branch watches its outbound requests until they are handed
-// over, and its day's record is the clients' samples. Its own pickup is named
+// A branch ALSO keeps the trips it booked itself. Until 2026-12-09 only while they were
+// under way (the supervisor's rule then: the day's record is the clients' samples); the
+// user then asked that a branch see its own PSC trips that are done today too, so both
+// its own runs and other branches' runs that reached it now stay, and the page lists the
+// finished ones in their own "Chuyến PSC hôm nay" block. Its own pickup is named
 // "BRA - D0xx" too, so the client rule alone would have taken every one of them, the
 // cancel, 3PL and pick-a-driver buttons included. The lab books nothing — its page has no
 // request button — so it gets the client rule alone.
-//
-// "Handed over" is the same test the page uses for its "Đã giao" state: the dropoff has a
-// completion time, or Cartrack has closed the job. A 3PL handoff closes both stops at
-// submission, so it leaves the list the moment it is sent.
 //
 // Applied by the feed endpoint rather than on the phone, because it is also the download.
 type FeedJob = {
@@ -407,9 +405,6 @@ export function keepOnBranchFeed(code: string, job: FeedJob): boolean {
   const stops = job.stops ?? [];
   const pickup = stops.find((s) => s.stop_type_id === 1);
   const dropoff = stops.find((s) => s.stop_type_id !== 1);
-  const handedOver = job.job_status_id === 5
-    || stops.some((s) => s.stop_type_id !== 1 && !!s.activity_completed_ts);
-  if (handedOver) return false;
   const ownRequest = pickup?.customer_id === code;
   return ownRequest || (dropoff?.customer_id === code && isBranchRun(job));
 }

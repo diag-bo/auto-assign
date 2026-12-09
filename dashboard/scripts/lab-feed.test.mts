@@ -69,9 +69,9 @@ console.log("\nwhich trips a branch sees");
   // The reason the lab's rule could not simply be copied: a branch's own pickup is a
   // "BRA - " name too, and the client rule alone takes every request it ever made.
   ok("the branch's own request is shown while under way", keepOnBranchFeed(D010, run(D010, "BRA - D010")));
-  ok("…and leaves the list once handed over", !keepOnBranchFeed(D010, run(D010, "BRA - D010", true)));
-  ok("…or once Cartrack closes the job, even with no dropoff time",
-    !keepOnBranchFeed(D010, run(D010, "BRA - D010", false, 5)));
+  // 2026-12-09: a branch sees today's finished PSC trips too (the "Chuyến PSC hôm nay" block).
+  ok("…and stays once handed over, as today's PSC record", keepOnBranchFeed(D010, run(D010, "BRA - D010", true)));
+  ok("…or once Cartrack closes the job", keepOnBranchFeed(D010, run(D010, "BRA - D010", false, 5)));
   ok("another branch's run arriving here is shown", keepOnBranchFeed(D010, run(D032, "BRA - D032")));
   ok("a 3PL handoff arriving is not shown", !keepOnBranchFeed(D010, run("y", "3PL - TOT3 - Q5")));
   // Any other branch's run ARRIVING here is shown while it is still coming (the page's
@@ -87,7 +87,7 @@ console.log("\nwhich trips a branch sees");
     ],
   });
   ok("a branch sees another branch's run coming in", keepOnBranchFeed(D007, toHub(D014, "BRA - D014")));
-  ok("…and drops it once delivered", !keepOnBranchFeed(D007, toHub(D014, "BRA - D014", D007, true)));
+  ok("…and keeps it once delivered", keepOnBranchFeed(D007, toHub(D014, "BRA - D014", D007, true)));
   ok("a branch sees the lab's run coming in", keepOnBranchFeed(D007, toHub(LAB, "BRA - D001")));
   ok("a branch's run to somewhere else is not this branch's",
     !keepOnBranchFeed(D007, toHub(D014, "BRA - D014", LAB)));
