@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Ban, Check, ChevronLeft, ChevronRight, Palmtree, Plus } from "lucide-react";
+import { AlertTriangle, Ban, Check, ChevronLeft, ChevronRight, Clock, MapPin, Palmtree, Plus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SectionHeader } from "./section-header";
 import { toast } from "sonner";
 import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave-config";
 import type { LeaveSuppression } from "@/lib/leave-suppression";
+import type { DriverDuty } from "@/lib/driver-duty";
 import type { ConfigDriver } from "@/lib/types";
 import { addDays, vnDate } from "@/lib/time";
 import {
@@ -72,6 +73,8 @@ interface DriverGroup {
   loai_nghi: string;
   leave_from: string;
   rows: LeaveRowView[];
+  /** Hours + PSCs the config gives them that day, when the route sent it. */
+  duty?: DriverDuty;
 }
 
 function groupByDriver(drivers: LeaveOnDate[]): DriverGroup[] {
@@ -86,8 +89,10 @@ function groupByDriver(drivers: LeaveOnDate[]): DriverGroup[] {
         loai_nghi: d.loai_nghi,
         leave_from: d.leave_from,
         rows: [row],
+        duty: d.duty,
       });
     } else {
+      g.duty ??= d.duty;
       // "Nghỉ việc" outranks day-leave labels for the card chip.
       if (d.loai_nghi === "Nghỉ việc") {
         g.loai_nghi = d.loai_nghi;
@@ -1333,6 +1338,60 @@ function makeRestoreRow(onRefresh: RefreshFn): DeleteRowFn {
  */
 
 
+/** How many PSC chips before the rest fold into "+N" — a smart pool can
+ *  reach 20+ PSCs, and the line must stay one line on a 150px hover card. */
+const DUTY_PSC_SHOWN = 4;
+
+/**
+ * The driver's day as the config has it: working hours (clock) and the PSCs
+ * their rules sit under (pin). Solid chip = they are the fixed driver there,
+ * dashed = one of a smart pool. Per-PSC hours ride in the chip only when the
+ * fixed PSCs keep different hours; otherwise they are on hover.
+ */
+function DutyLine({ duty }: { duty?: DriverDuty }) {
+  if (!duty || (duty.hours.length === 0 && duty.pscs.length === 0)) return null;
+  const fixed = duty.pscs.filter((p) => p.fixed);
+  const shown = duty.pscs.slice(0, DUTY_PSC_SHOWN);
+  const rest = duty.pscs.slice(DUTY_PSC_SHOWN);
+  const overall = duty.hours.join(", ");
+  const inlineHours = fixed.length > 1 && fixed.length <= 3 && fixed.some((p) => p.hours.join(", ") !== overall);
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+      {duty.hours.length > 0 && (
+        <span
+          className="inline-flex items-center gap-1"
+          title={duty.smartOnly ? "Giờ làm theo config (chỉ trong nhóm smart)" : "Giờ làm theo config (tuyến cố định)"}
+        >
+          <Clock className="size-3 text-slate-400" aria-hidden="true" />
+          <span className="font-mono">{overall}</span>
+        </span>
+      )}
+      {shown.length > 0 && (
+        <span className="inline-flex flex-wrap items-center gap-1">
+          <MapPin className="size-3 text-slate-400" aria-hidden="true" />
+          {shown.map((p) => (
+            <span
+              key={p.code}
+              title={`${p.code} · ${p.hours.join(", ")} · ${p.rules} tuyến ${p.fixed ? "cố định" : "smart"}`}
+              className={`rounded px-1 font-semibold ${p.fixed
+                ? "border border-slate-300 bg-white text-slate-700"
+                : "border border-dashed border-slate-300 text-slate-500"}`}
+            >
+              {p.code}
+              {inlineHours && p.fixed && <span className="ml-1 font-mono font-normal text-slate-500">{p.hours.join(", ")}</span>}
+            </span>
+          ))}
+          {rest.length > 0 && (
+            <span className="text-slate-500" title={rest.map((p) => `${p.code} (${p.fixed ? "cố định" : "smart"})`).join(", ")}>
+              +{rest.length}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function DriverCard({
   g,
   drivers,
@@ -1360,6 +1419,7 @@ function DriverCard({
         </span>
         {resigned && <span className="text-[11px] text-slate-500">từ {ddmm(g.leave_from)}</span>}
       </div>
+      <DutyLine duty={g.duty} />
       {/* Coverage rows: window → sub (sub shown by name only; the full sheet
           label is in the title attr). Wraps on mobile — nothing truncates. */}
       {g.rows.map((r, i) => (
@@ -1489,6 +1549,7 @@ interface UncoveredRow {
   driver_name: string;
   loai_nghi: string;
   row: LeaveRowView;
+  duty?: DriverDuty;
 }
 
 function uncoveredWindows(groups: DriverGroup[]): UncoveredRow[] {
@@ -1500,7 +1561,7 @@ function uncoveredWindows(groups: DriverGroup[]): UncoveredRow[] {
       // someone else. Same rule as uncoveredCount.
       if (g.loai_nghi === "Nghỉ việc" && !row.cover_date) continue;
       if (row.subs.length === 0) {
-        out.push({ driver_id: g.driver_id, driver_name: g.driver_name, loai_nghi: g.loai_nghi, row });
+        out.push({ driver_id: g.driver_id, driver_name: g.driver_name, loai_nghi: g.loai_nghi, row, duty: g.duty });
       }
     }
   }
@@ -1566,6 +1627,7 @@ function UncoveredRowItem({
           </span>
         )}
       </div>
+      <DutyLine duty={item.duty} />
       {editing && (
         <SubEditor
           row={item.row}
