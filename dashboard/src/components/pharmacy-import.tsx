@@ -24,8 +24,12 @@ interface Batch { id: number; name: string; row_count: number; created_by: strin
 
 const DRAFT_KEY = "pharmacy-import-draft-v1";
 const PAUSE_MS = 1000;
-const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
+const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
 const ADD_VENDOR = -1;
+/** What /api/pharmacy/kiotviet did in Danh mục for the row (lib/pharmacy-catalog.ts). */
+type Catalogued = { drug_id: number; added: boolean; names: number } | { error: string };
+/** Tên thuốc stays in view beside "#" while the table scrolls right (# is w-12). */
+const STICKY_NAME = "sticky left-12 z-10 border-r border-slate-200";
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -44,20 +48,20 @@ function download(name: string, csv: string) {
 const strip = ({ _done, _error, ...r }: Row): ImportRow => { void _done; void _error; return r; };
 
 const COLS: { key: PasteColumn; label: string; w: string }[] = [
-  { key: "name", label: "Tên thuốc *", w: "min-w-56" },
+  { key: "name", label: "Tên thuốc *", w: "min-w-52" },
   { key: "code", label: "Mã hàng *", w: "min-w-28" },
-  { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-56" },
+  { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-44" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
-  { key: "packaging", label: "Quy cách *", w: "min-w-56" },
+  { key: "packaging", label: "Quy cách *", w: "min-w-44" },
   { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
-  { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-56" },
+  { key: "vendor_id", label: "Nhà cung cấp *", w: "min-w-44" },
   { key: "box_cost", label: "Giá mua 1 hộp gồm VAT *", w: "min-w-28" },
   { key: "vat", label: "VAT % *", w: "min-w-16" },
   { key: "reg_no", label: "SĐK", w: "min-w-28" },
   { key: "rx", label: "Kê đơn", w: "min-w-14" },
 ];
 
-export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
+export function PharmacyImport({ skuCodes, onCreated }: { skuCodes: SkuCode[]; onCreated?: () => void }) {
   const [rows, setRows] = useState<Row[]>(() => [emptyRow(), emptyRow(), emptyRow()]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorError, setVendorError] = useState("");
@@ -110,6 +114,8 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
   const todo = live.filter((r) => !r._done).length;
   const done = live.length - todo;
   const waiting = problems.filter((p) => p.length > 0).length;
+  /** The rows holding the submit back, in words beside the button (the column is off to the right). */
+  const blockers = problems.flatMap((p, i) => (p.length && !isBlank(rows[i]) && !rows[i]._done ? [[i + 1, p.join(", ")] as const] : []));
 
   const edit = (i: number, patch: Partial<Row>) => { setStage("idle"); setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch, _error: undefined } : r))); };
   const pick = (i: number, it: DavItem) => { setStage("idle"); setRows((rs) => withCode(rs.map((r, j) => (j !== i ? r : { ...pickIntoRow(r, it), _error: undefined })), i)); };
@@ -161,6 +167,11 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
     setStage("busy");
     let list = rows;
     const order = list.map((r, i) => i).filter((i) => !isBlank(list[i]) && !list[i]._done);
+    const cat = { linked: 0, added: 0, names: 0, missed: 0 };
+    const tally = (c?: Catalogued) => {
+      if (!c || "error" in c) { cat.missed += 1; return; }
+      cat.linked += 1; cat.added += c.added ? 1 : 0; cat.names += c.names;
+    };
     try {
       for (const [n, i] of order.entries()) {
         const r = list[i];
@@ -168,15 +179,17 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
         const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
         let done = "", error = "";
         try {
-          const res = await getJson<{ product: { code: string } }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
+          const res = await getJson<{ product: { code: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
             code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
             manufacturer: r.company, country: r.country, prescription: r.rx,
+            catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form },
           }));
           done = res.product.code;
+          tally(res.catalog);
         } catch (e) {
-          const body = (e as { body?: { code?: string } }).body;
-          if ((e as { status?: number }).status === 409 && body?.code) done = body.code;   // already in KiotViet: keep its code
+          const body = (e as { body?: { code?: string; catalog?: Catalogued } }).body;
+          if ((e as { status?: number }).status === 409 && body?.code) { done = body.code; tally(body.catalog); }   // already in KiotViet: keep its code
           else error = e instanceof Error ? e.message : String(e);
         }
         list = list.map((x, j) => (j === i ? { ...x, code: done || x.code, _done: done || undefined, _error: error || undefined } : x));
@@ -188,9 +201,12 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
       const out = await getJson<{ name: string; csv: string }>("/api/pharmacy/imports",
         post("/api/pharmacy/imports", { rows: list.filter((r) => !isBlank(r)).map(strip) }));
       download(out.name, out.csv);
-      toast.success(`Đã tạo ${order.length} thuốc và tải ${out.name}`);
+      toast.success(`Đã tạo ${order.length} thuốc và tải ${out.name}`, {
+        description: `Danh mục: ${cat.linked} sản phẩm đã gắn thuốc (${cat.added} thuốc mới), ${cat.names} tên kê đơn đã gắn${cat.missed ? ` · ${cat.missed} chưa gắn được, xem Cần gắn thuốc` : ""}`,
+      });
       setRows([emptyRow(), emptyRow(), emptyRow()]);
       void loadBatches();
+      onCreated?.();   // the new drugs are in Danh mục now
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -240,7 +256,7 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
         <table className="w-full border-separate border-spacing-0 text-xs">
           <thead>
             <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500">
-              <th className="sticky left-0 bg-white" />
+              <th className="sticky left-0 z-10 bg-white" />
               <Group span={4} icon={Pill} label="Thuốc" hint="Gõ Tên thuốc rồi chọn từ DAV, hoặc dán từ Excel vào ô đầu (cột theo thứ tự bảng)" />
               <Group span={2} icon={Package} label="Hộp" hint="Ô vàng: DAV ghi nhiều loại hộp — chọn hộp nhà cung cấp bán" />
               <Group span={3} icon={ShoppingCart} label="Mua vào" hint="Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" />
@@ -249,8 +265,8 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               <th colSpan={2} />
             </tr>
             <tr className="text-left text-slate-600">
-              <th className="sticky left-0 bg-white px-1.5 py-1 font-medium">#</th>
-              {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium`}>{c.key === "name"
+              <th className="sticky left-0 z-10 w-12 min-w-12 bg-white px-1.5 py-1 font-medium">#</th>
+              {COLS.map((c) => <th key={c.key} className={`${c.w} px-1 py-1 font-medium ${c.key === "name" ? STICKY_NAME + " bg-white" : ""}`}>{c.key === "name"
                 ? <span className="flex items-center gap-1">{c.label}<span title="Dán được từ Excel vào ô này"><ClipboardPaste aria-hidden="true" className="size-3.5 text-slate-400" /><span className="sr-only">Dán được từ Excel</span></span></span>
                 : c.label}</th>)}
               <th className="min-w-24 px-1 py-1 text-right font-medium" title="Giá mua 1 hộp ÷ số đv / hộp ÷ (1 + VAT) — cột giá mua trong file ERP">Giá mua 1 đv trước VAT</th>
@@ -267,15 +283,18 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               const autoPerBox = perBox({ ...r, per_box: "" });
               const pending = packPending(packAll(r), r.packaging);
               const p = problems[i];
+              const bg = r._done ? "bg-emerald-50" : r._error ? "bg-red-50" : "bg-white";
               const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${i + 1}`}
                   onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "box_cost" || k === "per_box" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
                   {...extra} />
               );
               return (
-                <tr key={i} className={r._done ? "bg-emerald-50/60" : r._error ? "bg-red-50" : ""}>
-                  <td className="sticky left-0 bg-inherit px-1.5 text-slate-400">{i + 1}</td>
-                  <td className="px-0.5 py-0.5">
+                <tr key={i} className={bg}>
+                  <td className={`sticky left-0 z-10 w-12 min-w-12 px-1.5 ${bg}`}>
+                    <span className="flex items-center gap-1 text-slate-600">{i + 1}<RowMark r={r} p={p} /></span>
+                  </td>
+                  <td className={`px-0.5 py-0.5 ${STICKY_NAME} ${bg}`}>
                     <DrugNameBox compact className={cell} value={r.name} disabled={off} placeholder="Tên hoặc SĐK"
                       onChange={(v) => edit(i, { name: v })} onPick={(it) => pick(i, it)} onPaste={paste(i, "name")} />
                   </td>
@@ -346,8 +365,15 @@ export function PharmacyImport({ skuCodes }: { skuCodes: SkuCode[] }) {
               <Button type="button" size="sm" variant="ghost" onClick={() => setStage("idle")}>Huỷ</Button>
             </>
           ) : (
-            <Button type="button" size="sm" disabled={!ready} onClick={() => setStage("confirm")}
-              title={ready ? undefined : "Điền đủ các cột có dấu * ở mọi dòng — xem cột Tình trạng"}><Upload aria-hidden="true" /> {todo > 0 ? `Tạo ${todo} thuốc trên KiotViet + tải file ERP` : "Tạo trên KiotViet + tải file ERP"}</Button>
+            <>
+            {blockers.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-xs text-amber-800">
+                <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+                Dòng {blockers[0][0]}: {blockers[0][1]}{blockers.length > 1 ? ` · +${blockers.length - 1} dòng` : ""}
+              </span>
+            )}
+            <Button type="button" size="sm" disabled={!ready} onClick={() => setStage("confirm")}><Upload aria-hidden="true" /> {todo > 0 ? `Tạo ${todo} thuốc trên KiotViet + tải file ERP` : "Tạo trên KiotViet + tải file ERP"}</Button>
+            </>
           )}
         </div>
       </div>
@@ -383,4 +409,15 @@ function Group({ span, icon: Icon, label, hint, right }: { span: number; icon: L
 /** A row's state: icon + words, never colour alone. */
 function Status({ icon: Icon, tone, children }: { icon: LucideIcon; tone: string; children: React.ReactNode }) {
   return <span className={`flex items-start gap-1 ${tone}`}><Icon aria-hidden="true" className="mt-px size-3.5 shrink-0" /><span>{children}</span></span>;
+}
+
+/** The row's state as one icon beside its number, so it shows without scrolling to Tình trạng. */
+function RowMark({ r, p }: { r: Row; p: string[] }) {
+  const [Icon, tone, text] = r._done ? [CircleCheck, "text-emerald-700", `Đã tạo ${r._done}`]
+    : r._error ? [CircleX, "text-red-700", r._error]
+    : isBlank(r) ? [null, "", ""]
+    : p.length ? [TriangleAlert, "text-amber-700", p.join(", ")]
+    : [CircleCheck, "text-slate-500", "Sẵn sàng"];
+  if (!Icon) return null;
+  return <span title={text} className={tone}><Icon aria-hidden="true" className="size-3.5" /><span className="sr-only">{text}</span></span>;
 }

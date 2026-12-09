@@ -21,7 +21,7 @@ export const pct = (n: number) => `${(n * 100).toLocaleString("vi-VN", { maximum
 const digits = (s: string) => s.replace(/[^\d]/g, "");
 const grouped = (s: string) => (s ? Number(s).toLocaleString("vi-VN") : "");
 
-const field = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm tabular-nums outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
+const field = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm tabular-nums outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 
 /** The Nghị định 163 tiers, on hover or focus of the ⓘ (tap pins it on a phone). */
 function TierCard({ markup }: { markup: number | null }) {

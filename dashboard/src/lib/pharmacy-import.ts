@@ -24,6 +24,7 @@ export interface ImportRow {
   rx: boolean;           // thuốc kê đơn (KiotViet only)
   // Filled by a DAV pick, sent to KiotViet, not to the ERP file.
   ingredient: string; strength: string; company: string; country: string;
+  dosage_form: string;   // DAV's Dạng bào chế, for the Danh mục entry the batch makes
 }
 
 /** A row as kept in the browser or sent back: every field present. A draft from
@@ -35,7 +36,7 @@ export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r
 }
 export const emptyRow = (): ImportRow => ({
   name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: true,
-  ingredient: "", strength: "", company: "", country: "",
+  ingredient: "", strength: "", company: "", country: "", dosage_form: "",
 });
 
 /** A DAV pick in a row's "Tên thuốc". A DIFFERENT drug starts the row over (user,
@@ -52,7 +53,7 @@ export function pickIntoRow<R extends ImportRow>(row: R, it: DavItem): R {
     // the same drug keeps a Quy cách already there — a box picked, or one pasted from
     // the vendor's sheet; DAV's full text is kept beside it to pick from
     packaging: same && base.packaging.trim() ? base.packaging : it.packaging || base.packaging, pack_all: it.packaging,
-    ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country,
+    ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country, dosage_form: it.dosage_form,
   };
 }
 

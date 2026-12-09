@@ -49,7 +49,7 @@ const EMPTY: Draft = {
 };
 
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
-const input = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm outline-none focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
+const input = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 const vnd = (n: number) => `${Math.round(n).toLocaleString("vi-VN")}đ`;
 const copy = (text: string) => navigator.clipboard.writeText(text).then(() => toast.success(`Đã chép ${text}`), () => toast.error("Không chép được"));
 const fmtDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "—";
@@ -144,7 +144,7 @@ function KiotFields({ draft, code, price, exists }: { draft: Draft; code: string
         {fields.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-slate-500">{k}</dt>
-            <dd className={`min-w-0 break-words ${v ? "text-slate-900" : "text-slate-400"}`}>{v || "—"}{k === "Đơn vị tính" && v && v === sellingUnit(draft.packaging) ? <span className="text-slate-400"> (đoán từ quy cách)</span> : null}</dd>
+            <dd className={`min-w-0 break-words ${v ? "text-slate-900" : "text-slate-500"}`}>{v || "—"}{k === "Đơn vị tính" && v && v === sellingUnit(draft.packaging) ? <span className="text-slate-500"> (đoán từ quy cách)</span> : null}</dd>
             <dd>{v ? <Button type="button" size="xs" variant="ghost" aria-label={`Chép ${k}`} onClick={() => void copy(v)}><Copy aria-hidden="true" /></Button> : null}</dd>
           </div>
         ))}
@@ -352,12 +352,12 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
         <>
           {/* 1. Many new drugs at once: KiotViet + the ERP file. */}
           <section {...panel("nhap")}>
-            <PharmacyImport skuCodes={data.skuCodes} />
+            <PharmacyImport skuCodes={data.skuCodes} onCreated={() => void load()} />
           </section>
 
           {/* 2. One drug: the price, KiotViet, and our own catalogue. */}
           <section {...panel("mot")}>
-            <form id="add-drug" onSubmit={save} className="grid gap-4 lg:grid-cols-2 lg:items-start">
+            <form id="add-drug" onSubmit={save} onKeyDown={noEnterSubmit} className="grid gap-4 lg:grid-cols-2 lg:items-start">
               <Card icon={Pill} title="Thuốc" className="lg:col-start-1 lg:row-start-1">
                 {(draft.link_names.length > 0 || draft.link_skus.length > 0) && (
                   <div className="rounded-md bg-sky-50 px-2.5 py-2 text-xs text-sky-900">
@@ -499,10 +499,10 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
           <section {...panel("gan")}>
             <div className="flex flex-col gap-4">
               <section className="rounded-lg border border-slate-200 bg-white">
-                <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+                <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
                   <span className="flex items-center gap-2"><Stethoscope aria-hidden="true" className="size-4 text-sky-700" /> Tên kê đơn chưa gắn <span className="font-normal text-slate-500">({data.unmappedNames.length})</span>
                   <Hint text="Đến khi được gắn, các dòng kê đơn này bị tính là KHÔNG đáp ứng được." /></span>
-                </h3>
+                </h2>
                 {data.unmappedNames.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Không còn tên nào cần gắn.</p> : (
                   <ul className="divide-y divide-slate-100">
                     {data.unmappedNames.map((n) => {
@@ -529,10 +529,10 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
               </section>
 
               <section className="rounded-lg border border-slate-200 bg-white">
-                <h3 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+                <h2 className="border-b border-slate-200 px-3 py-2 text-sm font-semibold">
                   <span className="flex items-center gap-2"><Store aria-hidden="true" className="size-4 text-sky-700" /> Sản phẩm KiotViet chưa gắn <span className="font-normal text-slate-500">({data.unmappedSkus.length})</span>
                   <Hint text="Tồn kho của sản phẩm chưa gắn không được tính cho thuốc nào." /></span>
-                </h3>
+                </h2>
                 {data.unmappedSkus.length === 0 ? <p className="px-3 py-4 text-sm text-slate-600">Mọi sản phẩm đều đã gắn thuốc.</p> : (
                   <ul className="divide-y divide-slate-100">
                     {data.unmappedSkus.map((s) => {
@@ -608,10 +608,17 @@ export function Hint({ text }: { text: string }) {
 function Card({ icon: Icon, title, hint, className = "", children }: { icon: LucideIcon; title: string; hint?: string; className?: string; children: React.ReactNode }) {
   return (
     <section className={`rounded-lg border border-slate-200 bg-white ${className}`}>
-      <h3 className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 text-sm font-semibold">
+      <h2 className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 text-sm font-semibold">
         <Icon aria-hidden="true" className="size-4 text-sky-700" />{title}{hint && <Hint text={hint} />}
-      </h3>
+      </h2>
       <div className="flex flex-col gap-3 p-3">{children}</div>
     </section>
   );
+}
+
+/** Enter in a box of the one-drug form must not save it: the form spans the price and KiotViet
+ *  blocks too, and saving clears them. Only the "Lưu vào danh mục" button saves. */
+function noEnterSubmit(e: React.KeyboardEvent<HTMLFormElement>) {
+  const t = e.target as HTMLElement;
+  if (e.key === "Enter" && t instanceof HTMLInputElement && t.type !== "submit" && t.type !== "button") e.preventDefault();
 }
