@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Ban, BookmarkPlus, BookOpen, Building2, Info, Link2, Loader2, LogOut, PackagePlus, RefreshCw, Search, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, BookmarkPlus, BookOpen, Building2, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { LabcenterUser } from "@/components/labcenter-gate";
 import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, isCleanCode } from "@/lib/pharmacy-pricing";
 import { DavRefresh } from "@/components/pharmacy-dav-registry";
@@ -77,7 +76,7 @@ function DrugPicker({ drugs, onPick, busy, placeholder = "Gắn vào thuốc có
 
 /** Everything KiotViet's "Thêm hàng hóa" form asks for, each ready to copy, in the
  *  order the form shows them. Blank where we have nothing; nothing here is saved. */
-export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogout: () => void }) {
+export function PharmacyDrugs() {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busyKey, setBusyKey] = useState("");
@@ -172,9 +171,6 @@ export function PharmacyDrugs({ user, onLogout }: { user: LabcenterUser; onLogou
             <div className={tab === "nhap" ? "" : "hidden"}><DavRefresh /></div>
             <Button variant="outline" size="sm" onClick={() => void load()} title="Tải lại danh mục và danh sách cần gắn">
               <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
-            </Button>
-            <Button variant="outline" size="sm" onClick={onLogout} title={`Đăng xuất ${user.email}`}>
-              <span className="hidden max-w-40 truncate sm:inline">{user.name || user.email}</span><LogOut aria-hidden="true" /><span className="sr-only">Đăng xuất</span>
             </Button>
           </div>
         </div>
