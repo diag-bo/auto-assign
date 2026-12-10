@@ -153,6 +153,20 @@ function extractJwt(body: unknown): string | null {
   return m ? m[0] : null;
 }
 
+/** Why the last auto-login gave no token, so the error says it instead of "not set up". */
+let lastLoginProblem: string | null = null;
+
+/** KiotViet's own refusal text ("Tên đăng nhập hoặc mật khẩu không đúng"), never our body. */
+function kiotMessage(text: string, rawFallback = true): string {
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const status = j.ResponseStatus as Record<string, unknown> | undefined;
+    const msg = j.Message ?? j.message ?? status?.Message ?? j.error_description ?? j.error;
+    if (typeof msg === "string" && msg.trim()) return msg.trim().slice(0, 160);
+  } catch { /* not JSON */ }
+  return rawFallback ? text.replace(/\s+/g, " ").trim().slice(0, 160) : "không có token trong câu trả lời";
+}
+
 /** Log in with KIOTVIET_USERNAME/PASSWORD to mint a fresh session token.
  *
  *  This is the *internal web* login (api/account/login), NOT the SSO — the SSO has no
@@ -162,6 +176,7 @@ function extractJwt(body: unknown): string | null {
  *  The password is read from the environment only. It is never logged, never returned,
  *  and only leaves the server in this one request to KiotViet itself. */
 async function loginForSessionToken(): Promise<string | null> {
+  lastLoginProblem = null;
   const username = process.env.KIOTVIET_USERNAME?.trim();
   const password = process.env.KIOTVIET_PASSWORD;
   if (!username || !password) return null;
@@ -195,6 +210,7 @@ async function loginForSessionToken(): Promise<string | null> {
   const text = await res.text().catch(() => "");
   if (!res.ok) {
     console.error("[kiotviet] login failed", res.status, text.slice(0, 200));
+    lastLoginProblem = `KiotViet từ chối đăng nhập tự động (HTTP ${res.status}${text ? `: ${kiotMessage(text)}` : ""})`;
     return null;
   }
 
@@ -203,6 +219,7 @@ async function loginForSessionToken(): Promise<string | null> {
     parsed = JSON.parse(text);
   } catch {
     console.error("[kiotviet] login returned non-JSON");
+    lastLoginProblem = "KiotViet trả lời đăng nhập không đọc được";
     return null;
   }
 
@@ -213,6 +230,7 @@ async function loginForSessionToken(): Promise<string | null> {
       "[kiotviet] login ok but no JWT found; response keys:",
       Object.keys((parsed as Record<string, unknown>) ?? {}).join(",")
     );
+    lastLoginProblem = `KiotViet không cho đăng nhập tự động: ${kiotMessage(text, false)}`;
     return null;
   }
   return jwt;
@@ -415,6 +433,9 @@ async function withSession<T>(call: (token: string) => Promise<T>): Promise<T> {
     }
   }
 
+  // Username + password ARE set but the login gave no token: say what KiotViet said.
+  // Calling that "not set up" (until 2026-12-10) sent people looking for a missing setting.
+  if (lastLoginProblem) throw new KiotAuthError(lastLoginProblem);
   throw new KiotAuthError(
     "Chưa cấu hình KiotViet: cần KIOTVIET_USERNAME/PASSWORD hoặc KIOTVIET_SESSION_TOKEN."
   );
