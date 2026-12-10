@@ -6,23 +6,23 @@
  * from their Cartrack route and takes the Cartrack app's last position; the page
  * asks the phone for nothing. Tapping again on the same leg updates that report.
  *
- * The TRAFFIC PICTURE is the driver's own screenshot of Google Maps (user,
- * 2026-12-10), and the flow is SCREENSHOT FIRST so it is one tap (user: "more
- * seamless"): a driver stuck in traffic usually has Google Maps open already, takes
- * the screenshot, opens this page and taps the one big button. It opens the photo
- * picker straight away (a page cannot read the gallery or capture another app by
- * itself); picking the screenshot sends the report AND the photo. "Báo không kèm
- * ảnh" reports without one; "Mở Google Maps" is there for a driver who has not got
- * it open. Photos are shrunk here like Cập nhật công's proof and uploaded to Cartrack
- * by the server. Free: no map API is called.
+ * The flow is TAP FIRST, then GUIDED (user, 2026-12-10: "they need to click through
+ * app first so that we can see their routes as well as some guideline to tell them
+ * what to do next"). The tap records the leg and shows the driver their route (last
+ * place → next stop → the stops after it), then three numbered steps: 1. open Google
+ * Maps to the next stop (live traffic on the route), 2. take a screenshot, 3. come
+ * back and send it. The step in hand is highlighted and the done ones ticked. The
+ * TRAFFIC PICTURE is the driver's own screenshot (a page cannot capture another app
+ * or read the gallery by itself). Photos are shrunk here like Cập nhật công's proof
+ * and uploaded to Cartrack by the server. Free: no map API is called.
  *
- * Today's last report is kept in localStorage, so a driver who goes off to Google
- * Maps and comes back to a reloaded page can still add a photo to it.
+ * Today's last report (and whether Maps was opened) is kept in localStorage, so a
+ * driver who goes off to Google Maps and comes back to a reloaded page lands on step 3.
  *
  * `big` is the stand-alone page (/cham-cong/ket-xe, pinned in Zalo).
  */
 import { useEffect, useState } from "react";
-import { TrafficCone, Loader2, CheckCircle2, AlertCircle, MapPin, ArrowRight, Smartphone, Pencil, Navigation, Camera, ImagePlus } from "lucide-react";
+import { TrafficCone, Loader2, CheckCircle2, AlertCircle, Smartphone, Pencil, Navigation, Camera, ImagePlus, Flag, CircleDot, Circle, ShieldAlert } from "lucide-react";
 import { shrink } from "@/components/correction-form";
 import { MAX_PHOTOS, MAX_PHOTOS_PER_UPLOAD } from "@/lib/traffic-report";
 import { placeName } from "@/lib/display-names";
@@ -41,7 +41,7 @@ interface Result {
   position_age_min: number | null;
 }
 
-/** Google Maps with the live-traffic layer, around wherever the phone is. */
+/** Google Maps with the live-traffic layer, when the next stop has no coordinates. */
 const TRAFFIC_MAP = "https://www.google.com/maps/@?api=1&map_action=map&layer=traffic";
 const LS_KEY = "traffic-report:last";
 const vnToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
@@ -74,6 +74,7 @@ async function putPhotos(reportId: number, files: File[]): Promise<{ ok: true; p
 export function TrafficReportButton({ big = false, onExpired }: { big?: boolean; onExpired?: () => void }) {
   const [busy, setBusy] = useState<null | "report" | "photo">(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [mapsOpened, setMapsOpened] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [photoMsg, setPhotoMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -82,23 +83,28 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(LS_KEY) ?? "null");
-      if (saved?.date === vnToday() && saved.result?.id) setResult(saved.result as Result);
+      if (saved?.date === vnToday() && saved.result?.id) {
+        setResult(saved.result as Result);
+        setMapsOpened(!!saved.maps);
+      }
     } catch { /* ignore */ }
   }, []);
-  const keep = (r: Result) => {
-    setResult(r);
-    try { localStorage.setItem(LS_KEY, JSON.stringify({ date: vnToday(), result: r })); } catch { /* ignore */ }
+  const save = (r: Result, maps: boolean) => {
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ date: vnToday(), result: r, maps })); } catch { /* ignore */ }
   };
+  const keep = (r: Result, maps = mapsOpened) => { setResult(r); save(r, maps); };
 
-  /** Report (or update today's report on this leg), then attach any photos picked. */
-  async function report(files: File[], toStopId?: number) {
+  /** Report (or update today's report on this leg). A new leg starts the steps again. */
+  async function report(toStopId?: number) {
     setBusy("report"); setError(null); setPhotoMsg(null);
     try {
       const r = await postReport(toStopId);
       if (!r.ok) { setError(r.error); if (r.expired) onExpired?.(); return; }
-      keep(r.data);
+      const sameLeg = result?.id === r.data.id;
+      const maps = sameLeg && toStopId == null ? mapsOpened : false;
+      setMapsOpened(maps);
+      keep(r.data, maps);
       setPicking(false);
-      if (files.length) await attach(r.data, files);
     } catch {
       setError("Không kết nối được máy chủ, vui lòng thử lại.");
     } finally {
@@ -112,15 +118,14 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
     try {
       const p = await putPhotos(to.id, files);
       if (!p.ok) {
-        // The report itself is saved; only the photo needs another go.
-        setPhotoMsg({ ok: false, text: `Đã ghi kẹt xe, nhưng ảnh chưa gửi được: ${p.error}` });
+        setPhotoMsg({ ok: false, text: `Ảnh chưa gửi được: ${p.error}` });
         if (p.expired) onExpired?.();
         return;
       }
       keep({ ...to, photos: p.photos });
       setPhotoMsg({ ok: true, text: `Đã gửi ${files.length} ảnh.` });
     } catch {
-      setPhotoMsg({ ok: false, text: "Đã ghi kẹt xe, nhưng không đọc hoặc gửi được ảnh. Bấm Thêm ảnh để thử lại." });
+      setPhotoMsg({ ok: false, text: "Không đọc hoặc gửi được ảnh, vui lòng thử lại." });
     } finally {
       setBusy(null);
     }
@@ -131,29 +136,24 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
     e.target.value = "";
     if (files.length) fn(files);
   };
-  const full = (result?.photos ?? 0) >= MAX_PHOTOS;
+  const openMaps = () => { setMapsOpened(true); if (result) save(result, true); };
+
+  const photos = result?.photos ?? 0;
+  const full = photos >= MAX_PHOTOS;
+  // Which step is in hand: 1 open Maps, 2 screenshot, 3 send, 4 done.
+  const step = !result ? 0 : photos > 0 ? 4 : mapsOpened ? 3 : 1;
+  const txt = big ? "text-base" : "text-sm";
 
   return (
     <div className="space-y-2">
-      {/* The one button: opens the photo picker, and picking sends report + photo. */}
-      <label
-        className={`w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 text-white font-semibold transition-colors focus-within:ring-2 focus-within:ring-amber-500 focus-within:ring-offset-2 ${
-          busy ? "opacity-60" : "hover:bg-amber-600 active:bg-amber-700 cursor-pointer"} ${big ? "py-10 text-2xl" : "py-2.5 text-sm"}`}
+      <button
+        onClick={() => void report()}
+        disabled={!!busy}
+        className={`w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 text-white font-semibold transition-colors hover:bg-amber-600 active:bg-amber-700 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 ${big ? "py-10 text-2xl" : "py-2.5 text-sm"}`}
       >
-        {busy ? <Loader2 size={big ? 32 : 18} className="animate-spin" /> : <TrafficCone size={big ? 36 : 18} />}
-        {busy === "report" ? "Đang ghi…" : busy === "photo" ? "Đang gửi ảnh…" : "Báo kẹt xe + gửi ảnh"}
-        {!busy && <Camera size={big ? 28 : 16} aria-hidden="true" />}
-        <input type="file" accept="image/*" multiple className="sr-only" disabled={!!busy}
-          aria-label="Báo kẹt xe và chọn ảnh chụp màn hình Google Maps" onChange={pick((f) => void report(f))} />
-      </label>
-      <div className={`flex items-center justify-between gap-2 ${big ? "text-sm" : "text-xs"}`}>
-        <a href={TRAFFIC_MAP} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-          <Navigation size={big ? 16 : 12} aria-hidden="true" /> Chưa chụp? Mở Google Maps
-        </a>
-        <button onClick={() => void report([])} disabled={!!busy} className="text-gray-500 underline hover:text-gray-700 disabled:opacity-50">
-          Báo không kèm ảnh
-        </button>
-      </div>
+        {busy === "report" ? <Loader2 size={big ? 32 : 18} className="animate-spin" /> : <TrafficCone size={big ? 36 : 18} />}
+        {busy === "report" ? "Đang ghi…" : result ? "Báo kẹt xe lại" : "Báo kẹt xe"}
+      </button>
 
       {error && (
         <div role="alert" className="flex items-start gap-2 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">
@@ -163,49 +163,89 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
       )}
 
       {result && !error && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-gray-800 space-y-1.5">
+        <div className={`rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 ${txt} text-gray-800 space-y-2.5`}>
           <p className="flex items-center gap-1.5 font-semibold text-amber-800">
             <CheckCircle2 size={16} className="shrink-0" />
             Đã ghi kẹt xe lúc {result.first_at}
             {result.taps > 1 ? ` · ${result.taps} lần` : ""}
-            {result.photos > 0 ? ` · ${result.photos} ảnh` : ""}
+            {photos > 0 ? ` · ${photos} ảnh` : ""}
           </p>
-          <p className="flex items-center gap-1.5 flex-wrap">
-            <MapPin size={14} className="shrink-0 text-gray-500" aria-label="Chặng" />
-            <span>{result.from ? placeName(result.from.name) : "Đầu ca"}</span>
-            <ArrowRight size={14} className="shrink-0 text-gray-400" aria-hidden="true" />
-            <span className="font-medium">{placeName(result.to.name)}</span>
-            {result.ahead.length > 0 && (
-              <button onClick={() => setPicking((v) => !v)} className="ml-auto inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">
-                <Pencil size={12} aria-hidden="true" /> Sai điểm đến?
-              </button>
-            )}
-          </p>
-          {picking && (
-            <ul className="rounded-md border border-gray-200 bg-white divide-y divide-gray-100">
-              {result.ahead.map((a) => (
-                <li key={a.stop_id}>
-                  <button onClick={() => void report([], a.stop_id)} disabled={!!busy} className="w-full text-left px-3 py-2 hover:bg-blue-50 disabled:opacity-50">
-                    {placeName(a.name)}
-                  </button>
+
+          {/* The route as we read it: where they were, where they are heading, what is after. */}
+          <div className="rounded-md bg-white border border-amber-100 px-2.5 py-2">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold text-gray-500 uppercase">Lộ trình của bạn</span>
+              {result.ahead.length > 0 && (
+                <button onClick={() => setPicking((v) => !v)} className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">
+                  <Pencil size={12} aria-hidden="true" /> Sai điểm đến?
+                </button>
+              )}
+            </div>
+            <ol className="space-y-1">
+              <li className="flex items-center gap-2 text-gray-500">
+                <CheckCircle2 size={14} className="shrink-0 text-green-600" aria-label="Đã đến" />
+                {result.from ? placeName(result.from.name) : "Đầu ca"}
+              </li>
+              <li className="flex items-center gap-2 font-semibold text-amber-900">
+                <TrafficCone size={14} className="shrink-0 text-amber-600" aria-label="Đang kẹt trên chặng này" />
+                <span>Đang tới: {placeName(result.to.name)}</span>
+              </li>
+              {!picking && result.ahead.slice(0, 3).map((a) => (
+                <li key={a.stop_id} className="flex items-center gap-2 text-gray-400">
+                  <Flag size={14} className="shrink-0" aria-label="Điểm sau" />
+                  {placeName(a.name)}
                 </li>
               ))}
-            </ul>
-          )}
-          {photoMsg && <p role="status" className={`text-xs ${photoMsg.ok ? "text-green-700" : "text-red-600"}`}>{photoMsg.text}</p>}
-          <div className="flex items-center gap-3 flex-wrap text-xs">
-            {!full && (
-              <label className={`inline-flex items-center gap-1 font-semibold text-blue-700 ${busy ? "opacity-50" : "cursor-pointer hover:underline"}`}>
-                <ImagePlus size={14} aria-hidden="true" /> Thêm ảnh
-                <input type="file" accept="image/*" multiple className="sr-only" disabled={!!busy} onChange={pick((f) => void attach(result, f))} />
-              </label>
-            )}
-            {result.phone_maps_link && (
-              <a href={result.phone_maps_link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-                <Navigation size={12} aria-hidden="true" /> Google Maps tới {placeName(result.to.name)}
-              </a>
+            </ol>
+            {picking && (
+              <ul className="mt-1.5 rounded-md border border-gray-200 bg-white divide-y divide-gray-100">
+                <li className="px-3 py-1.5 text-xs text-gray-500">Bạn đang tới điểm nào?</li>
+                {result.ahead.map((a) => (
+                  <li key={a.stop_id}>
+                    <button onClick={() => void report(a.stop_id)} disabled={!!busy} className="w-full text-left px-3 py-2 hover:bg-blue-50 disabled:opacity-50">
+                      {placeName(a.name)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
+
+          {/* What to do next. */}
+          <ol className="space-y-2">
+            <Step n={1} state={step > 1 ? "done" : "now"} title="Mở Google Maps xem đường tới điểm đến">
+              <a href={result.phone_maps_link ?? TRAFFIC_MAP} target="_blank" rel="noopener noreferrer" onClick={openMaps}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-white font-semibold hover:bg-blue-700">
+                <Navigation size={14} aria-hidden="true" /> Mở Google Maps
+              </a>
+            </Step>
+            <Step n={2} state={step > 3 ? "done" : step === 3 ? "now" : "todo"} title="Chụp màn hình khi thấy đoạn đường đỏ (kẹt)">
+              <p className="text-xs text-gray-600 mt-0.5">Android: giữ nút nguồn + giảm âm lượng. iPhone: nút nguồn + tăng âm lượng.</p>
+            </Step>
+            <Step n={3} state={step > 3 ? "done" : step === 3 ? "now" : "todo"} title="Quay lại đây, gửi ảnh vừa chụp">
+              {!full && (
+                <label className={`mt-1 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold ${
+                  step >= 3 ? "bg-amber-500 text-white hover:bg-amber-600" : "border border-amber-300 text-amber-800 bg-white"} ${busy ? "opacity-60" : "cursor-pointer"}`}>
+                  {busy === "photo" ? <Loader2 size={14} className="animate-spin" /> : photos > 0 ? <ImagePlus size={14} aria-hidden="true" /> : <Camera size={14} aria-hidden="true" />}
+                  {busy === "photo" ? "Đang gửi ảnh…" : photos > 0 ? "Thêm ảnh" : "Gửi ảnh chụp"}
+                  <input type="file" accept="image/*" multiple className="sr-only" disabled={!!busy} onChange={pick((f) => void attach(result, f))} />
+                </label>
+              )}
+              {photoMsg && <p role="status" className={`text-xs mt-1 ${photoMsg.ok ? "text-green-700" : "text-red-600"}`}>{photoMsg.text}</p>}
+            </Step>
+          </ol>
+
+          {step === 4 && (
+            <p className="flex items-start gap-1.5 text-green-800 font-medium">
+              <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+              Xong. Điều phối đã thấy báo cáo và ảnh. Tiếp tục chạy tới {placeName(result.to.name)}; còn kẹt lâu thì bấm báo lại.
+            </p>
+          )}
+          <p className="flex items-start gap-1.5 text-xs text-gray-600">
+            <ShieldAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+            Chỉ thao tác điện thoại khi xe đã dừng hẳn.
+          </p>
+
           {result.position !== "fresh" && (
             <div className="flex items-start gap-1.5 text-xs text-gray-600">
               <Smartphone size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -219,5 +259,19 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
         </div>
       )}
     </div>
+  );
+}
+
+function Step({ n, state, title, children }: { n: number; state: "done" | "now" | "todo"; title: string; children?: React.ReactNode }) {
+  const Icon = state === "done" ? CheckCircle2 : state === "now" ? CircleDot : Circle;
+  return (
+    <li className={`flex items-start gap-2 rounded-md px-2 py-1.5 ${state === "now" ? "bg-white ring-1 ring-amber-300" : ""}`}>
+      <Icon size={18} className={`mt-0.5 shrink-0 ${state === "done" ? "text-green-600" : state === "now" ? "text-amber-600" : "text-gray-300"}`}
+        aria-label={state === "done" ? "Đã xong" : state === "now" ? "Bước hiện tại" : "Chưa làm"} />
+      <div className="min-w-0">
+        <p className={`font-semibold ${state === "todo" ? "text-gray-400" : state === "done" ? "text-gray-500" : "text-gray-900"}`}>{n}. {title}</p>
+        {children}
+      </div>
+    </li>
   );
 }
