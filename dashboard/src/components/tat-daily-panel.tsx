@@ -205,7 +205,7 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
           <th className="font-semibold px-2 py-1.5 text-right">Giờ</th>
           <th className="font-semibold px-2 py-1.5 text-right">Km</th>
           <th className="font-semibold px-2 py-1.5 text-right" title="Thời gian được chấm: từ lúc rời điểm trước (hoặc lúc chuyến kế tiếp có, nếu muộn hơn) đến lúc tới">Thực tế</th>
-          <th className="font-semibold px-2 py-1.5 text-right" title="Số cao hơn giữa quy tắc km (km làm tròn lên × 4 phút) và thời gian bản đồ ước tính">Mục tiêu</th>
+          <th className="font-semibold px-2 py-1.5 text-right" title="Số cao hơn giữa quy tắc km (km làm tròn lên × 4 phút) và thời gian bản đồ ước tính, cộng thêm 10 phút">Mục tiêu</th>
           <th className="font-semibold px-2 py-1.5 text-right">Kết quả</th>
         </tr>
       </thead>
@@ -234,7 +234,7 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
               )}
             </td>
             <td className="px-2 py-1.5 text-right text-slate-600 whitespace-nowrap"
-                title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}'`}>
+                title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 10'`}>
               {l.benchmark_mins == null ? "—" : `${l.benchmark_mins}'`}
             </td>
             <td className="px-2 py-1.5 text-right whitespace-nowrap"><Verdict l={l} /></td>

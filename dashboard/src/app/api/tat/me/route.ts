@@ -24,7 +24,7 @@ import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { masterDriverNames } from "@/lib/master-store";
 import {
-  summarize, summarizeLegs, MINS_PER_KM, type TatRollupRow, type TatSummary, type TatLeg,
+  summarize, summarizeLegs, MINS_PER_KM, LEG_BUFFER_MINS, type TatRollupRow, type TatSummary, type TatLeg,
 } from "@/lib/tat";
 import { archiveDay } from "@/lib/tat-archive";
 import { vnDate, addDays } from "@/lib/time";
@@ -286,6 +286,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       driver_name: names.get(driverId) || session.driver_name,
       mins_per_km: MINS_PER_KM,
+      buffer_mins: LEG_BUFFER_MINS,
       updated_at: archivedAt ? new Date(archivedAt).toISOString() : null,
       refreshing: missing,
       // Named `latest`, not `today`, because it is not today — a field that lied
@@ -307,6 +308,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       driver_name: session.driver_name,
       mins_per_km: MINS_PER_KM,
+      buffer_mins: LEG_BUFFER_MINS,
       degraded: "Không tải được báo cáo. Vui lòng thử lại sau.",
       updated_at: null,
       refreshing: false,
