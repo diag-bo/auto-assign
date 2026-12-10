@@ -14,6 +14,12 @@
  * Caveat the screens repeat: a Google Maps link opened later shows the traffic THEN,
  * not at the tap. The evidence is the tap time, where the driver stood, and the
  * leg's own TAT.
+ *
+ * The TRAFFIC PICTURE is the driver's own (user, 2026-12-10): after the tap the page
+ * opens Google Maps on their phone, directions to the stop they are heading for, which
+ * shows live traffic on the route for free; they screenshot it and attach it. The
+ * file goes to Cartrack as a public proof link (lib/cartrack-files.ts, the Cập nhật
+ * công carrier) — no storage bill, nothing through a paid API.
  */
 import { isChamCong } from "./job-filters";
 import type { TimelineStop } from "./types";
@@ -111,6 +117,36 @@ export function mapsLink(from: Pt, to: Pt, driver?: Pt): string | null {
   return `https://www.google.com/maps/dir/?${q.toString()}`;
 }
 
+/** Google Maps on the DRIVER's phone: directions from where they are now (no origin
+ *  = the phone's own location) to the stop they are heading for. Google colours the
+ *  route by live traffic, which is what the driver screenshots. */
+export function phoneMapsLink(to: Pt): string | null {
+  if (!ok(to)) return null;
+  return `https://www.google.com/maps/dir/?${new URLSearchParams({ api: "1", destination: ll(to), travelmode: "driving" }).toString()}`;
+}
+
+/** Screenshots on one report, all taps together, and per upload. */
+export const MAX_PHOTOS = 6;
+export const MAX_PHOTOS_PER_UPLOAD = 3;
+const MAX_PHOTO_BYTES = 3_000_000;
+const PHOTO_DATA_URL = /^data:image\/(png|jpe?g|webp|heic);base64,[A-Za-z0-9+/=]+$/;
+
+/** The screenshots a driver sends, or why not. Same limits as Cập nhật công's proof. */
+export function checkPhotos(files: unknown, already: number): string | null {
+  const list = Array.isArray(files) ? files : [];
+  if (list.length === 0) return "Chọn ảnh chụp màn hình.";
+  if (list.length > MAX_PHOTOS_PER_UPLOAD) return `Tối đa ${MAX_PHOTOS_PER_UPLOAD} ảnh mỗi lần.`;
+  if (already + list.length > MAX_PHOTOS) return `Mỗi lần báo kẹt xe giữ tối đa ${MAX_PHOTOS} ảnh.`;
+  let bytes = 0;
+  for (const f of list) {
+    const { name, dataUrl } = (f ?? {}) as { name?: unknown; dataUrl?: unknown };
+    if (typeof name !== "string" || name.length > 120 || typeof dataUrl !== "string" || !PHOTO_DATA_URL.test(dataUrl)) return "Chỉ nhận ảnh.";
+    bytes += Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
+  }
+  if (bytes > MAX_PHOTO_BYTES) return "Ảnh quá lớn — tối đa 3 MB mỗi lần.";
+  return null;
+}
+
 export interface TrafficReport {
   id: number;
   driver_id: string;
@@ -129,6 +165,7 @@ export interface TrafficReport {
   driver_lat: number | null;
   driver_lon: number | null;
   position_age_s: number | null;
+  photo_urls: string[];
 }
 
 export interface LegForMatch {

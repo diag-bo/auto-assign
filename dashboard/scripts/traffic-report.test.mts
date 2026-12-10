@@ -5,7 +5,7 @@
  *   npx tsx scripts/traffic-report.test.mts
  */
 import assert from "node:assert/strict";
-const { currentLeg, mapsLink, matchLeg } = await import("../src/lib/traffic-report.ts");
+const { currentLeg, mapsLink, matchLeg, phoneMapsLink, checkPhotos } = await import("../src/lib/traffic-report.ts");
 
 let n = 0;
 const stop = (o: Record<string, unknown>) => ({
@@ -91,6 +91,26 @@ const stop = (o: Record<string, unknown>) => ({
   assert.equal(matchLeg(at("09:30:00"), legs), null, "a leg with no departure is never matched");
   assert.equal(matchLeg(at("12:00:00"), legs), null);
   assert.equal(matchLeg({ reported_at: "junk", to_job_id: null }, legs), null);
+}
+
+// 7. Google Maps on the driver's phone: no origin (= where the phone is), the stop as destination.
+{
+  const url = phoneMapsLink({ lat: 10.3, lon: 106.4 })!;
+  assert.ok(url.startsWith("https://www.google.com/maps/dir/?api=1"));
+  assert.ok(url.includes("destination=10.300000%2C106.400000"));
+  assert.ok(!url.includes("origin="), "Google Maps starts from the phone's own location");
+  assert.equal(phoneMapsLink({ lat: null, lon: null }), null);
+}
+
+// 8. Screenshots: images only, ≤3 a send, ≤6 a report, ≤3 MB a send.
+{
+  const img = { name: "a.jpg", dataUrl: "data:image/jpeg;base64,AAAA" };
+  assert.equal(checkPhotos([img], 0), null);
+  assert.ok(checkPhotos([], 0));
+  assert.ok(checkPhotos([img, img, img, img], 0), "4 at once");
+  assert.ok(checkPhotos([img, img], 5), "past 6 on the report");
+  assert.ok(checkPhotos([{ name: "a.pdf", dataUrl: "data:application/pdf;base64,AAAA" }], 0), "not a picture");
+  assert.ok(checkPhotos([{ name: "a.jpg", dataUrl: "data:image/jpeg;base64," + "A".repeat(4_100_000) }], 0), "too big");
 }
 
 console.log("traffic-report: ok");

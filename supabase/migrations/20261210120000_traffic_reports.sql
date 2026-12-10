@@ -4,7 +4,8 @@
 -- (from_key = from_stop_id, 0 before the first stop), and a repeat tap on the same leg
 -- updates the row (taps + 1, newest position). Coordinates are stored so the map can
 -- be drawn when someone looks, from OpenStreetMap / a Google Maps link — no billed
--- map request per tap. Written and read only by the server (service role).
+-- map request per tap. The traffic picture itself is the driver's own screenshot of
+-- Google Maps on their phone (photo_urls). Written and read only by the server (service role).
 create table if not exists public.traffic_reports (
   id                bigint generated always as identity primary key,
   report_date       date not null,
@@ -28,6 +29,9 @@ create table if not exists public.traffic_reports (
   driver_lat        double precision,                    -- Cartrack app's last fix at the tap
   driver_lon        double precision,
   position_age_s    integer,                             -- how old that fix was
+  -- Screenshots the driver took of Google Maps on their own phone (live traffic),
+  -- stored as public Cartrack proof links (lib/cartrack-files.ts). At most 6.
+  photo_urls        text[] not null default '{}',
   created_at        timestamptz not null default now()
 );
 create unique index if not exists traffic_reports_leg_idx

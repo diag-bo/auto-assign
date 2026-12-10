@@ -20,13 +20,14 @@
  *
  * Báo kẹt xe: the day's driver traffic reports come in the same response, each with
  * the leg it fell on. They are listed in their own table (the leg's verdict beside
- * each, a map on click), counted beside the driver's name, and marked on the leg.
+ * each, the driver's own Google Maps screenshots and a map on click), counted beside
+ * the driver's name, and marked on the leg.
  * The map is OpenStreetMap drawn from the stored coordinates, and the Google Maps
  * link is a plain Maps URL: neither bills a request.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink } from "lucide-react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink, Camera, ImageOff } from "lucide-react";
 import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
@@ -279,6 +280,20 @@ function TrafficVerdict({ leg }: { leg: LegVerdict | null }) {
   return <span className="font-semibold text-red-600">Trễ{over != null ? ` ${over}'` : ""}</span>;
 }
 
+/** A driver's screenshot of Google Maps, opening full size in a new tab. */
+function Shot({ url, n }: { url: string; n: number }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <a href={url} target="_blank" rel="noreferrer" title={`Mở ảnh ${n} (tab mới)`}
+      className="block h-40 w-24 shrink-0 rounded-md border border-slate-300 overflow-hidden bg-white hover:border-blue-500">
+      {broken
+        ? <span className="size-full grid place-items-center text-slate-500 text-[11px]"><ImageOff className="size-4" />Ảnh {n}</span>
+        // eslint-disable-next-line @next/next/no-img-element
+        : <img src={url} alt={`Ảnh Google Maps tài xế chụp ${n}`} loading="lazy" className="size-full object-cover object-top" onError={() => setBroken(true)} />}
+    </a>
+  );
+}
+
 const pt = (lat: number | null, lon: number | null, label: string) => (lat != null && lon != null ? { lat, lon, label } : null);
 
 /** Hiệu suất → Theo ngày → "Báo kẹt xe": every report of the day against its leg. */
@@ -309,7 +324,8 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
             {rows.map((r) => {
               const isOpen = open === r.id;
               const link = mapsLink({ lat: r.from_lat, lon: r.from_lon }, { lat: r.to_lat, lon: r.to_lon }, { lat: r.driver_lat, lon: r.driver_lon });
-              const hasMap = r.driver_lat != null || r.from_lat != null || r.to_lat != null;
+              const shots = r.photo_urls ?? [];
+              const hasMap = shots.length > 0 || r.driver_lat != null || r.from_lat != null || r.to_lat != null;
               return (
                 <Fragment key={r.id}>
                   <tr className={r.leg?.on_time === false ? "bg-red-50/60" : undefined}>
@@ -329,7 +345,8 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
                       {hasMap && (
                         <button onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen} title="Xem vị trí lúc báo trên bản đồ"
                           className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${isOpen ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-                          <MapIcon className="size-3.5" aria-hidden="true" /> Xem
+                          {shots.length > 0 ? <Camera className="size-3.5" aria-hidden="true" /> : <MapIcon className="size-3.5" aria-hidden="true" />}
+                          Xem{shots.length > 0 ? ` · ${shots.length} ảnh` : ""}
                         </button>
                       )}
                       {link && (
@@ -342,6 +359,11 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
                   </tr>
                   {isOpen && (
                     <tr><td colSpan={5} className="bg-slate-50 px-3 py-2 space-y-1">
+                      {shots.length > 0 && (
+                        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Ảnh Google Maps tài xế chụp">
+                          {shots.map((u, i) => <Shot key={u} url={u} n={i + 1} />)}
+                        </div>
+                      )}
                       <TrafficMap
                         from={pt(r.from_lat, r.from_lon, place(r.from_name) || "Điểm trước")}
                         to={pt(r.to_lat, r.to_lon, place(r.to_name) || "Điểm tới")}
