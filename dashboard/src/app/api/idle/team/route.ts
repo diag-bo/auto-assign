@@ -8,6 +8,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
+import { proxyKind } from "@/lib/proxy-drivers";
 import { masterDriverNames } from "@/lib/master-store";
 import { idleDay, type IdleLeg, type IdleDay } from "@/lib/idle";
 import { mergeWindows, type ShiftWindow } from "@/lib/pay";
@@ -63,6 +64,8 @@ export async function GET(req: NextRequest) {
 
     const days = new Map<string, typeof legs>();
     for (const l of legs) {
+      // Proxy accounts (Grab 3PL, queue, …) are not people.
+      if (proxyKind(l.driver_name, l.driver_id) != null) continue;
       const k = `${l.driver_id}|${l.trip_date}`;
       (days.get(k) ?? days.set(k, []).get(k)!).push(l);
     }
