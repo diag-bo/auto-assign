@@ -591,6 +591,7 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
 }) {
   const [fix, setFix] = useState("");
   const [saving, setSaving] = useState(false);
+  const [adding, setAdding] = useState<{ name: string; code: string } | null>(null);
   const v = vendors.find((x) => x.id === value) ?? null;
   const small = cell.replace("w-full", "");
   const sorted = [...vendors].sort((a, b) => a.name.localeCompare(b.name, "vi"));
@@ -607,15 +608,42 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
     toast.success(`Đã lưu mã của ${v.name}`);
   });
 
+  // a new vendor straight from the picker's last option (user, 2026-12-10); the full
+  // record (Zalo, documents) is on the Nhà cung cấp tab
+  const addVendor = () => run(async () => {
+    if (!adding) return;
+    const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", post("/api/pharmacy/vendors", { name: adding.name, code: adding.code || undefined }));
+    await onChanged();
+    onChange(vendor.id);
+    setAdding(null);
+    toast.success(`Đã thêm ${vendor.name}`);
+  });
+
+  if (adding) return (
+    <form className="flex flex-wrap items-center gap-1.5 text-xs" onSubmit={(e) => { e.preventDefault(); void addVendor(); }}>
+      <Building2 aria-hidden="true" className="size-4 text-sky-700" />
+      <input autoFocus className={`${small} w-80`} value={adding.name} placeholder="Tên công ty" aria-label="Tên nhà cung cấp mới"
+        onChange={(e) => setAdding({ ...adding, name: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") setAdding(null); }} />
+      <input className={`${small} w-28`} value={adding.code} placeholder="Mã V001234" aria-label="Mã nhà cung cấp mới"
+        onChange={(e) => setAdding({ ...adding, code: e.target.value.toUpperCase().trim() })} onKeyDown={(e) => { if (e.key === "Escape") setAdding(null); }} />
+      <Button type="submit" size="xs" disabled={saving || adding.name.trim().length < 3}>{saving ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <Plus aria-hidden="true" />}Thêm</Button>
+      <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(null)}>Huỷ</Button>
+    </form>
+  );
+
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <Building2 aria-hidden="true" className="size-4 text-sky-700" />
       <select className={`${small} w-96 font-semibold ${v ? "" : "border-amber-400 bg-amber-50"}`} value={value ?? ""} disabled={disabled}
-        aria-label="Nhà cung cấp của nhóm" onChange={(e) => { setFix(""); onChange(Number(e.target.value) || null); }}>
+        aria-label="Nhà cung cấp của nhóm" onChange={(e) => {
+          if (e.target.value === "new") { setAdding({ name: "", code: "" }); return; }
+          setFix(""); onChange(Number(e.target.value) || null);
+        }}>
         <option value="">— chọn nhà cung cấp —</option>
         {sorted.map((x) => (
           <option key={x.id} value={x.id}>{x.name}{x.code ? ` · ${x.code}` : " · chưa có mã"}{taken.includes(x.id) ? " (gộp vào nhóm đã có)" : ""}</option>
         ))}
+        <option value="new">+ Thêm nhà cung cấp mới…</option>
       </select>
       {v && !v.code && (
         <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void saveCode(); }}>

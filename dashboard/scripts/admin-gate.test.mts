@@ -18,6 +18,10 @@ const { signSalesSession, verifySalesSession } = await import("../src/lib/sales-
 // Public by design or guarded on their own (CRON_SECRET, nv_session, sales_session,
 // signed links, webhooks), or shared with /qr, /psc-tinh, /ao, /sales, the driver app.
 const OPEN = new Set([
+  // /pharmacy has no login (user, 2026-12-10)
+  "/api/pharmacy/dav", "/api/pharmacy/dav-registry", "/api/pharmacy/dav-registry/refresh", "/api/pharmacy/drugs",
+  "/api/pharmacy/imports", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
+  "/api/pharmacy/vendor-docs/file", "/api/pharmacy/vendors",
   "/api/ao", "/api/ao/draft", "/api/ao/exclusions", "/api/ao/prints", "/api/assign/cron", "/api/audit",
   "/api/cham-cong", "/api/cham-cong/tap", "/api/corp", "/api/customers", "/api/dashboard-login",
   "/api/distance-checking", "/api/driver-auth", "/api/driver-jobs", "/api/drivers", "/api/env-fingerprint",

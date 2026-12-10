@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEventHandler } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Database, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -79,7 +80,8 @@ export function DrugNameBox({ value, onChange, onPick, className, compact, disab
           else if (e.key === "Escape") setOpen(false);
         }} />
       {busy && <Loader2 aria-hidden="true" className="absolute right-2 top-2.5 size-4 text-slate-400 motion-safe:animate-spin" />}
-      {show && (
+      {/* On <body>: inside the import table's sticky name cell the list was painted under the rows below it. */}
+      {show && createPortal(
         <ul id="dav-name-list" role="listbox" style={at ? { left: at.left, top: at.top, width: at.width } : undefined}
           className="fixed z-50 max-h-72 divide-y divide-slate-100 overflow-auto rounded-md border border-slate-200 bg-white font-normal shadow-lg">
           {items.map((it, i) => (
@@ -92,7 +94,8 @@ export function DrugNameBox({ value, onChange, onPick, className, compact, disab
               {it.maker && <span className="block text-xs text-slate-500">{it.maker}</span>}
             </li>
           ))}
-        </ul>
+        </ul>,
+        document.body,
       )}
     </div>
   );
