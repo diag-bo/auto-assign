@@ -11,16 +11,21 @@
  *
  * Attendance is Bảng ca's verdict for the day, from the same code Bảng ca runs.
  *
+ * Báo kẹt xe: the day's traffic_reports ride along (one small read), each matched to
+ * the archived leg it fell on (matchLeg), so a TAT miss shows whether the driver
+ * reported traffic on it. A missing table (migration not run) reads as no reports.
+ *
  * Trips come live from Cartrack — one paginated job list for the date, on panel
  * open only. Labels are not archived anywhere, and a day report is opened a few
  * times a day at most.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
+import { sbSelect, sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
 import { getJobsByDate } from "@/lib/cartrack";
 import { addDays, vnDate } from "@/lib/time";
 import { tatByGroup, tatByDriver, jobsByDriver, tripGroupOf, TRIP_GROUPS, type TripGroup } from "@/lib/daily-report";
 import { shiftGridRows } from "@/lib/shift-grid-data";
+import { matchLeg, type TrafficReport } from "@/lib/traffic-report";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -29,6 +34,8 @@ export const preferredRegion = "sin1";
 const COMPLETED = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a leg row needs to explain its verdict: both clocks, both targets. */
+const TRAFFIC = "traffic_reports";
+const TRAFFIC_COLS = "id,driver_id,driver_name,reported_at,last_reported_at,taps,from_job_id,from_name,from_lat,from_lon,to_job_id,to_name,to_lat,to_lon,driver_lat,driver_lon,position_age_s";
 const LEG_COLS = "seq,from_job_id,to_job_id,from_name,to_name,departed_ts,arrived_ts,available_at,tat_mins,idle_mins,distance_km,target_mins,eta_mins,benchmark_mins,on_time,long_gap,unscored";
 
 export async function GET(req: NextRequest) {
@@ -65,16 +72,31 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [legs, grid, jobs] = await Promise.all([
-      sbSelectAll<{ driver_id: string; driver_name: string | null; on_time: boolean | null; from_job_id: number | null; to_job_id: number | null }>(
-        "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id&trip_date=eq.${date}`, "id.asc"),
+    type DayLeg = {
+      driver_id: string; driver_name: string | null; on_time: boolean | null; from_job_id: number | null; to_job_id: number | null;
+      seq: number; departed_ts: string | null; arrived_ts: string | null; tat_mins: number | null; benchmark_mins: number | null; unscored: boolean;
+    };
+    const [legs, grid, jobs, reports] = await Promise.all([
+      sbSelectAll<DayLeg>(
+        "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id,seq,departed_ts,arrived_ts,tat_mins,benchmark_mins,unscored&trip_date=eq.${date}`, "id.asc"),
       shiftGridRows(date, date, vnDate()),
       // A Cartrack failure costs the trips table, not the whole report.
       getJobsByDate(date).catch((e) => {
         console.error("[tat/daily] jobs:", e instanceof Error ? e.message : e);
         return null;
       }),
+      sbSelect<TrafficReport>(TRAFFIC, `select=${TRAFFIC_COLS}&report_date=eq.${date}&order=reported_at.asc`).catch((e) => {
+        console.warn("[tat/daily] traffic_reports:", e instanceof Error ? e.message : e);
+        return [] as TrafficReport[];
+      }),
     ]);
+
+    const legsOf = new Map<string, DayLeg[]>();
+    for (const l of legs) legsOf.set(l.driver_id, [...(legsOf.get(l.driver_id) ?? []), l]);
+    const traffic = reports.map((r) => {
+      const l = matchLeg(r, legsOf.get(r.driver_id) ?? []);
+      return { ...r, leg: l ? { seq: l.seq, on_time: l.on_time, unscored: l.unscored, tat_mins: l.tat_mins, benchmark_mins: l.benchmark_mins } : null };
+    });
 
     let trips: Record<TripGroup, number> | null = null;
     // The jobs no group claimed — listed so a new label can be given a home.
@@ -119,6 +141,7 @@ export async function GET(req: NextRequest) {
       other,
       attendance,
       people,
+      traffic,
     });
   } catch (e) {
     console.error("[tat/daily] error:", e instanceof Error ? e.message : e);
