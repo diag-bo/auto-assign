@@ -15,7 +15,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { masterDriverNames } from "@/lib/master-store";
-import { summarize, MINS_PER_KM, type TatRollupRow } from "@/lib/tat";
+import { summarize, MINS_PER_KM, LEG_BUFFER_MINS, type TatRollupRow } from "@/lib/tat";
 import { vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -118,6 +118,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       month, from, to,
       mins_per_km: MINS_PER_KM,
+      buffer_mins: LEG_BUFFER_MINS,
       driver_count: drivers.length,
       totals: summarize(rows),
       drivers,

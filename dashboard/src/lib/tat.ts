@@ -31,6 +31,8 @@
  *   Sounds slow read as a speed; it is not, once HCMC traffic, lights, parking
  *   and the walk into a clinic are inside the same number. The ceil is on whole
  *   kilometres so a driver can check the target in their head: 7 km → 28 minutes.
+ *   Every graded leg then gets a flat LEG_BUFFER_MINS on top (2026-12): 7 km →
+ *   28 + 10 = 38 minutes.
  */
 import { roadDistancesForPairs } from "./distance-cache";
 import { newFallbackState, type QuotaSignal } from "./distance";
@@ -58,6 +60,12 @@ export interface DistanceStats {
 /** Minutes allowed per whole kilometre. The single number a supervisor is most
  *  likely to want to tune — everything else derives from it. */
 export const MINS_PER_KM = 4;
+
+/** Flat minutes added to EVERY leg's benchmark (2026-12, ops call): parking, the
+ *  walk in, a lift. Lives in the benchmark, not in target_mins, so target_mins
+ *  stays the bare km rule (location-jobs reuses it as an ETA) while the number a
+ *  leg is graded and shown against already includes it. */
+export const LEG_BUFFER_MINS = 10;
 
 /**
  * How far past its benchmark a leg runs before it is labelled a WAIT rather than a
@@ -124,7 +132,7 @@ export interface TatLeg {
    *  response as distance, and the cache has stored both all along. */
   eta_mins: number | null;
   /** The number this leg was actually graded against: the HIGHER of the flat rule
-   *  and Goong's estimate. Where the road is genuinely slow the estimate lifts the
+   *  and Goong's estimate, plus LEG_BUFFER_MINS. Where the road is genuinely slow the estimate lifts the
    *  bar to something achievable; where Goong is optimistic the flat rule holds the
    *  floor, so no target is ever tighter than the flat rule alone. */
   benchmark_mins: number | null;
@@ -258,7 +266,7 @@ export function targetMinsFor(distanceKm: number | null): number | null {
 
 /**
  * The number a leg is graded against: the HIGHER of the flat per-km rule and
- * Goong's estimate for that road.
+ * Goong's estimate for that road, plus the flat LEG_BUFFER_MINS.
  *
  * The flat rule is the FLOOR, never the ceiling — a missing or optimistic estimate
  * can only ever leave the target where it already was, so no driver's bar gets
@@ -266,7 +274,7 @@ export function targetMinsFor(distanceKm: number | null): number | null {
  */
 export function benchmarkMinsFor(targetMins: number | null, etaMins: number | null): number | null {
   if (targetMins == null) return null;
-  return Math.max(targetMins, etaMins ?? 0);
+  return Math.max(targetMins, etaMins ?? 0) + LEG_BUFFER_MINS;
 }
 
 const driverIdOf = (route: TimelineRoute): string | null => {
