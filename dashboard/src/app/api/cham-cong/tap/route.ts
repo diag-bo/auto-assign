@@ -11,7 +11,7 @@ import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLn
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftBlock, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
 import { sbInsert, sbSelect } from "@/lib/supabase-rest";
-import { insertTimekeeperData, misaCheckTime, misaOpenConfigured } from "@/lib/misa-open";
+import { insertTimekeeperData, misaCheckTime, misaOpenConfigured, MISA_PUSH } from "@/lib/misa-open";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { checkInSources, coverPlaceIds } from "@/lib/cham-cong-places";
 import { staffCode } from "@/lib/display-names";
@@ -40,14 +40,6 @@ import { BO_RUNNERS } from "@/lib/pay";
 const PILOT_DRIVERS = new Set([
   "8094d712-0f78-11f0-b96d-506b8d982279", // prod test driver
   "75d09538-c1ab-4aae-a547-bf61070ba06a", // F - C Nguyễn Thành Long (2026-12-07)
-]);
-
-// Taps that also go to MISA Chấm công as a raw check-in (insert-timekeeper-data),
-// driver id → Mã nhân viên in AMIS. PILOT: a hand-kept list so only the test
-// accounts reach anyone's MISA timesheet. Off while MISA_OPEN_* is unset.
-// ponytail: going live = read roster.employee_code (or staffCode) for everyone.
-const MISA_PUSH = new Map<string, string>([
-  ["75d09538-c1ab-4aae-a547-bf61070ba06a", "DC102229"], // F - C Nguyễn Thành Long
 ]);
 
 /** One punch → MISA, after the driver already has their answer. Logged either way

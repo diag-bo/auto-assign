@@ -10,6 +10,13 @@ import { createHmac, randomUUID } from "node:crypto";
  * check-in record (insert-timekeeper-data), right after the tap, never polled.
  */
 
+/** Drivers whose one-tap punches also go to MISA, driver id → Mã nhân viên in AMIS.
+ *  PILOT: hand-kept so only test accounts reach anyone's MISA timesheet.
+ *  ponytail: going live = read roster.employee_code (or staffCode) for everyone. */
+export const MISA_PUSH = new Map<string, string>([
+  ["75d09538-c1ab-4aae-a547-bf61070ba06a", "DC102229"], // F - C Nguyễn Thành Long
+]);
+
 const BASE = "https://amisapp.misa.vn/APIS/TimesheetOpenAPI/api/Open";
 
 /** x-token = Base64(HMAC-SHA256(key = Khóa bảo mật, message = x-transactionid)). */
