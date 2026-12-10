@@ -14,23 +14,28 @@ export const DELIVERY_BASE = "https://api.labcenter.vn/spc-delivery";
 export const CARTRACK_INTEGRATION_CODE = "cartrack_vn";
 
 type TokenCache = { token: string; expiresAt: number };
-const caches: Record<string, TokenCache | null> = { admin: null, receptionist: null };
-const logins: Partial<Record<"admin" | "receptionist", Promise<string | null>>> = {};
+type Kind = "admin" | "receptionist" | "pharmacist";
+const caches: Record<string, TokenCache | null> = { admin: null, receptionist: null, pharmacist: null };
+const logins: Partial<Record<Kind, Promise<string | null>>> = {};
 
-function login(kind: "admin" | "receptionist", rejectedToken?: string): Promise<string | null> {
+function login(kind: Kind, rejectedToken?: string): Promise<string | null> {
   if (rejectedToken && caches[kind]?.token === rejectedToken) caches[kind] = null;
   const cached = caches[kind];
   if (cached && cached.expiresAt > Date.now() + 60_000) return Promise.resolve(cached.token);
   return logins[kind] ??= freshLogin(kind).finally(() => { delete logins[kind]; });
 }
 
-async function freshLogin(kind: "admin" | "receptionist"): Promise<string | null> {
+async function freshLogin(kind: Kind): Promise<string | null> {
   const now = Date.now();
 
   const email =
-    kind === "admin" ? process.env.LABCENTER_EMAIL : process.env.LABCENTER_RECEPTIONIST_EMAIL;
+    kind === "admin" ? process.env.LABCENTER_EMAIL
+    : kind === "pharmacist" ? process.env.LABCENTER_PHARMACIST_EMAIL
+    : process.env.LABCENTER_RECEPTIONIST_EMAIL;
   const password =
-    kind === "admin" ? process.env.LABCENTER_PASSWORD : process.env.LABCENTER_RECEPTIONIST_PASSWORD;
+    kind === "admin" ? process.env.LABCENTER_PASSWORD
+    : kind === "pharmacist" ? process.env.LABCENTER_PHARMACIST_PASSWORD
+    : process.env.LABCENTER_RECEPTIONIST_PASSWORD;
   if (!email || !password) return null;
 
   const res = await fetch(LOGIN_URL, {
@@ -129,6 +134,39 @@ export async function receptionistFetch(url: string, init: RequestInit = {}): Pr
   }
   const lookup = process.env.LABCENTER_LOOKUP_TOKEN?.trim();
   if ((!res || res.status === 401 || res.status === 403) && lookup) res = await ask(lookup);
+  return res;
+}
+
+/**
+ * A read that needs the PHARMACIST role (the pharmacy's daily cash report). Tried in
+ * order, the first that Labcenter does not refuse wins:
+ *   1. the receptionist login (no extra setting; the pharmacy order list works on it),
+ *   2. a pharmacist account, LABCENTER_PHARMACIST_EMAIL / _PASSWORD — logs itself in
+ *      again when its token runs out, so it never needs refreshing by hand,
+ *   3. a pasted pharmacist token, LABCENTER_PHARMACIST_TOKEN — expires 14 days after
+ *      it was copied, so it is the last resort.
+ * null = none of them is set up.
+ */
+export async function pharmacistFetch(url: string, init: RequestInit = {}): Promise<Response | null> {
+  const ask = (token: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
+  const refused = (r: Response | null) => !r || r.status === 401 || r.status === 403;
+  let res = await receptionistFetch(url, init).catch(() => null);
+  if (refused(res)) {
+    const token = await login("pharmacist").catch(() => null);
+    if (token) {
+      const r = await ask(token);
+      if (r.status === 401) {
+        const renewed = await login("pharmacist", token).catch(() => null);
+        res = renewed ? await ask(renewed) : r;
+      } else res = r;
+    }
+  }
+  const pasted = process.env.LABCENTER_PHARMACIST_TOKEN?.trim();
+  if (refused(res) && pasted) res = await ask(pasted);
   return res;
 }
 

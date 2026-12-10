@@ -51,7 +51,7 @@ const routes: string[] = [];
 })(apiDir);
 assert.ok(routes.length > 100);
 for (const r of routes) assert.ok(gated(r) !== OPEN.has(r), `${r}: ${gated(r) ? "gated AND on OPEN" : "neither gated nor on OPEN — decide"}`);
-for (const r of ["/api/admin/assign", "/api/assign/arm", "/api/config/rows", "/api/leave-status", "/api/sunday-roster/post/test"]) assert.ok(gated(r), r);
+for (const r of ["/api/pharmacy/revenue-report", "/api/admin/assign", "/api/assign/arm", "/api/config/rows", "/api/leave-status", "/api/sunday-roster/post/test"]) assert.ok(gated(r), r);
 
 // 2. The cookie: admin and sales tokens never verify as each other; tampering fails.
 const who = { email: "a@diag.vn", name: "A" };
