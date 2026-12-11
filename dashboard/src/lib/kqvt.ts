@@ -425,6 +425,34 @@ export function photoNote(links: string[], after = ""): string {
   const taken = (after.match(/^(\d+\/ |Ảnh \d+: )/gm) ?? []).length;
   return links.map((u, i) => `${taken + i + 1}/ ${u}`).join("\n");
 }
+/** A stop's note with `links` added under what is already there. */
+export const withPhotoLinks = (note: string | null | undefined, links: string[]) =>
+  [note, photoNote(links, note ?? "")].filter(Boolean).join("\n");
+
+/**
+ * The Cartrack create payload of a collect job (createCollectJob), pure so the shape
+ * sent to Cartrack is pinned offline (scripts/kqvt.test.mts). An empty note is left
+ * OFF the stop rather than sent as "" — the same as every other job we create.
+ */
+export function collectPayload(
+  e: Pick<KqvtEntry, "psc" | "origin" | "client_name" | "items"> & { client_id?: string }, extraNote: string, direct: boolean, hhmm: string,
+) {
+  const note = [photoNote(e.items.flatMap((i) => i.links)), extraNote].filter(Boolean).join("\n");
+  return {
+    job_type_id: direct ? 1 : 3,
+    schedule_type_id: 1,
+    reference_number: `${pscName(e.origin ?? e.psc)}→${e.client_name.slice(0, 60)}_${hhmm}`,
+    labels: [PSC_DELIVERY_LABEL],
+    stops: [{
+      stop_type_id: direct ? 1 : 3, customer_id: e.psc, duration: 5,
+      ...(note ? { note } : {}),
+      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: collectTodo(i, e.client_name), is_required: true })),
+    }, ...(direct ? [{
+      stop_type_id: 2, customer_id: e.client_id, duration: 5,
+      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: deliverTodo(i), is_required: true })),
+    }] : [])],
+  };
+}
 export const handoverTodo = (e: KqvtEntry) =>
   `Giao ${itemsText(e.items)} (từ ${e.psc_name})`.slice(0, 250);
 
@@ -444,21 +472,7 @@ export async function createCollectJob(
   direct = false,
 ): Promise<{ jobId: number; driverId: string | null; status: number; body: unknown }> {
   const { hours, minutes } = vnHoursMinutes();
-  const links = e.items.flatMap((i) => i.links);
-  const payload = {
-    job_type_id: direct ? 1 : 3,
-    schedule_type_id: 1,
-    reference_number: `${pscName(e.origin ?? e.psc)}→${e.client_name.slice(0, 60)}_${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
-    labels: [PSC_DELIVERY_LABEL],
-    stops: [{
-      stop_type_id: direct ? 1 : 3, customer_id: e.psc, duration: 5,
-      note: [photoNote(links), extraNote].filter(Boolean).join("\n"),
-      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: collectTodo(i, e.client_name), is_required: true })),
-    }, ...(direct ? [{
-      stop_type_id: 2, customer_id: e.client_id, duration: 5,
-      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: deliverTodo(i), is_required: true })),
-    }] : [])],
-  };
+  const payload = collectPayload(e, extraNote, direct, `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`);
   let res = await createJob(who ? { ...payload, delivery_driver_id: who.driverId } : payload, env);
   let driverId = who?.driverId ?? null;
   if (!res.ok && who && res.status >= 400 && res.status < 500) { res = await createJob(payload, env); driverId = null; }
@@ -644,7 +658,7 @@ export async function appendStopTodos(
     if (i < 0) return { stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id };
     return {
       stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id,
-      ...(links.length && i === 0 ? { note: [s.note, photoNote(links, s.note ?? "")].filter(Boolean).join("\n") } : {}),
+      ...(links.length && i === 0 ? { note: withPhotoLinks(s.note, links) } : {}),
       todos: [
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ...(s.todos ?? []).map((t: any) => ({ stop_todo_id: t.stop_todo_id, todo_type_id: t.todo_type_id, description: t.description, is_required: t.is_required !== false })),
