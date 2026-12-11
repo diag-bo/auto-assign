@@ -2,10 +2,10 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
+import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
-import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
+import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, stockWarnings, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
 import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
 
@@ -163,6 +163,7 @@ export function PharmacyRestock() {
       .sort((a, b) => (a.vendor === null ? -1 : b.vendor === null ? 1 : 0) || (a.lines[0].weeks_left ?? Infinity) - (b.lines[0].weeks_left ?? Infinity));
   }, [data, onDraft, eff]);
 
+  const warnings = useMemo(() => (data ? stockWarnings(data.lines.map(eff)) : []), [data, eff]);
   const toOrder = data ? data.lines.filter((l) => eff(l).suggest_boxes > 0).length : 0;
 
   const setVendor = async (l: RestockLine, vendor: number | null) => {
@@ -294,6 +295,43 @@ export function PharmacyRestock() {
             </div>
           ))}
         </section>
+      )}
+
+      {/* Stock warning (user, 2026-12-11): shown whether suggestions are on or not. */}
+      {warnings.length > 0 && (
+        <details open className={`rounded-lg border bg-white ${warnings.some((w) => w.level === "out") ? "border-red-300" : "border-amber-300"}`}>
+          <summary className={`flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm font-semibold ${warnings.some((w) => w.level === "out") ? "bg-red-50 text-red-950" : "bg-amber-50 text-amber-950"}`}>
+            <PackageX aria-hidden="true" className="size-4" /> Sắp hết hàng ({warnings.length})
+            <span className="font-normal">
+              {(() => { const o = warnings.filter((w) => w.level === "out").length; return [o && `${o} hết`, warnings.length - o && `${warnings.length - o} còn dưới ${REORDER_WEEKS} tuần`].filter(Boolean).join(" · "); })()}
+            </span>
+            <Hint text={`Thuốc giữ trên kệ đã hết (tồn KiotViet sáng ${day(data.stock_day)} bằng 0), hoặc tồn + đang về đủ dưới ${REORDER_WEEKS} tuần kê đơn (${WINDOW_WEEKS} tuần gần nhất). Hiện cả khi tắt gợi ý.`} />
+          </summary>
+          <table className="w-full border-t border-slate-200 text-sm">
+            <thead className="text-left text-xs text-slate-600">
+              <tr><th className="px-3 py-1.5 font-medium">Thuốc</th><th className="px-2 py-1.5 text-right font-medium">Tồn</th><th className="px-2 py-1.5 text-right font-medium">Đang về</th><th className="px-2 py-1.5 font-medium">Còn</th><th className="px-2 py-1.5 font-medium">Nhà cung cấp</th><th className="px-3 py-1.5" /></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {warnings.map(({ line: l, level }) => {
+                const there = onDraft(l);
+                return (
+                  <tr key={l.drug_id}>
+                    <td className="px-3 py-1.5"><div className="font-medium">{l.sku?.name ?? l.drug}</div><div className="text-xs text-slate-500">{l.sku?.code} · {l.drug}</div></td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{level === "out" ? <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-900">Hết</span> : num(l.on_hand)}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums">{l.on_order ? num(l.on_order) : "—"}</td>
+                    <td className="px-2 py-1.5">{level === "out" && !l.lines ? <span className="text-xs text-slate-500">không kê 8 tuần</span> : <Left w={l.weeks_left} />}</td>
+                    <td className="px-2 py-1.5 text-slate-600">{data.vendors.find((x) => x.id === l.vendor_id)?.name ?? "—"}</td>
+                    <td className="px-3 py-1.5 text-right">
+                      {there
+                        ? <span className="inline-flex items-center gap-1 text-xs text-emerald-700"><CircleCheck aria-hidden="true" className="size-4" /> Trong phiếu</span>
+                        : <Button size="sm" variant="outline" className="h-7" onClick={() => l.sku && addLine(l, l.sku.code)}><Plus aria-hidden="true" /> Thêm vào phiếu</Button>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </details>
       )}
 
       {/* Any drug onto the draft: search every KiotViet product we have. */}

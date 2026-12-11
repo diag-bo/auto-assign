@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { withSku, boxWord, lineValue, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
+import { stockWarnings, withSku, boxWord, lineValue, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
 import { orderWorkbook } from "../src/lib/pharmacy-order-xlsx.ts";
 
 // The rule: under 2 weeks of cover → order up to 4 weeks, whole boxes.
@@ -56,6 +56,18 @@ assert.equal(weeklyRate(0, 0), 0);
 const fresh = restockLines([row({ drug_id: 9, qty_56d: 300, rx_days: 14, weeks_with_rx: 2, skus: [sku("NEW-001", 0)] })])[0];
 assert.equal(fresh.weekly, 150);
 assert.equal(fresh.suggest_boxes, 0);                                  // two weeks of data: nothing suggested yet
+
+// Stock warnings: out first (prescribed before not), then under 2 weeks; enough = none.
+const warn = stockWarnings(restockLines([
+  row({ drug_id: 1, on_hand: 0, qty_56d: 0, lines_56d: 0, weeks_with_rx: 0 }),   // out, not prescribed lately
+  row({ drug_id: 2, on_hand: 150 }),                                               // 1.5 weeks
+  row({ drug_id: 3, on_hand: 0 }),                                                 // out, prescribed
+  row({ drug_id: 4, on_hand: 500 }),                                               // 5 weeks: fine
+  row({ drug_id: 5, on_hand: 100, on_order: 200 }),                                // 3 weeks with what is coming: fine
+  row({ drug_id: 6, on_hand: 0, stock_policy: "on_demand" }),                      // not a shelf drug
+  row({ drug_id: 7, on_hand: 2, skus: [sku("BOX-001", 2, "Hộp 3 vỉ x 10 viên", "Hộp")] }), // counted in boxes, not out
+]));
+assert.deepEqual(warn.map((w) => [w.line.drug_id, w.level]), [[3, "out"], [2, "low"], [1, "out"]]);
 
 // Another product of the same drug: box size and word follow it.
 const two = restockLines([row({ drug_id: 8, skus: [sku("A-001", 5), sku("A-002", 0, "Chai 100ml", "Chai")] })])[0];
