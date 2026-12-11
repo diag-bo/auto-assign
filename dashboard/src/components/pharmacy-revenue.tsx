@@ -8,15 +8,16 @@ import { addDays, vnDate } from "@/lib/time";
 
 // /pharmacy → "Doanh thu" (#doanh-thu): Labcenter's pharmacy cash report for a range
 // of days, downloaded as Finance's "BẢNG KÊ DOANH THU NHÀ THUỐC" (one sheet per day).
-// The rest of /pharmacy is open; this tab asks for the dashboard sign-in because the
-// file names patients and what they paid (the API checks it too, src/proxy.ts).
+// The rest of /pharmacy is open; this tab asks for a pharmacist (or delivery-admin)
+// Labcenter sign-in because the file names patients and what they paid (the API
+// checks it too, lib/pharmacy-session.ts).
 
 const input = "rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500";
 
 export function PharmacyRevenue() {
   return (
-    <LabcenterGate endpoint="/api/dashboard-login" label="Doanh thu nhà thuốc" inline
-      hint="Bảng kê có tên bệnh nhân, nên cần đăng nhập Dashboard điều phối (tài khoản Labcenter Delivery Admin).">
+    <LabcenterGate endpoint="/api/pharmacy/login" label="Doanh thu nhà thuốc" inline
+      hint="Bảng kê có tên bệnh nhân: đăng nhập bằng tài khoản Labcenter Dược sĩ của bạn.">
       {(user, logout) => <Export name={user.name || user.email} logout={logout} />}
     </LabcenterGate>
   );

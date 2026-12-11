@@ -9,8 +9,8 @@
  * /ao, /sales (sales_session), Zalo and Labcenter webhooks, the roster picture
  * (/api/sunday-roster/image, signed), APIs those pages share with the dashboard, and
  * /api/pharmacy/* (user, 2026-12-10: /pharmacy opens with no login, knowing anyone
- * with the link can then read and change it) — except /api/pharmacy/revenue-report,
- * which names patients and what they paid, so it keeps the dashboard sign-in.
+ * with the link can then read and change it) — /api/pharmacy/revenue-report checks its
+ * own pharmacist / delivery-admin sign-in (lib/pharmacy-session.ts).
  *
  * Adding a dashboard-only API? Add it to `matcher` (a literal list: Next reads it at
  * build time) and to scripts/admin-gate.test.mts.
@@ -64,7 +64,6 @@ export const config = {
     "/api/pay/parking",
     "/api/pay/shifts",
     "/api/pay/team",
-    "/api/pharmacy/revenue-report",
     "/api/pickup-setup",
     "/api/schedule-job/:path*",
     "/api/shift-grid",
