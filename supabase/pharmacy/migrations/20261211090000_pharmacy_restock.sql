@@ -6,8 +6,7 @@
 -- 2. pharmacy_orders.vendor_id + three columns on order lines, so an order can be
 --    downloaded again exactly as it was sent (SKU, box size, boxes, box word),
 --    and the PO number Procurement gives each vendor's order (column "MÃ").
--- 3. pharmacy_restock: one row per drug with up to 8 weeks of prescriptions
---    (from 11/12/2026 on, so it starts empty),
+-- 3. pharmacy_restock: one row per drug with the last 8 weeks of prescriptions,
 --    stock and what is on its way. The 8 weeks END on the last day prescriptions
 --    were synced, not today, so a morning sync that missed a few days lowers no
 --    suggestion. The suggestion itself is worked out in lib/pharmacy-restock.ts.
@@ -15,6 +14,9 @@
 --    "Order thuoc final - request.xlsx" (every sheet to 11.12.2026; the latest
 --    order of a code wins). Only drugs with no vendor yet; vendors matched by code,
 --    Hoàng Đức and YTECO by name. Running this again changes nothing already set.
+-- 5. The order already requested on 11.12.2026 (that day's sheet of the same
+--    file: BARUD-001 Barudon Susp., 10 hộp of 20 gói, Pharma Sài Gòn, no PO yet),
+--    as an open order, so the tab starts from it. Added once.
 
 alter table public.pharmacy_drugs add column if not exists vendor_id bigint references public.pharmacy_vendors(id) on delete set null;
 alter table public.pharmacy_orders add column if not exists vendor_id bigint references public.pharmacy_vendors(id);
@@ -35,12 +37,13 @@ create index if not exists pharmacy_orders_status on public.pharmacy_orders (sta
 
 create or replace view public.pharmacy_restock with (security_invoker = true) as
 with last_rx as (
-  select max((prescribed_at at time zone 'Asia/Ho_Chi_Minh')::date) as day from public.pharmacy_rx_lines
+  select max((prescribed_at at time zone 'Asia/Ho_Chi_Minh')::date) as day,
+         min((prescribed_at at time zone 'Asia/Ho_Chi_Minh')::date) as first_day
+    from public.pharmacy_rx_lines
 ), win as (
-  -- Demand counts from 11/12/2026 only (user, 2026-12-11: the Sep–Nov seed is not
-  -- used for ordering), at most the last 56 days. days = how many days it covers.
-  select greatest(last_rx.day - 55, date '2026-12-11') as start, last_rx.day as stop,
-         greatest(last_rx.day - greatest(last_rx.day - 55, date '2026-12-11') + 1, 0) as days
+  -- The last 56 days of prescriptions; days = how many of them hold any history.
+  select greatest(last_rx.day - 55, last_rx.first_day) as start, last_rx.day as stop,
+         greatest(last_rx.day - greatest(last_rx.day - 55, last_rx.first_day) + 1, 0) as days
     from last_rx
 ), stock_day as (
   select max(day) as day from public.pharmacy_stock_daily
@@ -106,3 +109,18 @@ with past(vendor_code, vendor_name, codes) as (values
 )
 update public.pharmacy_drugs d set vendor_id = pick.vendor_id
   from pick where d.id = pick.drug_id and d.vendor_id is null;
+
+-- 5. The 11.12.2026 sheet: one line, still waiting for its PO.
+with v as (
+  select id, name from public.pharmacy_vendors where code = 'V001187' order by id limit 1
+), s as (
+  select drug_id, cost from public.pharmacy_skus where code = 'BARUD-001' and drug_id is not null
+), o as (
+  insert into public.pharmacy_orders (supplier, vendor_id, status, ordered_on, created_by, note)
+  select v.name, v.id, 'ordered', date '2026-12-11', 'Order thuoc 11.12.2026', 'Từ file Order thuoc final - request.xlsx'
+    from v, s
+   where not exists (select 1 from public.pharmacy_orders x where x.ordered_on = date '2026-12-11' and x.vendor_id = v.id)
+  returning id
+)
+insert into public.pharmacy_order_lines (order_id, drug_id, sku_code, product, boxes, per_box, box_word, unit_cost, quantity)
+select o.id, s.drug_id, 'BARUD-001', 'Barudon Susp.', 10, 20, 'hộp', s.cost, 200 from o, s;

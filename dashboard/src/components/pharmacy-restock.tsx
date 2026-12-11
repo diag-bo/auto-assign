@@ -2,17 +2,20 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
+import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
-import { COVER_WEEKS, DEMAND_FROM, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
+import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
 import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
 
 // /pharmacy → "Đặt hàng" (#dat-hang, the first tab, 2026-12-11): what to order, by vendor.
-// Suggestions come from the last 8 weeks of prescriptions against this morning's
-// KiotViet stock (lib/pharmacy-restock.ts). Loaded on tab open and on "Tải lại"
-// only. "Tạo phiếu đặt hàng" saves one order per vendor and downloads the day's
+// The draft starts EMPTY (user, 2026-12-11): drugs are put on it with "Thêm thuốc
+// cần đặt" (any drug with a KiotViet product, any of its products), and the
+// suggestions — the last 8 weeks of prescriptions against this morning's KiotViet
+// stock (lib/pharmacy-restock.ts) — join it only when "Gợi ý theo đơn kê" is on.
+// The draft (drugs, boxes, product picked) is kept in this browser until the
+// order is made. Loaded on tab open and on "Tải lại" only. "Tạo phiếu đặt hàng" saves one order per vendor and downloads the day's
 // sheet in Procurement's own layout ("Order thuoc final - request.xlsx"); the PO
 // number they give each vendor's order is typed back here.
 
@@ -24,7 +27,18 @@ interface Data {
 }
 
 const RULE = `Đề xuất khi tồn + đang về còn dưới ${REORDER_WEEKS} tuần kê đơn; đặt đủ ${COVER_WEEKS} tuần, làm tròn lên cả hộp. `
-  + `Kê đơn = tối đa ${WINDOW_WEEKS} tuần gần nhất, chỉ tính từ ${DEMAND_FROM.slice(8, 10)}/${DEMAND_FROM.slice(5, 7)}. Thuốc kê trong ít hơn ${MIN_WEEKS} tuần không được đề xuất.`;
+  + `Kê đơn = ${WINDOW_WEEKS} tuần gần nhất. Thuốc kê trong ít hơn ${MIN_WEEKS} tuần không được đề xuất.`;
+const DRAFT_KEY = "pharmacy-restock-draft-v1";
+const SUGGEST_KEY = "pharmacy-restock-suggest-v1";
+interface Draft { added: number[]; typed: Record<number, string>; sku: Record<number, string> }
+function readDraft(): Draft {
+  const empty: Draft = { added: [], typed: {}, sku: {} };
+  if (typeof window === "undefined") return empty;
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Partial<Draft> | null;
+    return { added: Array.isArray(d?.added) ? d.added.filter(Number.isSafeInteger) : [], typed: d?.typed ?? {}, sku: d?.sku ?? {} };
+  } catch { return empty; }
+}
 const POLICY: Record<string, string> = { stock: "Giữ trong kho (chưa có trên KiotViet)", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới" };
 const input = "h-8 rounded-md border border-slate-300 bg-white px-2 text-sm outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 const num = (v: number, d = 0) => v.toLocaleString("vi-VN", { maximumFractionDigits: d });
@@ -69,8 +83,13 @@ export function PharmacyRestock() {
   const [error, setError] = useState("");
   const [migration, setMigration] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [typed, setTyped] = useState<Record<number, string>>({});
-  const [all, setAll] = useState(false);
+  // Lazy reads: nothing from the draft is rendered before the data arrives, so the
+  // server's first render and the browser's agree.
+  const [draft0] = useState(readDraft);
+  const [typed, setTyped] = useState<Record<number, string>>(draft0.typed);
+  const [added, setAdded] = useState<number[]>(draft0.added);
+  const [skuPick, setSkuPick] = useState<Record<number, string>>(draft0.sku);
+  const [suggest, setSuggest] = useState(() => typeof window !== "undefined" && localStorage.getItem(SUGGEST_KEY) === "1");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
 
@@ -83,29 +102,68 @@ export function PharmacyRestock() {
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ added, typed, sku: skuPick })); } catch { /* private mode: the draft lives until reload */ }
+  }, [added, typed, skuPick]);
+  useEffect(() => { try { localStorage.setItem(SUGGEST_KEY, suggest ? "1" : "0"); } catch { /* ignore */ } }, [suggest]);
 
+  /** The line as it will be ordered: with the KiotViet product picked for it. */
+  const eff = useCallback((l: RestockLine) => (skuPick[l.drug_id] ? withSku(l, skuPick[l.drug_id]) : l), [skuPick]);
   const boxesOf = (l: RestockLine) => {
     const t = typed[l.drug_id];
-    return t === undefined ? l.suggest_boxes : Math.max(0, Math.floor(Number(t) || 0));
+    if (t !== undefined) return Math.max(0, Math.floor(Number(t) || 0));
+    return suggest || added.includes(l.drug_id) ? eff(l).suggest_boxes : 0;
+  };
+  const onDraft = useCallback((l: RestockLine) => {
+    const t = typed[l.drug_id];
+    const e = eff(l);
+    return added.includes(l.drug_id) || (t !== undefined && Number(t) > 0)
+      || (suggest && (e.suggest_boxes > 0 || (e.stocked && e.unit_mismatch && (e.weeks_left ?? Infinity) < REORDER_WEEKS)));
+  }, [added, typed, suggest, eff]);
+
+  // "Thêm thuốc cần đặt": every KiotViet product of every drug, by name, code or ingredient.
+  const matches = useMemo(() => {
+    const f = fold(q.trim());
+    if (!data || f.length < 2) return [];
+    const out: { line: RestockLine; code: string; name: string; on_hand: number; packaging: string; there: boolean }[] = [];
+    for (const l of data.lines) {
+      for (const s of l.skus) {
+        if (!fold(`${s.name} ${s.code} ${l.drug}`).includes(f)) continue;
+        out.push({ line: l, code: s.code, name: s.name, on_hand: s.on_hand, packaging: s.packaging, there: onDraft(l) && eff(l).sku?.code === s.code });
+      }
+    }
+    return out.slice(0, 12);
+  }, [data, q, onDraft, eff]);
+
+  const addLine = (l: RestockLine, code: string) => {
+    setAdded((a) => (a.includes(l.drug_id) ? a : [...a, l.drug_id]));
+    setSkuPick((p) => {
+      const next = { ...p };
+      if (code === l.sku?.code) delete next[l.drug_id]; else next[l.drug_id] = code;
+      return next;
+    });
+    setQ("");
+    // The new line's box input, once it is drawn.
+    setTimeout(() => document.getElementById(`restock-boxes-${l.drug_id}`)?.focus(), 50);
+  };
+  const removeLine = (id: number) => {
+    setAdded((a) => a.filter((x) => x !== id));
+    setTyped((t) => { const n = { ...t }; delete n[id]; return n; });
+    setSkuPick((p) => { const n = { ...p }; delete n[id]; return n; });
   };
 
   // Vendor groups, most urgent first; drugs with no vendor in their own group on top.
   const groups = useMemo(() => {
     if (!data) return [];
-    const f = fold(q.trim());
-    const shown = data.lines.filter((l) => {
-      if (f && !fold(`${l.drug} ${l.sku?.name ?? ""} ${l.sku?.code ?? ""}`).includes(f)) return false;
-      const t = typed[l.drug_id];
-      return all || l.suggest_boxes > 0 || (t !== undefined && Number(t) > 0) || (l.unit_mismatch && (l.weeks_left ?? Infinity) < REORDER_WEEKS);
-    });
+    const shown = data.lines.filter(onDraft).map(eff);
     const by = new Map<number | null, RestockLine[]>();
     for (const l of shown) by.set(l.vendor_id, [...(by.get(l.vendor_id) ?? []), l]);
     return [...by.entries()]
       .map(([vendor, lines]) => ({ vendor, lines }))
       .sort((a, b) => (a.vendor === null ? -1 : b.vendor === null ? 1 : 0) || (a.lines[0].weeks_left ?? Infinity) - (b.lines[0].weeks_left ?? Infinity));
-  }, [data, q, all, typed]);
+  }, [data, onDraft, eff]);
 
-  const toOrder = data ? data.lines.filter((l) => l.suggest_boxes > 0).length : 0;
+  const toOrder = data ? data.lines.filter((l) => eff(l).suggest_boxes > 0).length : 0;
 
   const setVendor = async (l: RestockLine, vendor: number | null) => {
     setBusy(`v:${l.drug_id}`);
@@ -125,7 +183,7 @@ export function PharmacyRestock() {
     if (!data) return { orders: [] as { vendor_id: number; lines: OrderLine[] }[], lines: 0, noVendor: 0, value: 0 };
     const by = new Map<number, OrderLine[]>();
     let noVendor = 0;
-    for (const l of data.lines) {
+    for (const l of data.lines.map(eff)) {
       const [ol] = orderLines([l]);
       if (!ol) continue;
       if (l.vendor_id === null) { noVendor++; continue; }
@@ -135,7 +193,7 @@ export function PharmacyRestock() {
     const value = orders.reduce((a, o) => a + o.lines.reduce((b, l) => b + lineValue(l), 0), 0);
     return { orders, lines: orders.reduce((a, o) => a + o.lines.length, 0), noVendor, value };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, typed]);
+  }, [data, typed, added, suggest, eff]);
 
   const placeAll = async () => {
     if (!data || !ready.lines) return;
@@ -148,7 +206,7 @@ export function PharmacyRestock() {
       const { date } = await api<{ ids: number[]; date: string }>("/api/pharmacy/orders", json("POST", { orders: ready.orders }));
       toast.success(`Đã lưu phiếu ${ready.lines} thuốc, ${ready.orders.length} nhà cung cấp`);
       await downloadSheet(date).catch((e) => toast.error(`Đã lưu phiếu nhưng chưa tải được file: ${e instanceof Error ? e.message : e}`));
-      setTyped({});
+      setTyped({}); setAdded([]); setSkuPick({});
       await load();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
@@ -207,17 +265,13 @@ export function PharmacyRestock() {
         </span>
         <span className={`flex items-center gap-1.5 ${staleRx ? "font-medium text-amber-800" : "text-slate-600"}`} title="Đơn thuốc Labcenter được lưu mỗi sáng (ngày hôm trước)">
           {staleRx ? <TriangleAlert aria-hidden="true" className="size-4" /> : <CalendarClock aria-hidden="true" className="size-4 text-slate-400" />}
-          Kê đơn {data.rx_days > 0 ? `${day(data.rx_from)} → ${day(data.rx_until)}` : `từ ${day(DEMAND_FROM)} (chưa có)`}
+          Kê đơn {data.rx_days > 0 ? `${day(data.rx_from)} → ${day(data.rx_until)}` : "chưa có"}
         </span>
-        <span className="flex items-center gap-1 text-slate-600"><ShoppingCart aria-hidden="true" className="size-4 text-slate-400" /> {toOrder} thuốc nên đặt <Hint text={RULE} /></span>
+        <label className="flex items-center gap-1.5 text-slate-700" title={RULE}>
+          <input type="checkbox" checked={suggest} onChange={(e) => setSuggest(e.target.checked)} className="size-4 accent-sky-600" />
+          Gợi ý theo đơn kê <span className="text-slate-500">({toOrder})</span> <Hint text={RULE} />
+        </label>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <label className="relative">
-            <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-2 size-4 text-slate-400" />
-            <input className={`${input} w-56 pl-7`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm thuốc…" aria-label="Tìm thuốc" />
-          </label>
-          <label className="flex items-center gap-1.5 text-slate-700">
-            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="size-4 accent-sky-600" /> Hiện cả thuốc còn đủ
-          </label>
           <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>
             {loading ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <RefreshCw aria-hidden="true" />} Tải lại
           </Button>
@@ -242,6 +296,35 @@ export function PharmacyRestock() {
         </section>
       )}
 
+      {/* Any drug onto the draft: search every KiotViet product we have. */}
+      <div className="relative max-w-xl">
+        <label className="relative block">
+          <Plus aria-hidden="true" className="pointer-events-none absolute left-2 top-2 size-4 text-sky-700" />
+          <input className={`${input} w-full pl-8`} value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setQ(""); if (e.key === "Enter" && matches[0]) { e.preventDefault(); addLine(matches[0].line, matches[0].code); } }}
+            placeholder="Thêm thuốc cần đặt: tên, mã KiotViet hoặc hoạt chất…" aria-label="Thêm thuốc cần đặt" role="combobox" aria-expanded={matches.length > 0} aria-controls="restock-add-list" />
+        </label>
+        {q.trim().length >= 2 && (
+          <ul id="restock-add-list" role="listbox" className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg">
+            {matches.length === 0 && <li className="px-3 py-2 text-slate-500"><Search aria-hidden="true" className="mr-1 inline size-4" />Không có sản phẩm KiotViet khớp. Thuốc chưa có trên KiotViet: thêm ở tab Thuốc mới.</li>}
+            {matches.map((m) => {
+              const v = data.vendors.find((x) => x.id === m.line.vendor_id);
+              return (
+                <li key={m.code} role="option" aria-selected={false}>
+                  <button type="button" className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none" onClick={() => addLine(m.line, m.code)}>
+                    {m.there ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emerald-600" /> : <Plus aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-sky-700" />}
+                    <span className="min-w-0">
+                      <span className="font-medium">{m.name}</span> <span className="text-xs text-slate-500">{m.code}</span>
+                      <span className="block text-xs text-slate-500">{m.line.drug}{m.packaging ? ` · ${m.packaging}` : ""} · tồn {num(m.on_hand)}{v ? ` · ${v.name}` : ""}{m.there ? " · đã có trong phiếu" : ""}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
       {/* One button for the whole day's request. */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
         <Button disabled={!ready.lines || busy === "order"} onClick={() => void placeAll()} title="Lưu một đơn cho mỗi nhà cung cấp và tải sheet hôm nay theo mẫu Order thuoc">
@@ -254,9 +337,9 @@ export function PharmacyRestock() {
       {/* What to order, by vendor. */}
       {groups.length === 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-6 text-sm text-slate-600">
-          <CircleCheck aria-hidden="true" className="size-4 text-emerald-600" /> {q ? "Không có thuốc khớp."
-            : data.rx_days < MIN_WEEKS * 7 ? `Đang gom đơn kê từ ${day(DEMAND_FROM)}: đề xuất sẽ có khi đủ ${MIN_WEEKS} tuần. Bật “Hiện cả thuốc còn đủ” để tự nhập số cần đặt.`
-            : "Không có thuốc nào cần đặt lúc này."}
+          {suggest
+            ? <><CircleCheck aria-hidden="true" className="size-4 text-emerald-600" /> Không có thuốc nào cần đặt lúc này. Thêm thuốc khác ở ô phía trên.</>
+            : <><Plus aria-hidden="true" className="size-4 text-sky-700" /> Phiếu đang trống. Thêm thuốc ở ô phía trên, hoặc bật “Gợi ý theo đơn kê”.</>}
         </p>
       )}
       {groups.map(({ vendor, lines }) => {
@@ -280,7 +363,7 @@ export function PharmacyRestock() {
                     <th className="px-3 py-1.5 font-medium">Thuốc</th>
                     <th className="px-2 py-1.5 text-right font-medium">Tồn</th>
                     <th className="px-2 py-1.5 text-right font-medium">Đang về</th>
-                    <th className="px-2 py-1.5 text-right font-medium">Kê / tuần <Hint text={`Trung bình theo tuần, tối đa ${WINDOW_WEEKS} tuần gần nhất, từ ${day(DEMAND_FROM)}, mọi đơn Labcenter`} /></th>
+                    <th className="px-2 py-1.5 text-right font-medium">Kê / tuần <Hint text={`Trung bình theo tuần, ${WINDOW_WEEKS} tuần gần nhất, mọi đơn Labcenter`} /></th>
                     <th className="px-2 py-1.5 font-medium">Còn</th>
                     <th className="px-2 py-1.5 font-medium">Đặt</th>
                     <th className="px-3 py-1.5 font-medium">Nhà cung cấp</th>
@@ -293,7 +376,16 @@ export function PharmacyRestock() {
                     return (
                       <tr key={l.drug_id} className="align-top">
                         <td className="px-3 py-1.5">
-                          <div className="font-medium">{l.sku?.name ?? l.drug}</div>
+                          <div className="flex items-start gap-1.5">
+                            <span className="font-medium">{l.sku?.name ?? l.drug}</span>
+                            {added.includes(l.drug_id) && <button type="button" className="ml-auto rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-red-700" title="Bỏ khỏi phiếu" aria-label={`Bỏ ${l.sku?.name ?? l.drug} khỏi phiếu`} onClick={() => removeLine(l.drug_id)}><X aria-hidden="true" className="size-4" /></button>}
+                          </div>
+                          {l.skus.length > 1
+                            ? <select className="mt-0.5 h-6 max-w-full rounded border border-slate-200 bg-white text-xs text-slate-600" value={l.sku?.code ?? ""} aria-label={`Sản phẩm KiotViet cần đặt cho ${l.drug}`}
+                                onChange={(e) => setSkuPick((p) => ({ ...p, [l.drug_id]: e.target.value }))}>
+                                {l.skus.map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name} (tồn {num(x.on_hand)})</option>)}
+                              </select>
+                            : null}
                           <div className="text-xs text-slate-500">{l.sku?.code} · {l.drug}{l.sku?.packaging ? ` · ${l.sku.packaging}` : ""}</div>
                           {l.unit_mismatch && <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> KiotViet tính theo {unit}: tự nhập số cần đặt</div>}
                           {l.short > 0 && <div className="text-xs text-red-800" title="Số dòng kê đơn trong 8 tuần mà sáng hôm đó tồn kho không đủ">{l.short} đơn thiếu hàng / {l.lines} đơn</div>}
@@ -304,8 +396,8 @@ export function PharmacyRestock() {
                         <td className="px-2 py-1.5"><Left w={l.weeks_left} /></td>
                         <td className="px-2 py-1.5">
                           <div className="flex items-center gap-1.5">
-                            <input className={`${input} w-16 text-right tabular-nums`} inputMode="numeric" aria-label={`Số ${l.box_word} cần đặt: ${l.sku?.name ?? l.drug}`}
-                              value={typed[l.drug_id] ?? (l.suggest_boxes ? String(l.suggest_boxes) : "")} placeholder="0"
+                            <input id={`restock-boxes-${l.drug_id}`} className={`${input} w-16 text-right tabular-nums`} inputMode="numeric" aria-label={`Số ${l.box_word} cần đặt: ${l.sku?.name ?? l.drug}`}
+                              value={typed[l.drug_id] ?? (boxes ? String(boxes) : "")} placeholder="0"
                               onChange={(e) => setTyped((t) => ({ ...t, [l.drug_id]: e.target.value.replace(/\D/g, "") }))} />
                             <span className="text-xs text-slate-600">{l.box_word}</span>
                           </div>
@@ -334,7 +426,7 @@ export function PharmacyRestock() {
         <details className="rounded-lg border border-slate-200 bg-white">
           <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold">
             <PackageSearch aria-hidden="true" className="size-4 text-sky-700" /> Kê nhiều nhưng chưa có trên kệ <span className="font-normal text-slate-500">({data.missing.length})</span>
-            <Hint text={`Thuốc được kê từ ${day(DEMAND_FROM)} (tối đa ${WINDOW_WEEKS} tuần) mà nhà thuốc chưa có sản phẩm KiotViet hoặc chỉ mua khi có đơn. Thêm sản phẩm ở tab Nhập thuốc mới.`} />
+            <Hint text={`Thuốc được kê trong ${WINDOW_WEEKS} tuần gần nhất mà nhà thuốc chưa có sản phẩm KiotViet hoặc chỉ mua khi có đơn. Thêm sản phẩm ở tab Nhập thuốc mới.`} />
           </summary>
           <table className="w-full border-t border-slate-200 text-sm">
             <thead className="text-left text-xs text-slate-600"><tr><th className="px-3 py-1.5 font-medium">Thuốc</th><th className="px-2 py-1.5 font-medium">Hiện tại</th><th className="px-2 py-1.5 text-right font-medium">Dòng kê</th><th className="px-3 py-1.5 text-right font-medium">Số lượng</th></tr></thead>

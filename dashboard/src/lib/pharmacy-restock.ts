@@ -7,9 +7,9 @@ import { packOptions, unitsPerBox } from "./pharmacy-drugs";
 // The rule, one sentence: when a drug's stock plus what is on its way covers less
 // than REORDER_WEEKS of prescriptions, order enough to cover COVER_WEEKS, in
 // whole boxes. Demand = the last WINDOW_WEEKS of prescription lines (every
-// Labcenter vendor, full quantity, as the fill rate counts it), counted from
-// DEMAND_FROM only (user, 2026-12-11: the Sep–Nov seed is not used for ordering),
-// so the weekly rate is quantity ÷ the weeks the window really covers. A drug prescribed
+// Labcenter vendor, full quantity, as the fill rate counts it), so the weekly rate
+// is quantity ÷ the weeks the window really covers (less than 8 only while the
+// history is shorter). A drug prescribed
 // in fewer than MIN_WEEKS of those weeks gets no suggestion: one big prescription
 // would otherwise order a month of a drug nobody asks for again.
 
@@ -17,7 +17,6 @@ export const WINDOW_WEEKS = 8;
 export const REORDER_WEEKS = 2;
 export const COVER_WEEKS = 4;
 export const MIN_WEEKS = 3;
-export const DEMAND_FROM = "2026-12-11";   // also in the view (migration 20261211090000)
 
 /** Prescribed units a week over a window of `days` days (never less than one week,
  *  so the first day's prescriptions are not read as a week's). */
@@ -30,7 +29,7 @@ export interface RestockRow {
   vendor_id: number | null; proposed_product: string | null;
   on_hand: number; on_order: number; qty_56d: number; lines_56d: number; short_56d: number; weeks_with_rx: number;
   skus: RestockSku[]; rx_until: string | null; stock_day: string | null;
-  rx_from?: string | null; rx_days?: number;   // the window: from 11/12/2026, at most 56 days
+  rx_from?: string | null; rx_days?: number;   // the window: the last 56 days (fewer while history is shorter)
 }
 
 /** A line of the Đặt hàng table, as the API returns it. */
@@ -38,6 +37,8 @@ export interface RestockLine {
   drug_id: number;
   drug: string;              // "Fenofibrate · 145mg · oral solid"
   sku: RestockSku | null;    // the product to order: the one with most on hand
+  skus: RestockSku[];        // every active KiotViet product of the drug (to order another one)
+  stocked: boolean;          // policy "stock": only these get a suggestion
   vendor_id: number | null;
   vendor_guessed: boolean;   // from a past import batch, not picked on the tab
   on_hand: number; on_order: number;
@@ -78,32 +79,43 @@ export function suggestBoxes(o: { weekly: number; onHand: number; onOrder: numbe
   return need > 0 ? Math.ceil(need / Math.max(o.perBox, 1)) : 0;
 }
 
-/** View rows → the lines of the tab. Only drugs we keep on the shelf (policy
- *  stock, a KiotViet product behind it). `pastVendors` = SKU code → vendor, from
+/** View rows → the lines of the tab: every drug with a KiotViet product behind
+ *  it, so any of them can be added to an order by hand. Only drugs we keep on the
+ *  shelf (policy stock) get a suggestion. `pastVendors` = SKU code → vendor, from
  *  the import batches, for a drug nobody has given a vendor yet. */
 export function restockLines(rows: RestockRow[], pastVendors: Map<string, number> = new Map()): RestockLine[] {
   const out: RestockLine[] = [];
   for (const r of rows) {
     const skus = Array.isArray(r.skus) ? r.skus : [];
-    if (r.stock_policy !== "stock" || skus.length === 0) continue;
+    if (skus.length === 0) continue;
+    const stocked = r.stock_policy === "stock";
     const sku = skus[0];
     const { perBox, word, mismatch: unitMismatch } = skuBox(sku);
     const weekly = weeklyRate(n(r.qty_56d), r.rx_days == null ? WINDOW_WEEKS * 7 : n(r.rx_days));
     const onHand = n(r.on_hand), onOrder = n(r.on_order);
     const guessed = r.vendor_id == null ? skus.map((s) => pastVendors.get(s.code)).find((v) => v != null) ?? null : null;
     out.push({
-      drug_id: r.drug_id, drug: drugLabel(r), sku,
+      drug_id: r.drug_id, drug: drugLabel(r), sku, skus, stocked,
       vendor_id: r.vendor_id ?? guessed, vendor_guessed: r.vendor_id == null && guessed != null,
       on_hand: onHand, on_order: onOrder, weekly,
       weeks_left: weekly > 0 ? (onHand + onOrder) / weekly : null,
       lines: n(r.lines_56d), short: n(r.short_56d), weeks_with_rx: n(r.weeks_with_rx),
       per_box: perBox, box_word: word,
-      suggest_boxes: unitMismatch ? 0 : suggestBoxes({ weekly, onHand, onOrder, perBox, weeksWithRx: n(r.weeks_with_rx) }),
+      suggest_boxes: unitMismatch || !stocked ? 0 : suggestBoxes({ weekly, onHand, onOrder, perBox, weeksWithRx: n(r.weeks_with_rx) }),
       unit_mismatch: unitMismatch,
     });
   }
-  // Running out first at the top; nothing prescribed last.
-  return out.sort((a, b) => (a.weeks_left ?? Infinity) - (b.weeks_left ?? Infinity) || b.lines - a.lines);
+  // Shelf drugs first, running out first at the top; nothing prescribed last.
+  return out.sort((a, b) => Number(b.stocked) - Number(a.stocked) || (a.weeks_left ?? Infinity) - (b.weeks_left ?? Infinity) || b.lines - a.lines);
+}
+
+/** The same line ordering another KiotViet product of the drug: its box size,
+ *  box word and unit follow the product. */
+export function withSku(l: RestockLine, code: string): RestockLine {
+  const sku = l.skus.find((s) => s.code === code);
+  if (!sku || sku.code === l.sku?.code) return l;
+  const { perBox, word, mismatch } = skuBox(sku);
+  return { ...l, sku, per_box: perBox, box_word: word, unit_mismatch: mismatch, suggest_boxes: mismatch ? 0 : l.suggest_boxes };
 }
 
 /** Prescribed often, not on our shelf: what keeps the fill rate under 80%. */
