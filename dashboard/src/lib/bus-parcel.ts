@@ -74,11 +74,12 @@ export function parcelReference(psc: string, contents: string[], detail: string)
 }
 
 /**
- * Validate the form and build the Cartrack create payload. `stops` is the station list
+ * Validate the form and build the Cartrack create payload. `links` = the admin's photos,
+ * already uploaded (lib/cartrack-files.ts), added to the D001 stop's note. `stops` is the station list
  * as the server read it — the client's tpl_uuid must be on it. `now` = VN minutes since
  * midnight, for the deadline check.
  */
-export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: number): BuiltParcel {
+export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: number, links: string[] = []): BuiltParcel {
   const stop = stops.find((s) => s.tpl_uuid === input.tpl_uuid);
   if (!stop) return { ok: false, error: "Nhà xe này không có trong danh sách 3PL của PSC tỉnh." };
 
@@ -102,7 +103,9 @@ export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: 
   }
 
   const reference = parcelReference(stop.psc, contents, detail);
-  const pickupNote = [detail, `Gửi nhà xe ${stop.tpl_name} về PSC ${stop.psc}.`].filter(Boolean).join("\n");
+  // Pasted photos ride as public links, numbered "1/ …" like a KQ/VT collect note.
+  const pickupNote = [detail, `Gửi nhà xe ${stop.tpl_name} về PSC ${stop.psc}.`, ...links.map((u, i) => `${i + 1}/ ${u}`)]
+    .filter(Boolean).join("\n");
   const dropoffNote = `Gửi về PSC ${stop.psc}. Ghi mã gửi / biển số xe để chi nhánh nhận hàng.` +
     (deadline ? ` Xe chạy ${deadline}.` : "");
 

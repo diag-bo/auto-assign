@@ -18,7 +18,7 @@ import { placeLabel } from "@/lib/place-label";
  *  (`photo_fallback`, the one photo-less booking the server accepts). */
 const PHOTO_WAIT_MS = 15_000;
 
-const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
+export const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
 
 /**
  * A photo redrawn smaller and smaller until it fits `budget` bytes. Decoded with
@@ -26,7 +26,7 @@ const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexO
  * cannot, which then went up full size — and with `shrink` (the <img> path) after.
  * A PDF, or a photo neither can draw, comes back as it is.
  */
-async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
+export async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
   if (!file.type.startsWith("image/") || typeof createImageBitmap !== "function") return shrink(file);
   let bmp: ImageBitmap;
   try { bmp = await createImageBitmap(file); } catch { return shrink(file); }

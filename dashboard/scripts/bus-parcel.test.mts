@@ -50,6 +50,15 @@ if (timed.ok) {
   assert.deepEqual(s.delivery_windows, [{ time_from: "12:05:00+07:00", time_to: "13:30:00+07:00" }]);
 }
 
+// Pasted photos: their links go on the D001 stop's note, numbered, after the detail.
+const withPics = buildParcelJob({ tpl_uuid: stops[0].tpl_uuid, contents: ["vat_tu"], detail: "1 thùng", deadline: "", driver_id: "" },
+  stops, noon, ["https://x/a.jpg", "https://x/b.jpg"]);
+assert.ok(withPics.ok);
+if (withPics.ok) {
+  const note = String((withPics.payload.stops as Array<Record<string, unknown>>)[0].note);
+  assert.equal(note, "1 thùng\nGửi nhà xe 3PL - TLT về PSC D021.\n1/ https://x/a.jpg\n2/ https://x/b.jpg");
+}
+
 // Refusals.
 const err = (r: ReturnType<typeof buildParcelJob>) => (r.ok ? "" : r.error);
 assert.match(err(buildParcelJob({ tpl_uuid: "nope", contents: ["vat_tu"], detail: "", deadline: "", driver_id: "" }, stops, noon)), /không có trong danh sách/);
