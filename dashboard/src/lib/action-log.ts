@@ -46,3 +46,18 @@ export async function appendGeofenceLog(rows: (string | number | null)[][]): Pro
   await appendLogRows(GF_LOG_ACTION, GF_LOG_HEADERS, rows);
 }
 
+
+// ── Tạo yêu cầu Sapoche (Điều chỉnh job → "Yêu cầu Sapoche") ──────────────
+// Who created a Labcenter delivery request from the dashboard: the admin sign-in,
+// never a typed name. Labcenter itself only sees the service account.
+
+const SAPOCHE_LOG_ACTION = "Tạo yêu cầu Sapoche Log";
+const SAPOCHE_LOG_HEADERS = [
+  "Thời gian", "Người tạo", "driver_id", "Job ID", "Email",
+  "Mã yêu cầu", "Labcenter ID", "Điểm lấy", "Location ID", "SĐT", "Hẹn giao", "Ghi chú",
+];
+
+/** One row in SAPOCHE_LOG_HEADERS order (driver_id and Job ID are null: Labcenter books the job later). */
+export async function appendSapocheLog(row: (string | number | null)[]): Promise<void> {
+  await appendLogRows(SAPOCHE_LOG_ACTION, SAPOCHE_LOG_HEADERS, [row]);
+}
