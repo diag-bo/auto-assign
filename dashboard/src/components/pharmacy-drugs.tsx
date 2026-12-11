@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Ban, BookmarkPlus, BookOpen, Building2, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, BookmarkPlus, BookOpen, Building2, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, isCleanCode } from "@/lib/pharmacy-pricing";
 import { DavRefresh } from "@/components/pharmacy-dav-registry";
 import { PharmacyImport, type RowSeed } from "@/components/pharmacy-import";
 import { PharmacyVendors } from "@/components/pharmacy-vendors";
+import { PharmacyRevenue } from "@/components/pharmacy-revenue";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy, signed in: three tabs, one per job — new drugs to KiotViet + ERP +
@@ -17,15 +18,16 @@ import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drug
 // of one row does the same, price included.
 
 // One tab per job, named for the job rather than the data.
-type Tab = "nhap" | "gan" | "danh-muc" | "ncc";
+type Tab = "nhap" | "gan" | "danh-muc" | "ncc" | "doanh-thu";
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "nhap", label: "Nhập thuốc mới", icon: PackagePlus },
   { id: "gan", label: "Cần gắn thuốc", icon: Link2 },
   { id: "danh-muc", label: "Danh mục", icon: BookOpen },
   { id: "ncc", label: "Nhà cung cấp", icon: Building2 },
+  { id: "doanh-thu", label: "Doanh thu", icon: FileSpreadsheet },
 ];
 // #mot / #add-drug (the one-drug tab, removed 2026-12-10) land on Nhập thuốc mới.
-const tabFromHash = (h: string): Tab => (h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : "nhap");
+const tabFromHash = (h: string): Tab => (h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : h === "#doanh-thu" ? "doanh-thu" : "nhap");
 
 const POLICY_LABEL: Record<StockPolicy, string> = {
   stock: "Giữ trong kho", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới", not_stocking: "Không kinh doanh",
@@ -140,7 +142,7 @@ export function PharmacyDrugs() {
 
   const catalog = useMemo(() => (data ? (catalogQ.trim() ? data.drugs.filter((d) => matchesDrug(d, catalogQ)) : data.drugs) : []), [data, catalogQ]);
   const toLink = data ? data.unmappedNames.length + data.unmappedSkus.length : 0;
-  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null, ncc: null };
+  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null, ncc: null, "doanh-thu": null };
   const tabKeys = (e: React.KeyboardEvent, i: number) => {
     const j = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : -1;
     if (j < 0) return;
@@ -176,8 +178,11 @@ export function PharmacyDrugs() {
         </div>
       </div>
 
-      {loadError && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}. Bấm Tải lại.</p>}
-      {!data && !loadError && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
+      {/* Doanh thu needs none of the drug data, so it never waits for it (or its errors). */}
+      <section {...panel("doanh-thu")}>{tab === "doanh-thu" && <PharmacyRevenue />}</section>
+
+      {loadError && tab !== "doanh-thu" && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}. Bấm Tải lại.</p>}
+      {!data && !loadError && tab !== "doanh-thu" && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
 
 
       {data && (
