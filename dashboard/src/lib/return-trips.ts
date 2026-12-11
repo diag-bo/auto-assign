@@ -12,7 +12,9 @@ export const PSC_OUTBOUND_LABEL = "🛵 Vận chuyển mẫu PSC";
 
 // These PSCs do not generate automatic returns, regardless of driver or shift.
 // D053 has two customer records in the locations sheet; cover both.
+// D046 added 2026-12-11 (user): its runs come back on the driver's own route.
 const NO_RETURN_PSC_IDS = new Set([
+  "16db29e0-73db-11ef-baa3-506b8d9879b5", // D046
   "4daa0bca-2d7b-11f1-9378-fa163ee8d8ac", // D051
   "e6f95bb6-9c5a-11f1-9378-fa163ee8d8ac", // D052
   "41c2df14-b7bc-11f1-9378-fa163ee8d8ac", // D053
@@ -262,6 +264,11 @@ export async function detectAndCreateReturnTrips(
     if (labels.includes(PSC_RETURN_LABEL)) continue;
     if (!outbound.delivery_driver_id) continue;
     if (!allSmartDriverIds.has(outbound.delivery_driver_id)) continue;
+    // Only runs WE made get a ride back. A Cartrack plan job (last_assigned_plan_id
+    // set, laid out ~00:00 by Cartrack's planner) carries the same outbound label but
+    // its day is already planned — 2026-12-11 a plan run D046→D029 done at 07:04 got
+    // a return D029→D046 at 13:18 (job 34564542) the driver was never going to ride.
+    if (outbound.last_assigned_plan_id) continue;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const pickupStop = (outbound.stops ?? []).find((s: any) => s.stop_type_id === 1);

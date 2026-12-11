@@ -6,6 +6,7 @@ const path = require('node:path');
 const ts = require('typescript');
 
 const excluded = [
+  '16db29e0-73db-11ef-baa3-506b8d9879b5', // D046
   '4daa0bca-2d7b-11f1-9378-fa163ee8d8ac', // D051
   'e6f95bb6-9c5a-11f1-9378-fa163ee8d8ac', // D052
   '41c2df14-b7bc-11f1-9378-fa163ee8d8ac', // D053
@@ -16,7 +17,12 @@ const otherPsc = 'a693faa0-3d8a-11ed-9fed-506b8dbc8dfb'; // D019, which visits D
 function fixture() {
   const claims = [], creates = [];
   const deps = {
-    './job-filters': { PSC_RETURN_LABEL: '🛵 Vận chuyển mẫu PSC (về)' },
+    './job-filters': {
+      PSC_RETURN_LABEL: '🛵 Vận chuyển mẫu PSC (về)',
+      PICKUP_PHOTO_TODO: { todo_type_id: 2, description: 'photo' },
+      DROPOFF_PHOTO_TODO: { todo_type_id: 2, description: 'photo' },
+    },
+    './kqvt': { legTodos: () => ({ pickup: [], dropoff: [] }), loadPending: async () => [], savePending: async () => {} },
     './cartrack': {
       createJob: async (payload) => {
         creates.push(payload);
@@ -28,6 +34,7 @@ function fixture() {
     './return-suppress': { loadCleanedReturns: async () => new Map() },
     './smart-log-kv': {
       claimTripAction: async (...args) => { claims.push(args); return true; },
+      releaseTripClaim: async () => {},
     },
   };
   const source = fs.readFileSync(path.join(__dirname, '../src/lib/return-trips.ts'), 'utf8');
@@ -49,13 +56,13 @@ function fixture() {
   });
   return {
     claims, creates,
-    run: (ids) => mod.exports.detectAndCreateReturnTrips(config, 'prod', () => {}, {
-      s2: [], s4: [], s5: ids.map(outbound),
+    run: (ids, plan = {}) => mod.exports.detectAndCreateReturnTrips(config, 'prod', () => {}, {
+      s2: [], s4: [], s5: ids.map((id, i) => ({ ...outbound(id, i), last_assigned_plan_id: plan[i] ?? null })),
     }),
   };
 }
 
-test('D051, D052 and both D053 records never claim or create a return, across repeated cycles', async () => {
+test('D046, D051, D052 and both D053 records never claim or create a return, across repeated cycles', async () => {
   const f = fixture();
   await f.run(excluded);
   await f.run(excluded);
@@ -66,8 +73,15 @@ test('D051, D052 and both D053 records never claim or create a return, across re
 test('the same smart driver still receives a return for another PSC in a mixed cycle', async () => {
   const f = fixture();
   await f.run([...excluded, otherPsc]);
-  assert.deepEqual(f.claims, [['return', 4, 'prod']]);
+  assert.deepEqual(f.claims, [['return', excluded.length, 'prod']]);
   assert.equal(f.creates.length, 1);
   assert.equal(f.creates[0].delivery_driver_id, 'driver');
   assert.deepEqual(f.creates[0].stops.map(s => s.customer_id), ['hub', otherPsc]);
+});
+
+test('a Cartrack plan job never gets a return, an ad-hoc run from the same PSC still does', async () => {
+  const f = fixture();
+  await f.run([otherPsc, otherPsc], { 0: 2816129 });
+  assert.deepEqual(f.claims, [['return', 1, 'prod']]);
+  assert.equal(f.creates.length, 1);
 });
