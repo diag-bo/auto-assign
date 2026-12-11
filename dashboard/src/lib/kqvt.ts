@@ -12,8 +12,8 @@
  *      "Giao KQ/VT …". For a smart client the engine puts that pickup on the holder
  *      first (rankWithHolderFirst); a fixed client's driver is the holder anyway.
  *
- * Waiting longer than WAIT_ALERT_MS — not collected, or collected with no visit to
- * hang the hand-over on — puts a KQVT_WAITING row in "Cần xử lý".
+ * Waiting longer than WAIT_ALERT_MS without being collected puts a KQVT_WAITING row in
+ * "Cần xử lý". Once a driver holds the items it does not (2026-12-11, raisesWaitRow).
  *
  * State is one small Redis hash, keyed by the collect job. The engine reads it once a
  * cycle and does nothing else when it is empty.
@@ -764,6 +764,12 @@ export function waitingTooLong(e: KqvtEntry, now: number): boolean {
   return now - (e.collected_ms ?? e.created_ms) > WAIT_ALERT_MS;
 }
 
+/** Whether a waiting item gets its 24h row in "Cần xử lý". Not once a driver HOLDS it:
+ *  the collect job is completed, and the user (2026-12-11) wants completed jobs out of
+ *  the list. The hand-over still rides the holder's next pickup at the client, and /qr
+ *  still shows "<tài xế> đã lấy, sẽ giao kèm khi tới khách". */
+export const raisesWaitRow = (e: KqvtEntry, now: number) => !e.holder && waitingTooLong(e, now);
+
 /** Smart ranking with the driver holding this client's items moved to the front;
  *  the rest keep their order, so an unavailable holder still falls through. */
 export function rankWithHolderFirst<T>(ranked: T[], holder: string | undefined, idOf: (x: T) => string): T[] {
@@ -970,14 +976,12 @@ export async function kqvtCycle(
       holders.set(e.client_id, e.holder);
       byClient.set(e.client_id, [...(byClient.get(e.client_id) ?? []), e]);
     }
-    if (waitingTooLong(e, now)) {
+    if (raisesWaitRow(e, now)) {
       failed.push({
         job_id: e.job_id,
         customer: `${e.psc_name} → ${e.client_name}`,
         reason: "KQVT_WAITING",
-        detail: e.holder
-          ? `${person(e.holder_name, "Tài xế")} đang giữ ${itemsText(e.items)}, chưa có chuyến lấy mẫu tại khách để giao kèm`
-          : e.job_id < 0
+        detail: e.job_id < 0
             ? e.leg_job
               ? `${itemsText(e.items)} đang trên chuyến về ${e.leg_job} tới ${pscName(e.hops![0])}`
               : e.hops?.length

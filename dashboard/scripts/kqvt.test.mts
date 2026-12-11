@@ -5,7 +5,7 @@
  * in a smart ranking, and who collects for a smart client.
  */
 import assert from "node:assert/strict";
-import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
+import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, raisesWaitRow, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
 import { returnRideable } from "../src/lib/return-trips";
 import { orderWithStopsNext, PROXY_DRIVER_ID } from "../src/lib/cartrack";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
@@ -37,6 +37,9 @@ assert.equal(handoverTarget({ ...entry, holder: undefined }, [job(15, "H", 1)]),
 // 24h counts from collection once collected, from booking before.
 assert.equal(waitingTooLong({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 assert.equal(waitingTooLong({ ...entry, created_ms: 0, collected_ms: 10 }, WAIT_ALERT_MS + 1), false);
+// Held by a driver (collect job completed) → no 24h row, however long (user, 2026-12-11).
+assert.equal(raisesWaitRow({ ...entry, holder: "H", created_ms: 0, collected_ms: 0 }, WAIT_ALERT_MS * 3), false);
+assert.equal(raisesWaitRow({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 
 // Holder first, the rest in their order; absent or already first → same array back.
 const ranked = ["A", "B", "H", "C"];
