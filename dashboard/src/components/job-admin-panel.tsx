@@ -430,15 +430,15 @@ export function JobAdminPanel({
           <Package aria-hidden className="size-3.5" /> Giao KQ/VT
         </button>
         <button type="button" aria-pressed={mode === "sapoche"} onClick={() => setMode("sapoche")} className={modeBtn("sapoche")}
-          title="Tạo yêu cầu lấy mẫu trên Sapoche (Labcenter)">
-          <ClipboardPlus aria-hidden className="size-3.5" /> Sapoche
+          title="Tạo task SPC: yêu cầu lấy mẫu trên Labcenter">
+          <ClipboardPlus aria-hidden className="size-3.5" /> Tạo task SPC
         </button>
       </div>
       <p className="text-xs text-slate-600">{mode === "fix"
         ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
         : mode === "kqvt"
           ? "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."
-          : "Tạo yêu cầu lấy mẫu trên Sapoche, như khách tự gọi: Labcenter tự đặt chuyến."}</p>
+          : "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."}</p>
     </CardHeader>
   );
 
