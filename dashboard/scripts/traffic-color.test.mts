@@ -57,11 +57,18 @@ const route = (x: number, y: number): RGB | null =>
   const bar = (x: number, y: number): RGB | null => (y >= 340 && y < 344 ? RED : x >= 97 && x < 103 && y >= 50 && y < 320 ? BLUE : null);
   assert.equal(scoreJam(canvas(bar), W, H)!.red, 0);
 }
+{
+  // A short red patch (the pin's tip, red text) beside a clear route is dropped.
+  const tip = (x: number, y: number): RGB | null =>
+    x >= 140 && x < 146 && y >= 150 && y < 160 ? RED : x >= 97 && x < 103 && y >= 50 && y < 320 ? BLUE : null;
+  assert.equal(scoreJam(canvas(tip), W, H)!.red, 0);
+}
 // No route on screen at all.
 assert.equal(scoreJam(canvas(() => null), W, H), null);
 assert.equal(jamLevel(null), "none");
 assert.equal(jamLevel({ red: 5, orange: 12 }), "slow");
-assert.equal(jamLevel({ red: 2, orange: 3 }), "clear");
+assert.equal(jamLevel({ red: 1, orange: 3 }), "clear");
+assert.equal(jamLevel({ red: 0, orange: 7 }), "slow", "the first real screenshot");
 assert.equal(worstLevel([{ red: 0, orange: 0 }, { red: 30, orange: 0 }, null]), "jam");
 assert.equal(worstLevel([]), null);
 assert.deepEqual(cleanScore({ red: 20, orange: 10 }), { red: 20, orange: 10 });

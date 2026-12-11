@@ -14,7 +14,9 @@
  *   - counts only LINE-thick shapes (a run of the same colour between ~0.8% and ~4.5% of the
  *     picture wide in its narrow direction), so the red destination pin, food / shop icons,
  *     the blue time bubble or a big coloured card drop out while the route line, a few % wide, stays.
- * Red text still counts a little; a screenshot with no route at all scores null.
+ *   - drops orange / red patches shorter than ~7% of the width (the pin's tip, red
+ *     text), since a jam on the route is a stretch of line.
+ * A screenshot with no route at all scores null.
  */
 
 export type Colour = "blue" | "orange" | "red" | "dark";
@@ -92,11 +94,35 @@ export function scoreJam(data: Uint8ClampedArray | number[], w: number, h: numbe
   // saturated outline only), thin enough not to be a pin, an icon or a card.
   const maxW = Math.max(4, Math.round(w * 0.045));
   const minW = Math.max(2, Math.round(w * 0.008));
-  const n = [0, 0, 0, 0, 0];
+  const keep = new Uint8Array(cls.length);
   for (let i = 0; i < cls.length; i++) {
     const t = Math.min(hRun[i], vRun[i]);
-    if (cls[i] && t >= minW && t <= maxW) n[cls[i]]++;
+    if (cls[i] && t >= minW && t <= maxW) keep[i] = cls[i];
   }
+  // A jam on the route is a STRETCH of line; the red destination pin's tip, red text
+  // or a stray orange speck is a short blob. Drop orange/red patches whose longest
+  // side is under ~7% of the picture width (the pin is ~5.5%).
+  const minLen = Math.max(6, Math.round(w * 0.07));
+  const seen = new Uint8Array(cls.length);
+  const stack: number[] = [];
+  for (let i = 0; i < keep.length; i++) {
+    if (keep[i] < 2 || seen[i]) continue;
+    const patch: number[] = [];
+    let x0 = w, x1 = 0, y0 = rows, y1 = 0;
+    stack.push(i); seen[i] = 1;
+    while (stack.length) {
+      const j = stack.pop()!;
+      patch.push(j);
+      const x = j % w, y = (j - x) / w;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (const k of [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < rows - 1 ? j + w : -1]) {
+        if (k >= 0 && !seen[k] && keep[k] >= 2) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    if (Math.max(x1 - x0, y1 - y0) + 1 < minLen) for (const j of patch) keep[j] = 0;
+  }
+  const n = [0, 0, 0, 0, 0];
+  for (let i = 0; i < keep.length; i++) if (keep[i]) n[keep[i]]++;
   const total = n[1] + n[2] + n[3] + n[4];
   if (total < w * rows * MIN_ROUTE_SHARE) return null;
   return { red: Math.round((100 * (n[3] + n[4])) / total), orange: Math.round((100 * n[2]) / total) };
@@ -107,11 +133,10 @@ export type JamLevel = "jam" | "slow" | "clear" | "none";
 /** What a score means, for the dashboard and the driver's card. */
 export function jamLevel(s: JamScore | null | undefined): JamLevel {
   if (!s) return "none";
-  // The red destination pin alone adds ~3% red to a clear route, so the bars sit
-  // above it. Calibrated on the first real screenshot (2026-12-11): a short orange
-  // stretch on QL13 read red 3 / orange 9 → "slow".
-  if (s.red >= 10) return "jam";
-  if (s.red + s.orange >= 8) return "slow";
+  // Calibrated on the first real screenshot (2026-12-11): a short orange stretch on
+  // QL13 read red 0 / orange 7 → "slow" (the destination pin no longer counts).
+  if (s.red >= 8) return "jam";
+  if (s.red + s.orange >= 5) return "slow";
   return "clear";
 }
 
