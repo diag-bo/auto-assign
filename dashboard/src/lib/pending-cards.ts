@@ -10,6 +10,8 @@
  * renders as two cards: the branch reads that as a double booking and either rings the
  * office or cancels the real one.
  */
+import type { DriverLast } from "./psc-wait";
+
 export interface PendingReq {
   job_id: number;
   reference: string;
@@ -21,6 +23,8 @@ export interface PendingReq {
    *  attached. The published day will not carry this trip for minutes, so the response is
    *  the only place the name can arrive from in time to be worth showing. */
   driver_name?: string;
+  /** Where that driver last was, from the same response (stored day, no Cartrack call). */
+  driver_last?: DriverLast | null;
 }
 
 /** Everything in `list` that is not one of `done` (ids now loaded, or cancelled). */

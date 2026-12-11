@@ -116,3 +116,26 @@ console.log("\nmerged stops (several jobs at one place)");
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 if (failed) process.exit(1);
+
+// ── driverLast: the just-booked card's "last finished stop" ──
+{
+  const { driverLast } = await import("../src/lib/psc-wait.ts");
+  const st = (name: string, completed: string | null, arrived: string | null = null, status = completed ? 4 : 1) =>
+    ({ customer_id: name, customer_name: name, stop_status_id: status, activity_arrived_ts: arrived, activity_completed_ts: completed });
+  // Idle: everything done — last completed stop, nothing pending.
+  const idle = driverLast([
+    { job_status_id: 5, reference_number: "x", stops: [st("BRA - D010", "2026-12-11 13:10:00"), st("BRA - D001", "2026-12-11 14:02:00")] },
+    { job_status_id: 5, reference_number: "y", stops: [st("Clinic A", "2026-12-11 11:00:00"), st("BRA - D001", "2026-12-11 11:40:00")] },
+  ]);
+  if (idle.pending !== 0 || idle.at?.name !== "BRA - D001" || idle.at.ts !== "2026-12-11 14:02:00" || !idle.at.left) throw new Error("idle: " + JSON.stringify(idle));
+  // Busy: standing at a clinic (arrived, not done), one more place ahead.
+  const busy = driverLast([
+    { job_status_id: 4, reference_number: "z", stops: [st("Clinic B", null, "2026-12-11 16:50:00", 2), st("BRA - D001", null)] },
+    { job_status_id: 5, reference_number: "w", stops: [st("BRA - D010", "2026-12-11 16:20:00")] },
+  ]);
+  if (busy.at?.name !== "Clinic B" || busy.at.left || busy.pending !== 1) throw new Error("busy: " + JSON.stringify(busy));
+  // Nothing today.
+  const none = driverLast([]);
+  if (none.at || none.pending !== 0) throw new Error("none: " + JSON.stringify(none));
+  console.log("driverLast ok");
+}

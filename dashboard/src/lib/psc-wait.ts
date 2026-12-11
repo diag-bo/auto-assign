@@ -173,3 +173,51 @@ export function pscWaits(routes: TimelineRoute[] | null | undefined, skipDriver?
   }
   return out;
 }
+
+/** Where a driver was last seen working, for a trip the published day does not carry yet
+ *  (a /qr booking made seconds ago: its card shows the driver before any route does). */
+export interface DriverLast {
+  /** The stop they reached most recently today; absent = nothing reached yet today. */
+  at?: { name: string; ts: string; left: boolean };
+  /** Other places still on their route today (a merged stop is one place). */
+  pending: number;
+}
+
+/** The fields of a stored day's job this reads (SnapJob, structurally — no import, so
+ *  the /qr bundle stays free of the snapshot module). */
+interface LastJob {
+  reference_number?: string | null;
+  labels?: unknown;
+  job_status_id?: number;
+  stops?: {
+    customer_id?: string;
+    customer_name?: string;
+    stop_status_id?: number;
+    activity_arrived_ts?: string | null;
+    activity_completed_ts?: string | null;
+  }[];
+}
+
+/** From the driver's jobs in the STORED day (no Cartrack call): the last stop they
+ *  reached — "left" once it was completed — and how many places are still ahead of them.
+ *  A check-in tap counts as a place they stood, as in routeWaits; it is never pending. */
+export function driverLast(jobs: readonly LastJob[] | null | undefined): DriverLast {
+  let at: DriverLast["at"];
+  const open = new Set<string>();
+  for (const j of jobs ?? []) {
+    const cc = isChamCong(j);
+    for (const s of j.stops ?? []) {
+      const done = !!s.activity_completed_ts || STOP_DONE.has(s.stop_status_id ?? 0);
+      const ts = ts19(s.activity_completed_ts) ?? ts19(s.activity_arrived_ts);
+      if (ts && (!at || ts > at.ts)) at = { name: s.customer_name ?? "", ts, left: !!ts19(s.activity_completed_ts) };
+      if (!done && !cc && j.job_status_id === 4) open.add(s.customer_id || s.customer_name || "");
+    }
+  }
+  // The place they are standing at is not "ahead" of them.
+  if (at && !at.left) {
+    for (const j of jobs ?? []) for (const s of j.stops ?? []) {
+      if ((s.customer_name ?? "") === at.name) open.delete(s.customer_id || s.customer_name || "");
+    }
+  }
+  return { ...(at ? { at } : {}), pending: open.size };
+}
