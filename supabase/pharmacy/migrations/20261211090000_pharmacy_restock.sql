@@ -1,11 +1,13 @@
--- Restock ("Đặt hàng" tab on /pharmacy, 2026-12-11). Run once in the pharmacy
--- project's SQL editor (cuwzbfeneiltjxzspdtn), AFTER 20261209090000.
+-- Restock ("Đặt hàng" tab on /pharmacy, 2026-12-11). Run in the pharmacy
+-- project's SQL editor (cuwzbfeneiltjxzspdtn), AFTER 20261209090000. Safe to run
+-- again: every step checks first, and the vendor fill touches only drugs with none.
 --
 -- 1. pharmacy_drugs.vendor_id: the drug's usual vendor, picked once on the tab.
 -- 2. pharmacy_orders.vendor_id + three columns on order lines, so an order can be
 --    downloaded again exactly as it was sent (SKU, box size, boxes, box word),
 --    and the PO number Procurement gives each vendor's order (column "MÃ").
--- 3. pharmacy_restock: one row per drug with the last 8 weeks of prescriptions,
+-- 3. pharmacy_restock: one row per drug with up to 8 weeks of prescriptions
+--    (from 11/12/2026 on, so it starts empty),
 --    stock and what is on its way. The 8 weeks END on the last day prescriptions
 --    were synced, not today, so a morning sync that missed a few days lowers no
 --    suggestion. The suggestion itself is worked out in lib/pharmacy-restock.ts.
@@ -34,14 +36,20 @@ create index if not exists pharmacy_orders_status on public.pharmacy_orders (sta
 create or replace view public.pharmacy_restock with (security_invoker = true) as
 with last_rx as (
   select max((prescribed_at at time zone 'Asia/Ho_Chi_Minh')::date) as day from public.pharmacy_rx_lines
+), win as (
+  -- Demand counts from 11/12/2026 only (user, 2026-12-11: the Sep–Nov seed is not
+  -- used for ordering), at most the last 56 days. days = how many days it covers.
+  select greatest(last_rx.day - 55, date '2026-12-11') as start, last_rx.day as stop,
+         greatest(last_rx.day - greatest(last_rx.day - 55, date '2026-12-11') + 1, 0) as days
+    from last_rx
 ), stock_day as (
   select max(day) as day from public.pharmacy_stock_daily
 ), demand as (
   select f.drug_id, sum(f.quantity) as qty_56d, count(*) as lines_56d,
          count(*) filter (where f.filled = false) as short_56d,
          count(distinct date_trunc('week', f.rx_day)) as weeks_with_rx
-    from public.pharmacy_rx_fill f, last_rx
-   where f.map_state = 'mapped' and f.quantity > 0 and f.rx_day > last_rx.day - 56
+    from public.pharmacy_rx_fill f, win
+   where f.map_state = 'mapped' and f.quantity > 0 and f.rx_day between win.start and win.stop
    group by 1
 ), held as (
   select drug_id, sum(greatest(on_hand, 0)) as on_hand,
@@ -63,7 +71,8 @@ select d.id as drug_id, d.ingredient, d.strength, d.form, d.stock_policy, d.vend
        coalesce(demand.qty_56d, 0) as qty_56d, coalesce(demand.lines_56d, 0) as lines_56d,
        coalesce(demand.short_56d, 0) as short_56d, coalesce(demand.weeks_with_rx, 0) as weeks_with_rx,
        coalesce(held.skus, '[]'::jsonb) as skus,
-       (select day from last_rx) as rx_until, (select day from stock_day) as stock_day
+       (select day from last_rx) as rx_until, (select day from stock_day) as stock_day,
+       (select start from win) as rx_from, coalesce((select days from win), 0) as rx_days
   from public.pharmacy_drugs d
   left join held on held.drug_id = d.id
   left join coming on coming.drug_id = d.id
