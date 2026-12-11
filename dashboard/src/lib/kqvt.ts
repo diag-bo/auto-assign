@@ -109,9 +109,19 @@ export async function isNear(psc: { lat: number; lon: number }, client: { lat: n
   return road ? road.distance_km < NEAR_KM : true;
 }
 
-/** The direct job's state: cancelled/deleted → drop; delivery stop done → done. */
+/** Cartrack's "Rejected / Failed" job status. A rejected job never runs again (the
+ *  stale-trip cleanup and a driver's refusal both end there), so it ends an item
+ *  exactly as a cancel does — before 2026-12-11 only 7 did, and a rejected collect
+ *  job sat in "Cần xử lý" as "chưa được lấy" for good. */
+const JOB_REJECTED = 3;
+const JOB_CANCELLED = 7;
+const STOP_REJECTED = 5;
+const ended = (job: CollectState | null | undefined) =>
+  job?.job_status_id === JOB_CANCELLED || job?.job_status_id === JOB_REJECTED;
+
+/** The direct job's state: cancelled/rejected/deleted → drop; delivery stop done → done. */
 export function directVerdict(job: CollectState | "gone" | null | undefined): "drop" | "done" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "drop";
+  if (job === "gone" || ended(job)) return "drop";
   if (job?.job_status_id === 5 || job?.stops?.some((s) => s.stop_type_id === 2 && s.stop_status_id === 4)) return "done";
   return "wait";
 }
@@ -223,10 +233,13 @@ export function rideFor(e: KqvtEntry, jobs: Job[], ok: (j: Job) => boolean): Job
   ) ?? null;
 }
 
-/** The carrying return trip: drop-off at the hop done → arrived; cancelled/deleted → lost. */
+/** The carrying return trip: drop-off at the hop done → arrived; cancelled/rejected/
+ *  deleted, or its drop-off at the hop rejected → lost (the item waits for another ride). */
 export function legVerdict(job: CollectState | "gone" | null | undefined, hop: string): "arrived" | "lost" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "lost";
-  if (job?.stops?.some((s) => s.stop_type_id === 2 && s.customer_id === hop && s.stop_status_id === 4)) return "arrived";
+  if (job === "gone" || ended(job)) return "lost";
+  const drop = job?.stops?.find((s) => s.stop_type_id === 2 && s.customer_id === hop);
+  if (drop?.stop_status_id === 4) return "arrived";
+  if (drop?.stop_status_id === STOP_REJECTED) return "lost";
   return "wait";
 }
 
@@ -455,11 +468,17 @@ const driverName = (j: Job) => `${j.driver?.first_name ?? ""} ${j.driver?.last_n
 
 type CollectState = Pick<Job, "job_status_id" | "delivery_driver_id" | "stops">;
 
-/** What the collect job's state means for its waiting item: gone/cancelled → drop it,
- *  stop done by a driver → collected, anything else (including "could not tell") → wait. */
-export function collectVerdict(job: CollectState | "gone" | null | undefined): "drop" | "collected" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "drop";
-  if (job?.delivery_driver_id && job.stops?.[0]?.stop_status_id === 4) return "collected";
+/** What the collect job's state means for its waiting item: gone/cancelled/rejected (or
+ *  its PSC stop rejected) → drop it; stop done by a real driver → collected; the job
+ *  completed with nobody real on it (an admin "Completed manually" while it was parked on
+ *  the proxy) → closed, the dispatcher dealt with it; anything else (including "could not
+ *  tell") → wait. Before 2026-12-11 the last two read as "wait" — or the proxy as the
+ *  holder — and the item stayed in "Cần xử lý" for good. */
+export function collectVerdict(job: CollectState | "gone" | null | undefined): "drop" | "closed" | "collected" | "wait" {
+  if (job === "gone" || ended(job) || job?.stops?.[0]?.stop_status_id === STOP_REJECTED) return "drop";
+  const real = !!job?.delivery_driver_id && job.delivery_driver_id !== PROXY_DRIVER_ID;
+  if (real && job?.stops?.[0]?.stop_status_id === 4) return "collected";
+  if (job?.job_status_id === 5) return "closed";
   return "wait";
 }
 
@@ -882,6 +901,12 @@ export async function kqvtCycle(
       }
       const verdict = e.direct ? "wait" : collectVerdict(collect);
       if (verdict === "drop") { await dropPending(e.job_id); await closeItems(e, { state: "huy", job: e.job_id }); continue; }
+      if (verdict === "closed") {
+        await dropPending(e.job_id);
+        await closeItems(e, { state: "xong", job: e.job_id });
+        log(`Job ${e.job_id} - KQ/VT: chuyến lấy đã hoàn thành thủ công, bỏ khỏi danh sách chờ | ${e.psc_name} → ${e.client_name}`, "INFO");
+        continue;
+      }
       // A collect job parked (or nobody's — rolled over, or booked before every one was
       // parked): give it to the driver of the client's pickup once they are at the PSC,
       // else park it again. Left alone once a real driver holds it.
