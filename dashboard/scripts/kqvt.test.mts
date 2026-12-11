@@ -5,9 +5,9 @@
  * in a smart ranking, and who collects for a smart client.
  */
 import assert from "node:assert/strict";
-import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
+import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, raisesWaitRow, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
 import { returnRideable } from "../src/lib/return-trips";
-import { orderWithStopsNext } from "../src/lib/cartrack";
+import { orderWithStopsNext, PROXY_DRIVER_ID } from "../src/lib/cartrack";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
 import { PSC_DELIVERY_LABEL, PSC_RETURN_LABEL } from "../src/lib/job-filters";
 import type { Job, Mapping } from "../src/lib/types";
@@ -37,6 +37,9 @@ assert.equal(handoverTarget({ ...entry, holder: undefined }, [job(15, "H", 1)]),
 // 24h counts from collection once collected, from booking before.
 assert.equal(waitingTooLong({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 assert.equal(waitingTooLong({ ...entry, created_ms: 0, collected_ms: 10 }, WAIT_ALERT_MS + 1), false);
+// Held by a driver (collect job completed) → no 24h row, however long (user, 2026-12-11).
+assert.equal(raisesWaitRow({ ...entry, holder: "H", created_ms: 0, collected_ms: 0 }, WAIT_ALERT_MS * 3), false);
+assert.equal(raisesWaitRow({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 
 // Holder first, the rest in their order; absent or already first → same array back.
 const ranked = ["A", "B", "H", "C"];
@@ -65,6 +68,14 @@ assert.equal(collectVerdict(one(4, "H", 2)), "wait");
 assert.equal(collectVerdict(one(2, null, 1)), "wait");
 assert.equal(collectVerdict(null), "wait");
 assert.equal(collectVerdict(undefined), "wait");
+// Rejected ends an item like a cancel — the job status (3) or the PSC stop (5) — and a
+// job completed with nobody real on it (admin "Completed manually" while parked on the
+// proxy) is closed, never "held by the proxy" (2026-12-11: closed jobs stayed in Cần xử lý).
+assert.equal(collectVerdict(one(3, "H", 1)), "drop");
+assert.equal(collectVerdict(one(4, "H", 5)), "drop");
+assert.equal(collectVerdict(one(5, null, 4)), "closed");
+assert.equal(collectVerdict(one(5, PROXY_DRIVER_ID, 4)), "closed");
+assert.equal(collectVerdict(one(4, PROXY_DRIVER_ID, 4)), "wait");
 
 // Repeats counted, order kept.
 const it = (text: string) => ({ text, note: "", links: [] });
@@ -108,6 +119,8 @@ assert.equal(legVerdict(ret(6, D001, D007, 4), D007), "wait");
 assert.equal(legVerdict(ret(7, D001, D007, 1, { job_status_id: 7 }), D007), "lost");
 assert.equal(legVerdict("gone", D007), "lost");
 assert.equal(legVerdict(null, D007), "wait");
+assert.equal(legVerdict(ret(8, D001, D007, 1, { job_status_id: 3 }), D007), "lost");
+assert.equal(legVerdict({ job_status_id: 4, delivery_driver_id: "R", stops: [{ stop_type_id: 2, customer_id: D007, stop_status_id: 5 }] } as unknown as Job, D007), "lost");
 
 // Not the end-of-shift ride: due off within 30 min, or off shift, → no ride.
 const at = (h: number, m: number) => new Date(Date.UTC(2026, 9, 25, h - 7, m));
@@ -144,6 +157,7 @@ assert.equal(directVerdict(two(4, 4, 4)), "done");
 assert.equal(directVerdict(two(5, 4, 4)), "done");
 assert.equal(directVerdict(two(7, 1, 1)), "drop");
 assert.equal(directVerdict("gone"), "drop");
+assert.equal(directVerdict(two(3, 1, 1)), "drop");
 assert.equal(directVerdict(null), "wait");
 assert.equal(deliverTodo({ text: "📄 Kết quả", note: "gửi chị Lan", links: [] }), "Giao 📄 Kết quả — gửi chị Lan");
 assert.match(bookedStatus("b1", null, [tagged({ job_id: 5, direct: true, collector: "A", collector_name: "An" })]).status, /Giao trực tiếp — An, chưa lấy/);
