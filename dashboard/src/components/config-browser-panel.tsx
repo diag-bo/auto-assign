@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRightLeft, Building2, ChevronDown, Clock3, Database, MapPin, MapPinOff, Pencil, RefreshCw, Route, Search, SlidersHorizontal, UserPlus, UserRound, X } from "lucide-react";
+import { ArrowRightLeft, Building2, Plus, ChevronDown, Clock3, Database, MapPin, MapPinOff, Pencil, RefreshCw, Route, Search, SlidersHorizontal, UserPlus, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -880,7 +880,11 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
    *  would each hold a baseline taken before the other's writes landed.
    *
    *  Keep the initiating rule so its pencil reflects the open route editor. */
-  const [editing, setEditing] = useState<{ branch: string; pickup: string; dropoff: string; rule_id: number } | null>(null);
+  const [editing, setEditing] = useState<{ branch: string; pickup: string; dropoff: string; rule_id: number; customer_id?: string; fresh?: boolean } | null>(null);
+  /** "Thêm tuyến": a pickup → drop-off pair that may have no rule yet (user, 2026-12-11:
+   *  a route like D010 → Pháp Y had nowhere to be added — the editor only opened from
+   *  a row that already existed). Picks the pair, then opens the same route editor. */
+  const [adding, setAdding] = useState<{ pickup: string; dropoff: string } | null>(null);
   const [editingBusy, setEditingBusy] = useState(false);
   const editorRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -995,6 +999,12 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
             </span>
           )}
           {metaBusy && <span className="text-[11px] text-slate-500">Đang tải thông tin…</span>}
+          <Button size="sm" variant="outline" className="h-9 px-3 text-xs" aria-expanded={!!adding}
+            onClick={() => setAdding(a => a ? null : { pickup: "", dropoff: "" })}
+            disabled={readOnly || loading || metaBusy || !!err || !!editing || !clientMetadata?.length}
+            title={readOnly ? "Chủ nhật: sửa giờ và khu vực trên từng điểm" : "Thêm config cho một tuyến điểm lấy → điểm giao, kể cả tuyến chưa có dòng nào"}>
+            <Plus aria-hidden="true" className="size-3.5"/><Route aria-hidden="true" className="size-3.5"/>Thêm tuyến
+          </Button>
           <Button size="sm" variant="outline" className="h-9 px-3 text-xs" onClick={()=>setCreatingDriver(true)} disabled={metaBusy}
             title="Thêm tài xế mới vào Cartrack và Supabase">
             <UserPlus aria-hidden="true" className="size-3.5"/>Tạo tài xế
@@ -1213,10 +1223,41 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           />
         )}
 
-        {editing && editingRows.length > 0 && <section ref={editorRef} tabIndex={-1} aria-label="Sửa cấu hình tuyến" className="max-h-[60vh] shrink-0 scroll-mt-3 overflow-y-auto rounded-md bg-indigo-50 px-3 pb-3 focus:outline-none">
+        {adding && !editing && (() => {
+          const active = (clientMetadata ?? []).filter(c => !isInactive(clientName(c)));
+          const opts = active.map(c => ({ value: c.customer_id, label: clientName(c) }));
+          const nameOf = (id: string) => active.find(c => c.customer_id === id) ? clientName(active.find(c => c.customer_id === id)!) : "";
+          const open = () => {
+            const pickup = nameOf(adding.pickup), dropoff = nameOf(adding.dropoff);
+            if (!pickup) return;
+            const existing = rows.find(r => !r.unmapped && r.customer_id === adding.pickup && r.dropoff.trim() === dropoff);
+            setAdding(null);
+            setEditing(existing
+              ? { branch: branchKey(existing), pickup: existing.pickup, dropoff: existing.dropoff, rule_id: existing.rule_id }
+              : { branch: adding.pickup, pickup, dropoff, rule_id: 0, customer_id: adding.pickup, fresh: true });
+          };
+          return <section aria-label="Thêm tuyến" className="flex flex-wrap items-end gap-2 rounded-md bg-indigo-50 px-3 py-3">
+            <div className="min-w-[220px] flex-1">
+              <span className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-indigo-950"><MapPin aria-hidden="true" className="size-3.5"/>Điểm lấy</span>
+              <FilterMultiSelect label="Điểm lấy của tuyến mới" multiple={false} values={adding.pickup ? [adding.pickup] : []} options={opts}
+                onChange={v => setAdding(a => a && { ...a, pickup: v[0] ?? "" })} placeholder="Tìm điểm lấy…" />
+            </div>
+            <div className="min-w-[220px] flex-1">
+              <span className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-indigo-950"><Building2 aria-hidden="true" className="size-3.5"/>Điểm giao</span>
+              <FilterMultiSelect label="Điểm giao của tuyến mới" multiple={false} values={adding.dropoff ? [adding.dropoff] : []} options={opts}
+                onChange={v => setAdding(a => a && { ...a, dropoff: v[0] ?? "" })} placeholder="Mọi điểm giao" />
+            </div>
+            <Button size="sm" className="h-9 bg-indigo-600 px-3 text-xs font-semibold hover:bg-indigo-700" disabled={!adding.pickup} onClick={open}>
+              <Pencil aria-hidden="true" className="size-3.5"/>Mở để thêm ca
+            </Button>
+            <Button size="icon" variant="ghost" className="size-9 text-indigo-700" aria-label="Đóng thêm tuyến" onClick={() => setAdding(null)}><X className="size-4" aria-hidden="true" /></Button>
+          </section>;
+        })()}
+
+        {editing && (editingRows.length > 0 || editing.fresh) && <section ref={editorRef} tabIndex={-1} aria-label="Sửa cấu hình tuyến" className="max-h-[60vh] shrink-0 scroll-mt-3 overflow-y-auto rounded-md bg-indigo-50 px-3 pb-3 focus:outline-none">
           <div className="sticky top-0 z-10 flex items-start justify-between gap-3 bg-indigo-50 py-3">
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-indigo-950">{configDay === "sunday" ? "Lịch Chủ nhật của điểm" : editingRows[0].unmapped ? "Thiết lập config" : "Sửa lịch tuyến"}</h3>
+              <h3 className="text-sm font-semibold text-indigo-950">{configDay === "sunday" ? "Lịch Chủ nhật của điểm" : editing.fresh && !editingRows.length ? "Tuyến mới" : editingRows[0].unmapped ? "Thiết lập config" : "Sửa lịch tuyến"}</h3>
               <p className="break-words text-xs leading-relaxed text-indigo-900">{editing.pickup}{editing.dropoff && ` → ${editing.dropoff}`} · {editingRows.filter(r => !r.unmapped).length} ca</p>
             </div>
             <Button size="icon" variant="ghost" className="size-8 shrink-0 text-indigo-700" aria-label="Đóng trình sửa lịch" disabled={editingBusy} onClick={() => setEditing(null)}><X className="size-4" aria-hidden="true" /></Button>
@@ -1233,9 +1274,10 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           /> : <BranchEditor
             configDay={configDay}
             key={`${editing.branch}|${editing.dropoff}`}
-            pickupName={editing.pickup} pickupId={editingRows[0].customer_id} dropoffName={editing.dropoff}
+            pickupName={editing.pickup} pickupId={editingRows[0]?.customer_id ?? editing.customer_id} dropoffName={editing.dropoff}
             rules={rulesOf(editingRows)}
-            extraLines={editingRows[0].unmapped ? [{
+            extraLines={!editingRows.length ? [{ driver: "", start: "", end: "", dropoff: editing.dropoff, assignment_mode: "fixed" }]
+              : editingRows[0].unmapped ? [{
               driver: "", start: "", end: "", dropoff: "",
               assignment_mode: rows.some(row => row.assignment_mode) ? "fixed" : undefined,
               copyFromRuleId: (rows.find(row => !row.unmapped && row.smart) ?? rows.find(row => !row.unmapped))?.rule_id,
