@@ -4,8 +4,8 @@
  * gate (src/proxy.ts matches /api/admin/:path*).
  *
  *   GET   the bus stations, from the PSC tỉnh 3PL list (loadTplEntries: cached 5 min,
- *         the same read /psc-tinh already makes) plus Đà Nẵng's. Fetched once, when
- *         the mode is opened.
+ *         the same read /psc-tinh already makes), Đà Nẵng left out. Fetched once,
+ *         when the mode is opened.
  *   POST  { tpl_uuid, contents[], detail, deadline, driver_id } → one Cartrack create
  *         (assigned at once when a driver is picked), one run-log line naming the admin.
  */
@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminUser } from "@/lib/admin-session";
 import { buildParcelJob, pscShort, type BusStop } from "@/lib/bus-parcel";
 import { createJob, isDriverUnavailableError } from "@/lib/cartrack";
-import { DANANG_PICKUP_ADDRESS, DANANG_PICKUP_NAME, DANANG_PICKUP_UUID, loadTplEntries } from "@/lib/psc-config";
+import { loadTplEntries } from "@/lib/psc-config";
 import { acquireCreateLock, pushRunLog, releaseCreateLock } from "@/lib/smart-log-kv";
 import { vnHoursMinutes, vnTimestamp } from "@/lib/time";
 
@@ -23,11 +23,10 @@ export const maxDuration = 30;
 
 async function busStops(): Promise<BusStop[]> {
   const entries = await loadTplEntries();
-  const stops: BusStop[] = entries.map((e) => ({
+  // Đà Nẵng is left out on purpose (user, 2026-12-11): nothing is sent there this way.
+  return entries.map((e) => ({
     psc: pscShort(e.psc_tinh), tpl_uuid: e.tpl_uuid, tpl_name: e.tpl_name, address: e.address,
   }));
-  stops.push({ psc: "DANANG", tpl_uuid: DANANG_PICKUP_UUID, tpl_name: DANANG_PICKUP_NAME, address: DANANG_PICKUP_ADDRESS });
-  return stops;
 }
 
 export async function GET() {

@@ -14,7 +14,6 @@ import type { ConfigDriver } from "@/lib/types";
 
 const FIELD = "w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm placeholder:text-slate-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 const CONTENT_ICON: Record<ContentKey, typeof Package> = { vat_tu: Package, ket_qua: FileText, tra_mau: TestTube };
-const pscLabel = (p: string) => (p === "DANANG" ? "Đà Nẵng" : p);
 
 interface Made { job_id: number | null; reference: string; at: string; assigned: boolean }
 
@@ -103,7 +102,7 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
           <div className="flex flex-wrap gap-1.5">
             {pscs.map((p) => (
               <button key={p} type="button" aria-pressed={psc === p} onClick={() => pickPsc(p)} className={chip(psc === p)}>
-                {pscLabel(p)}
+                {p}
               </button>
             ))}
           </div>

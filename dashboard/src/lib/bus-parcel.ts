@@ -11,7 +11,8 @@
  * the parcel at the other end. Those to-dos are kept here.
  *
  * The bus stations are the PSC tỉnh 3PL list (master_tpl_entries, the same list the
- * /psc-tinh page books FROM) plus Đà Nẵng's, so a station added there shows up here.
+ * /psc-tinh page books FROM), so a station added there shows up here. Đà Nẵng is not
+ * offered (user, 2026-12-11).
  *
  * Pure: no IO. The route (app/api/admin/bus-parcel) reads the list and creates the job.
  */
@@ -32,7 +33,7 @@ export type ContentKey = (typeof CONTENTS)[number]["key"];
 
 /** One bus station a PSC tỉnh receives parcels through. */
 export interface BusStop {
-  /** Short PSC code as people say it: "D021", "KGiang", "DANANG". */
+  /** Short PSC code as people say it: "D021", "KGiang". */
   psc: string;
   tpl_uuid: string;
   tpl_name: string;
