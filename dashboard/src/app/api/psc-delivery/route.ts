@@ -178,8 +178,14 @@ export async function GET(req: NextRequest) {
 
 interface Delivery { customer_id: string; kind: Kind; note: string; files: UploadFile[] }
 
-/** The request's shape, checked; a Vietnamese message for the PSC, or the deliveries. */
-function parse(body: unknown): string | Delivery[] {
+/**
+ * The request's shape, checked; a Vietnamese message for the PSC, or the deliveries.
+ * Every client needs at least one photo or file of what is being sent (user,
+ * 2026-12-11). `photoFallback` is the form's own resend WITHOUT photos after a slow
+ * upload (PHOTO_WAIT_MS in delivery-booking.tsx): the trip must not be lost to a bad
+ * line, so that one resend is let through and the run log says so.
+ */
+function parse(body: unknown, photoFallback: boolean): string | Delivery[] {
   const list = (body as { deliveries?: unknown } | null)?.deliveries;
   if (!Array.isArray(list) || list.length === 0) return "Chọn ít nhất một khách hàng.";
   if (list.length > MAX_CLIENTS) return `Tối đa ${MAX_CLIENTS} khách hàng mỗi lần.`;
@@ -192,6 +198,7 @@ function parse(body: unknown): string | Delivery[] {
     if (note.length > NOTE_MAX) return `Ghi chú tối đa ${NOTE_MAX} ký tự.`;
     const files = Array.isArray(d.files) ? (d.files as UploadFile[]) : [];
     if (files.length > MAX_PROOF_FILES) return `Tối đa ${MAX_PROOF_FILES} ảnh mỗi khách hàng.`;
+    if (!files.length && !photoFallback) return "Mỗi khách hàng cần ít nhất một ảnh kết quả / vật tư.";
     for (const f of files) {
       if (typeof f?.name !== "string" || f.name.length > 120 || typeof f.dataUrl !== "string" || !DATA_URL.test(f.dataUrl)) return "Chỉ nhận ảnh hoặc PDF.";
       bytes += Math.floor((f.dataUrl.length - f.dataUrl.indexOf(",") - 1) * 3 / 4);
@@ -214,7 +221,8 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   const route = PSC_ROUTES.find((r) => r.pickup === body?.pickup);
   if (!route) return NextResponse.json({ error: "Chi nhánh không hợp lệ." }, { status: 400 });
-  const deliveries = parse(body);
+  const photoFallback = body?.photo_fallback === true;
+  const deliveries = parse(body, photoFallback);
   if (typeof deliveries === "string") return NextResponse.json({ error: deliveries }, { status: 400 });
   if (deliveries.some((d) => !UUID.test(d.customer_id))) {
     return NextResponse.json({ error: "Khách hàng không hợp lệ." }, { status: 400 });
@@ -254,6 +262,9 @@ export async function POST(req: NextRequest) {
 
   after(async () => {
     let sent = false;
+    if (photoFallback) {
+      await pushRunLog([{ ts: vnTimestamp(), level: "WARN", msg: `Giao KQ/VT - mạng chậm, ảnh không gửi kịp: tạo chuyến không kèm ảnh | ${psc}` }]).catch(() => {});
+    }
     try {
       // The client's name: from this instance's directory if it holds one, else one
       // small lookup per client — never a whole-directory load just to name a trip.
@@ -303,7 +314,6 @@ export async function POST(req: NextRequest) {
           // A closed PSC's clinic booked by its open next best (servedPscs) is that PSC's own.
           : planDelivery(route.pickup, dropoff && servedPscs(route.pickup).includes(dropoff) ? route.pickup : dropoff);
         const route_ = plan.hops.map(pscName).join(" → ");
-        const noteLine = [collectTodo(item, client), ...mine.map((u, i) => `Ảnh ${i + 1}: ${u}`)].join("\n");
 
         // Same client, collect job not yet set off → add to it rather than make another.
         // The NEWEST one: an older one that set off stays on the list until collected.
@@ -314,7 +324,7 @@ export async function POST(req: NextRequest) {
           .sort((a, b) => b.created_ms - a.created_ms)[0];
         if (open) {
           const adds = { [open.psc]: [collectTodo(item, client)], ...(open.direct ? { [open.client_id]: [deliverTodo(item)] } : {}) };
-          const r = open.job_id < 0 ? "ok" : await appendStopTodos(open.job_id, adds, "prod", noteLine).catch(() => "failed" as const);
+          const r = open.job_id < 0 ? "ok" : await appendStopTodos(open.job_id, adds, "prod", mine).catch(() => "failed" as const);
           if (r === "ok") {
             open.items.push(item);
             await savePending(open);

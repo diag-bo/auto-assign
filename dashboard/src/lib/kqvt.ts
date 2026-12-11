@@ -416,6 +416,15 @@ export function bookedStatus(bid: string, ending: Ending | null, entries: KqvtEn
 /** The collect to-do / hand-over to-do text for one booking. */
 export const collectTodo = (item: KqvtItem, client: string) =>
   `${item.text} cho ${client}${item.note ? ` — ${item.note}` : ""}`.slice(0, 250);
+/**
+ * The collect stop's note: just the photo links, numbered "1/ …", "2/ …" (user,
+ * 2026-12-11 — what is being sent and for whom is already on each to-do). `after` =
+ * the note already on the stop, so links added to an open job carry on its numbering.
+ */
+export function photoNote(links: string[], after = ""): string {
+  const taken = (after.match(/^(\d+\/ |Ảnh \d+: )/gm) ?? []).length;
+  return links.map((u, i) => `${taken + i + 1}/ ${u}`).join("\n");
+}
 export const handoverTodo = (e: KqvtEntry) =>
   `Giao ${itemsText(e.items)} (từ ${e.psc_name})`.slice(0, 250);
 
@@ -443,7 +452,7 @@ export async function createCollectJob(
     labels: [PSC_DELIVERY_LABEL],
     stops: [{
       stop_type_id: direct ? 1 : 3, customer_id: e.psc, duration: 5,
-      note: [...e.items.map((i) => collectTodo(i, e.client_name)), extraNote, ...links.map((u, i) => `Ảnh ${i + 1}: ${u}`)].filter(Boolean).join("\n"),
+      note: [photoNote(links), extraNote].filter(Boolean).join("\n"),
       todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: collectTodo(i, e.client_name), is_required: true })),
     }, ...(direct ? [{
       stop_type_id: 2, customer_id: e.client_id, duration: 5,
@@ -615,11 +624,12 @@ export function nearest<T extends { deliveryDriverId: string; latitude?: number 
 
 /**
  * Add photo to-dos to stops of a live job (customer → descriptions), keeping every
- * existing to-do; `noteLine` goes on the first. Refuses (returns why) unless every
+ * existing to-do; `links` go on the first stop's note, numbered on from the links already
+ * there (photoNote). Refuses (returns why) unless every
  * stop touched is still "Chờ lấy". Read back: the API answers 200 on writes it discards.
  */
 export async function appendStopTodos(
-  jobId: number, adds: Record<string, string[]>, env: Env, noteLine?: string,
+  jobId: number, adds: Record<string, string[]>, env: Env, links: string[] = [],
 ): Promise<"ok" | "started" | "missing" | "failed"> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const job: any = (await getJobDetails(jobId, env))?.data;
@@ -634,7 +644,7 @@ export async function appendStopTodos(
     if (i < 0) return { stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id };
     return {
       stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id,
-      ...(noteLine && i === 0 ? { note: [s.note, noteLine].filter(Boolean).join("\n") } : {}),
+      ...(links.length && i === 0 ? { note: [s.note, photoNote(links, s.note ?? "")].filter(Boolean).join("\n") } : {}),
       todos: [
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ...(s.todos ?? []).map((t: any) => ({ stop_todo_id: t.stop_todo_id, todo_type_id: t.todo_type_id, description: t.description, is_required: t.is_required !== false })),
