@@ -37,6 +37,7 @@ import { haversineKm } from "./distance";
 import { roadDistancesToPoint, roadDistancesFromPoint, roadDistancesForPairs } from "./distance-cache";
 import { blockingNotes, isChamCong, isCompletedOrRejectedStop, isNoteApproved, isHandDispatchedBooking, DAYTIME_NON_BLOCKING, PSC_DELIVERY_LABEL } from "./job-filters";
 import { kqvtCycle, rankWithHolderFirst, type KqvtCycle } from "./kqvt";
+import { sendoutSplitCycle, isSplitOriginal, SENDOUT_LEG_LABEL } from "./sendout-split";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
 import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, type RefStop, type RefLabel } from "./smart-rank";
@@ -54,12 +55,12 @@ const DUPLICATE_REJECT_REASON =
 // Jobs carrying any of these labels are exempt from duplicate detection.
 // PSC tỉnh jobs are multi-leg provincial routes — the same pickup→dropoff pair
 // is expected to repeat across different legs and should never be blocked.
-const DUPLICATE_EXEMPT_LABELS = [PSC_TINH_LABEL, PSC_RETURN_LABEL];
+const DUPLICATE_EXEMPT_LABELS = [PSC_TINH_LABEL, PSC_RETURN_LABEL, SENDOUT_LEG_LABEL];
 
 // Jobs whose drop-off is never moved off a closed PSC (psc-closing.ts). PSC tỉnh and
 // the engine's own legs are routes designed end to end, and the return-trip and via
 // logic find them again by their exact pickup→dropoff pair.
-const CLOSING_EXEMPT_LABELS = [PSC_TINH_LABEL, PSC_OUTBOUND_LABEL, PSC_VIA_LABEL, PSC_RETURN_LABEL];
+const CLOSING_EXEMPT_LABELS = [PSC_TINH_LABEL, PSC_OUTBOUND_LABEL, PSC_VIA_LABEL, PSC_RETURN_LABEL, SENDOUT_LEG_LABEL];
 
 // Grace before a still-unstarted pickup is flagged overdue on the dashboard —
 // measured from scheduled_delivery_ts for ASAP pickups.
@@ -1525,6 +1526,8 @@ export async function releaseDueProxyJobs(
     // takes it off. Cartrack keeps no later release time on it (it reads back as the
     // minute it was parked), so releasing by time freed it a cycle later (34519760, 04/11).
     if ((job.labels ?? []).includes(PSC_DELIVERY_LABEL)) return false;
+    // A sendout run as two legs (lib/sendout-split.ts) waits for its legs, not a time.
+    if (isSplitOriginal(job)) return false;
     // A just-repaired job is judged on the value we wrote, not on the blank the
     // list was fetched with — otherwise a repair whose time has already passed
     // waits a whole extra cycle for no reason.
@@ -2700,6 +2703,15 @@ export async function autoAssignCycle(
   if (!onlyJobIds) {
     kqvt = await kqvtCycle([...s2Jobs, ...(assignedJobsToday ?? []), ...(cycleS5 ?? [])], env, log, failedJobs, config, leaveEntries)
       .catch((e) => { log(`KQ/VT step failed: ${String(e).slice(0, 120)}`, "WARN"); return kqvt; });
+  }
+
+  // Sendouts run via a hub (lib/sendout-split.ts): park the original, make its legs one
+  // after the other, complete it after the last. Reads only the lists above; the
+  // originals never reach the assign loop.
+  if (!onlyJobIds) {
+    const originals = await sendoutSplitCycle([...s2Jobs, ...(assignedJobsToday ?? []), ...(cycleS5 ?? [])], config, leaveEntries, env, log)
+      .catch((e) => { log(`Sendout split step failed: ${String(e).slice(0, 120)}`, "WARN"); return null; });
+    if (originals?.size) jobs = jobs.filter((j) => !originals.has(j.job_id));
   }
 
   // Smart re-check: the engine's own smart picks whose driver has not set off yet,
