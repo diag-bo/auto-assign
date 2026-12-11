@@ -11,7 +11,7 @@ import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
-  type ImportRow, type Vendor,
+  type ImportRow, type Vendor, VENDORS_CHANGED,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 
@@ -116,6 +116,11 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     try { setBatches((await getJson<{ batches: Batch[] }>("/api/pharmacy/imports")).batches); } catch { setBatches([]); }
   }, []);
   useEffect(() => { void loadVendors(); void loadBatches(); }, [loadVendors, loadBatches]);
+  useEffect(() => {
+    const reload = () => void loadVendors();
+    window.addEventListener(VENDORS_CHANGED, reload);
+    return () => window.removeEventListener(VENDORS_CHANGED, reload);
+  }, [loadVendors]);
 
   const live = rows.filter((r) => !isBlank(r));
   const busy = stage === "busy";
