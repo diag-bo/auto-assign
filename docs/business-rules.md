@@ -63,7 +63,9 @@ Ranking logic (`dashboard/src/app/api/smart-assign/route.ts`):
 
 ## Automatic PSC return trips
 
-Completed PSC outbounds from D051, D052, and D053 do not generate automatic return trips. The exclusion checks the outbound pickup customer ID and covers both D053 customer records, regardless of driver or shift.
+Completed PSC outbounds from D046, D051, D052, and D053 do not generate automatic return trips. The exclusion checks the outbound pickup customer ID and covers both D053 customer records, regardless of driver or shift.
+
+Only outbounds our system created get a return: a Cartrack plan job (`last_assigned_plan_id` set) carries the same "🛵 Vận chuyển mẫu PSC" label but never generates one (2026-12-11).
 
 ## Auto-Plan mode (dashboard toggle)
 
