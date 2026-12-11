@@ -6,20 +6,28 @@
  *   GET   the bus stations, from the PSC tỉnh 3PL list (loadTplEntries: cached 5 min,
  *         the same read /psc-tinh already makes), Đà Nẵng left out. Fetched once,
  *         when the mode is opened.
- *   POST  { tpl_uuid, contents[], detail, deadline, driver_id } → one Cartrack create
+ *   POST  { tpl_uuid, contents[], detail, driver_id, files[] } → photos (pasted
+ *         or picked, ≤3, ≤3 MB) uploaded through the Cartrack carrier (lib/cartrack-files.ts)
+ *         and their links put on the D001 stop's note, then one Cartrack create
  *         (assigned at once when a driver is picked), one run-log line naming the admin.
+ *         A failed or slow upload never costs the trip: it is booked without the photos
+ *         and the answer says so.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminUser } from "@/lib/admin-session";
 import { buildParcelJob, pscShort, type BusStop } from "@/lib/bus-parcel";
 import { createJob, isDriverUnavailableError } from "@/lib/cartrack";
+import { uploadToCartrack, type UploadFile } from "@/lib/cartrack-files";
+import { checkProof } from "@/lib/pay-corrections";
 import { loadTplEntries } from "@/lib/psc-config";
 import { acquireCreateLock, pushRunLog, releaseCreateLock } from "@/lib/smart-log-kv";
-import { vnHoursMinutes, vnTimestamp } from "@/lib/time";
+import { vnTimestamp } from "@/lib/time";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
-export const maxDuration = 30;
+// The photo upload can be slow (KQ/VT saw 17 s+); waiting is not billed CPU.
+export const maxDuration = 90;
+const UPLOAD_WAIT_MS = 45_000;
 
 async function busStops(): Promise<BusStop[]> {
   const entries = await loadTplEntries();
@@ -47,15 +55,18 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return NextResponse.json({ error: `Không đọc được danh sách nhà xe: ${String(e).slice(0, 120)}` }, { status: 502 });
   }
-  const { hours, minutes } = vnHoursMinutes();
-  const built = buildParcelJob({
+  const input = {
     tpl_uuid: String(b?.tpl_uuid ?? ""),
     contents: Array.isArray(b?.contents) ? b.contents.map(String) : [],
     detail: String(b?.detail ?? ""),
-    deadline: String(b?.deadline ?? ""),
     driver_id: String(b?.driver_id ?? ""),
-  }, stops, hours * 60 + minutes);
+  };
+  let built = buildParcelJob(input, stops);
   if (!built.ok) return NextResponse.json({ error: built.error }, { status: 400 });
+  // Same limits as every proof upload (3 files, 3 MB, image or PDF); photos optional.
+  const files: UploadFile[] = Array.isArray(b?.files) ? b.files : [];
+  const fileErr = checkProof("forgot_tap", files);
+  if (fileErr) return NextResponse.json({ error: fileErr }, { status: 400 });
 
   // A double click must not book two runs; the lock lapses on its own (a second parcel
   // to the same station minutes later is rare, and the message says to wait).
@@ -65,6 +76,22 @@ export async function POST(req: NextRequest) {
   }
 
   const who = user.name || user.email;
+  let links: string[] = [];
+  let photoWarning: string | null = null;
+  if (files.length) {
+    try {
+      links = await Promise.race([
+        uploadToCartrack(files),
+        new Promise<never>((_, no) => setTimeout(() => no(new Error("quá lâu")), UPLOAD_WAIT_MS)),
+      ]);
+    } catch (e) {
+      photoWarning = `Chưa đính kèm được ảnh (${String((e as Error).message ?? e).slice(0, 80)}) — chuyến vẫn được tạo, gửi ảnh cho tài xế qua Zalo.`;
+    }
+    if (links.length) {
+      const again = buildParcelJob(input, stops, links);
+      if (again.ok) built = again;
+    }
+  }
   const res = await createJob(built.payload);
   if (!res.ok) {
     // Refused at create: nothing was booked, so a corrected retry need not wait.
@@ -80,7 +107,9 @@ export async function POST(req: NextRequest) {
   void pushRunLog([{
     ts: vnTimestamp(), level: "OK",
     msg: `[Nhà xe] Job ${jobId ?? "?"} - Tạo chuyến D001 → ${built.stop.tpl_name} (gửi ${built.stop.psc}): ${built.reference}` +
-      `${assigned ? "" : " · chưa gán tài xế"} | ${who}`,
+      `${assigned ? "" : " · chưa gán tài xế"}${links.length ? ` · ${links.length} ảnh` : ""}` +
+      `${photoWarning ? " · ẢNH LỖI" : ""} | ${who}`,
   }]);
-  return NextResponse.json({ ok: true, job_id: jobId, reference: built.reference, assigned, by: who });
+  return NextResponse.json({ ok: true, job_id: jobId, reference: built.reference, assigned, photos: links.length,
+    photo_warning: photoWarning, by: who });
 }

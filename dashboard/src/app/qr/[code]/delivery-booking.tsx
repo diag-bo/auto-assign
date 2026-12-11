@@ -13,12 +13,13 @@ import { Camera, Check, Loader2, Package, Paperclip, Plus, RefreshCw, Search, Se
 import { shrink } from "@/components/correction-form";
 import { MAX_PROOF_BYTES, MAX_PROOF_FILES } from "@/lib/pay-corrections";
 import { placeLabel } from "@/lib/place-label";
+import { PasteImageBox, clipboardFiles } from "@/components/paste-image-box";
 
 /** How long a booking with photos may take before it is sent again without them
  *  (`photo_fallback`, the one photo-less booking the server accepts). */
 const PHOTO_WAIT_MS = 15_000;
 
-const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
+export const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
 
 /**
  * A photo redrawn smaller and smaller until it fits `budget` bytes. Decoded with
@@ -26,7 +27,7 @@ const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexO
  * cannot, which then went up full size — and with `shrink` (the <img> path) after.
  * A PDF, or a photo neither can draw, comes back as it is.
  */
-async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
+export async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
   if (!file.type.startsWith("image/") || typeof createImageBitmap !== "function") return shrink(file);
   let bmp: ImageBitmap;
   try { bmp = await createImageBitmap(file); } catch { return shrink(file); }
@@ -182,6 +183,9 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
   // Clients with no photo yet: the send button waits for them.
   const missing = rows.filter((r) => !r.files.length).length;
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  // Pasted (Ctrl+V anywhere in the client's card, or the "Dán ảnh" box) or picked.
+  const addFiles = (i: number, files: File[]) =>
+    setRows((rs) => rs.map((r, k) => (k === i ? { ...r, files: [...r.files, ...files].slice(0, MAX_PROOF_FILES) } : r)));
   const add = (c: Customer) => {
     if (!rows.some((r) => r.c.customer_id === c.customer_id)) setRows([...rows, { c, kind: "KQ", note: "", files: [] }]);
     setQ(""); setHits([]);
@@ -302,7 +306,8 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
       {q.trim().length >= 3 && !searching && hits.length === 0 && <p className="text-xs text-slate-500">{sales ? "Không tìm thấy khách hàng của bạn nhận KQ/VT từ chi nhánh này." : admin ? "Không tìm thấy khách hàng nhận KQ/VT từ chi nhánh này." : "Không tìm thấy khách hàng giao mẫu về chi nhánh này."}</p>}
 
       {rows.map((r, i) => (
-        <div key={r.c.customer_id} className="border border-slate-200 rounded-xl p-3 space-y-2">
+        <div key={r.c.customer_id} className="border border-slate-200 rounded-xl p-3 space-y-2"
+          onPaste={(e) => { const f = clipboardFiles(e.clipboardData, true); if (f.length) { e.preventDefault(); addFiles(i, f); } }}>
           <div className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
               <div className="text-sm font-bold text-slate-800">{r.c.customer_name}</div>
@@ -328,11 +333,14 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
             </div>
           ))}
           {r.files.length < MAX_PROOF_FILES && (
-            <label className={`flex items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold border border-dashed rounded-lg cursor-pointer ${r.files.length ? "text-blue-700 border-blue-300" : "text-red-700 border-red-400 bg-red-50"}`}>
-              <Camera aria-hidden className="w-3.5 h-3.5" /> {r.files.length ? "Thêm ảnh hoặc tệp" : "Chụp ảnh kết quả / vật tư (bắt buộc)"}
-              <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
-                onChange={(e) => { set(i, { files: [...r.files, ...Array.from(e.target.files ?? [])].slice(0, MAX_PROOF_FILES) }); e.target.value = ""; }} />
-            </label>
+            <div className="flex gap-2">
+              <label className={`flex flex-1 items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold border border-dashed rounded-lg cursor-pointer ${r.files.length ? "text-blue-700 border-blue-300" : "text-red-700 border-red-400 bg-red-50"}`}>
+                <Camera aria-hidden className="w-3.5 h-3.5" /> {r.files.length ? "Thêm ảnh hoặc tệp" : "Chụp ảnh kết quả / vật tư (bắt buộc)"}
+                <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
+                  onChange={(e) => { addFiles(i, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+              </label>
+              <PasteImageBox pdf onFiles={(f) => addFiles(i, f)} className="min-h-[44px] rounded-lg px-3 text-xs font-semibold" />
+            </div>
           )}
         </div>
       ))}

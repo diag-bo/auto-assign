@@ -51,8 +51,6 @@ export interface BusParcelInput {
   tpl_uuid: string;
   contents: string[];
   detail: string;
-  /** "HH:MM" the parcel must be at the counter by (the bus leaves), or "". */
-  deadline: string;
   driver_id: string;
 }
 
@@ -60,7 +58,6 @@ export type BuiltParcel =
   | { ok: true; stop: BusStop; payload: Record<string, unknown>; reference: string }
   | { ok: false; error: string };
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The reference the driver and the dispatcher read: same shape as the hand-made ones
@@ -74,11 +71,12 @@ export function parcelReference(psc: string, contents: string[], detail: string)
 }
 
 /**
- * Validate the form and build the Cartrack create payload. `stops` is the station list
- * as the server read it — the client's tpl_uuid must be on it. `now` = VN minutes since
- * midnight, for the deadline check.
+ * Validate the form and build the Cartrack create payload. `links` = the admin's photos,
+ * already uploaded (lib/cartrack-files.ts), added to the D001 stop's note. `stops` is the station list
+ * as the server read it — the client's tpl_uuid must be on it. No time window: the
+ * dispatcher times the run by hand (the "Xe chạy lúc" field was removed, user 2026-12-11).
  */
-export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: number): BuiltParcel {
+export function buildParcelJob(input: BusParcelInput, stops: BusStop[], links: string[] = []): BuiltParcel {
   const stop = stops.find((s) => s.tpl_uuid === input.tpl_uuid);
   if (!stop) return { ok: false, error: "Nhà xe này không có trong danh sách 3PL của PSC tỉnh." };
 
@@ -90,21 +88,11 @@ export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: 
   const driverId = (input.driver_id ?? "").trim();
   if (driverId && !UUID.test(driverId)) return { ok: false, error: "Tài xế không hợp lệ." };
 
-  let window: { time_from: string; time_to: string } | null = null;
-  const deadline = (input.deadline ?? "").trim();
-  if (deadline) {
-    const m = HHMM.exec(deadline);
-    if (!m) return { ok: false, error: "Giờ xe chạy không hợp lệ (HH:MM)." };
-    const dl = Number(m[1]) * 60 + Number(m[2]);
-    if (dl <= nowMin + 10) return { ok: false, error: "Giờ xe chạy phải sau bây giờ ít nhất 10 phút." };
-    const from = `${String(Math.floor(nowMin / 60)).padStart(2, "0")}:${String(nowMin % 60).padStart(2, "0")}:00+07:00`;
-    window = { time_from: from, time_to: `${deadline}:00+07:00` };
-  }
-
   const reference = parcelReference(stop.psc, contents, detail);
-  const pickupNote = [detail, `Gửi nhà xe ${stop.tpl_name} về PSC ${stop.psc}.`].filter(Boolean).join("\n");
-  const dropoffNote = `Gửi về PSC ${stop.psc}. Ghi mã gửi / biển số xe để chi nhánh nhận hàng.` +
-    (deadline ? ` Xe chạy ${deadline}.` : "");
+  // Pasted photos ride as public links, numbered "1/ …" like a KQ/VT collect note.
+  const pickupNote = [detail, `Gửi nhà xe ${stop.tpl_name} về PSC ${stop.psc}.`, ...links.map((u, i) => `${i + 1}/ ${u}`)]
+    .filter(Boolean).join("\n");
+  const dropoffNote = `Gửi về PSC ${stop.psc}. Ghi mã gửi / biển số xe để chi nhánh nhận hàng.`;
 
   const payload: Record<string, unknown> = {
     job_type_id: 1,
@@ -114,7 +102,6 @@ export function buildParcelJob(input: BusParcelInput, stops: BusStop[], nowMin: 
       { stop_type_id: 1, customer_id: LAB_CUSTOMER_ID, duration: 5, note: pickupNote, todos: [PICKUP_PHOTO_TODO] },
       {
         stop_type_id: 2, customer_id: stop.tpl_uuid, duration: 10, note: dropoffNote,
-        ...(window ? { delivery_windows: [window] } : {}),
         todos: [DROPOFF_PARCEL_PHOTO, DROPOFF_CODE_NOTE, DROPOFF_COUNTER_NOTE],
       },
     ],
