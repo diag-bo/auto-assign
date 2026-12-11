@@ -5,6 +5,7 @@ import { isFreshFix, positionOf } from "@/lib/cham-cong-geo";
 import { sbInsert, sbPatch, sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
 import { checkPhotos, currentLeg, mapsLink, phoneMapsLink, MAX_PHOTOS, type LegStop } from "@/lib/traffic-report";
+import { cleanScore, type JamScore } from "@/lib/traffic-color";
 import { proofUploadConfigured, uploadToCartrack, type UploadFile } from "@/lib/cartrack-files";
 
 export const runtime = "nodejs";
@@ -29,7 +30,9 @@ export const preferredRegion = "sin1";
  *
  * PUT { report_id, files } — the driver's screenshots of Google Maps on their own
  * phone (the page opens it with phoneMapsLink), uploaded to Cartrack as public proof
- * links (lib/cartrack-files.ts) and added to the report's photo_urls. Only the
+ * links (lib/cartrack-files.ts) and added to the report's photo_urls. `jam` carries,
+ * per file, the traffic colours the phone read off it ({red, orange} % of the route,
+ * lib/traffic-color.ts), stored in photo_jam beside each link. Only the
  * driver's own report of today; at most MAX_PHOTOS in all.
  */
 
@@ -138,13 +141,13 @@ export async function PUT(req: NextRequest) {
   if (!supabaseConfigured()) return NextResponse.json({ error: "Chưa cấu hình hệ thống lưu trữ." }, { status: 503 });
   if (!proofUploadConfigured()) return NextResponse.json({ error: "Chưa cấu hình nơi lưu ảnh." }, { status: 503 });
 
-  const body = (await req.json().catch(() => null)) as { report_id?: unknown; files?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { report_id?: unknown; files?: unknown; jam?: unknown } | null;
   const id = Number(body?.report_id);
   if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: "Thiếu lần báo kẹt xe." }, { status: 400 });
 
   // Own report, today only: the driver id comes from the cookie, never the body.
-  const [row] = await sbSelect<{ id: number; photo_urls: string[] | null }>(TABLE,
-    `select=id,photo_urls&id=eq.${id}&driver_id=eq.${s.driver_id}&report_date=eq.${vnDate()}&limit=1`).catch(() => []);
+  const [row] = await sbSelect<{ id: number; photo_urls: string[] | null; photo_jam: (JamScore | null)[] | null }>(TABLE,
+    `select=id,photo_urls,photo_jam&id=eq.${id}&driver_id=eq.${s.driver_id}&report_date=eq.${vnDate()}&limit=1`).catch(() => []);
   if (!row) return NextResponse.json({ error: "Không tìm thấy lần báo kẹt xe này (chỉ gửi ảnh trong ngày)." }, { status: 404 });
   const have = row.photo_urls ?? [];
   const bad = checkPhotos(body?.files, have.length);
@@ -158,11 +161,16 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: "Chưa tải được ảnh lên, vui lòng thử lại." }, { status: 502 });
   }
   const all = [...have, ...links].slice(0, MAX_PHOTOS);
+  // Traffic colours the phone read off each screenshot (lib/traffic-color.ts), kept
+  // index for index with photo_urls; a missing or malformed one is null.
+  const sent = Array.isArray(body?.jam) ? body!.jam : [];
+  const oldJam = have.map((_, i) => cleanScore(row.photo_jam?.[i]));
+  const jam = [...oldJam, ...links.map((_, i) => cleanScore(sent[i]))].slice(0, MAX_PHOTOS);
   try {
-    await sbPatch(TABLE, `id=eq.${row.id}&driver_id=eq.${s.driver_id}`, { photo_urls: all });
+    await sbPatch(TABLE, `id=eq.${row.id}&driver_id=eq.${s.driver_id}`, { photo_urls: all, photo_jam: jam });
   } catch (e) {
     console.error("[traffic-report] save photos:", e instanceof Error ? e.message : e);
     return NextResponse.json({ error: "Đã tải ảnh nhưng chưa lưu được, vui lòng thử lại." }, { status: 502 });
   }
-  return NextResponse.json({ ok: true, photos: all.length });
+  return NextResponse.json({ ok: true, photos: all.length, jam });
 }

@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import { TrafficCone, Loader2, CheckCircle2, AlertCircle, Smartphone, Pencil, Navigation, Camera, ImagePlus, Flag, CircleDot, Circle, ShieldAlert } from "lucide-react";
 import { shrink } from "@/components/correction-form";
 import { MAX_PHOTOS, MAX_PHOTOS_PER_UPLOAD } from "@/lib/traffic-report";
+import { scoreJam, worstLevel, type JamScore } from "@/lib/traffic-color";
 import { placeName } from "@/lib/display-names";
 import { cartrackAppLink } from "@/lib/cartrack-app-link";
 
@@ -59,16 +60,38 @@ async function postReport(toStopId?: number): Promise<Outcome> {
   return { ok: true, data: data as Result };
 }
 
-async function putPhotos(reportId: number, files: File[]): Promise<{ ok: true; photos: number } | { ok: false; error: string; expired?: boolean }> {
-  const shrunk = await Promise.all(files.map(shrink));
+/** Read the traffic colours off one screenshot, on the phone (lib/traffic-color.ts).
+ *  360 px wide is plenty for colour shares and quick on an old phone. Never throws. */
+async function readJam(file: File): Promise<JamScore | null> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error("img")); img.src = url; });
+    const w = Math.min(360, img.naturalWidth), h = Math.round((img.naturalHeight * w) / img.naturalWidth);
+    if (!w || !h) return null;
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    return scoreJam(ctx.getImageData(0, 0, w, h).data, w, h);
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function putPhotos(reportId: number, files: File[]): Promise<{ ok: true; photos: number; sent: (JamScore | null)[] } | { ok: false; error: string; expired?: boolean }> {
+  const [shrunk, jam] = await Promise.all([Promise.all(files.map(shrink)), Promise.all(files.map(readJam))]);
   const res = await fetch("/api/traffic-report", {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ report_id: reportId, files: shrunk }),
+    body: JSON.stringify({ report_id: reportId, files: shrunk, jam }),
   });
   const data = await res.json().catch(() => null);
   if (res.status === 401) return { ok: false, expired: true, error: "Phiên đăng nhập đã hết hạn." };
   if (!res.ok || !data?.ok) return { ok: false, error: data?.error ?? "Chưa gửi được ảnh, vui lòng thử lại." };
-  return { ok: true, photos: data.photos };
+  return { ok: true, photos: data.photos, sent: jam };
 }
 
 export function TrafficReportButton({ big = false, onExpired }: { big?: boolean; onExpired?: () => void }) {
@@ -123,7 +146,7 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
         return;
       }
       keep({ ...to, photos: p.photos });
-      setPhotoMsg({ ok: true, text: `Đã gửi ${files.length} ảnh.` });
+      setPhotoMsg(photoVerdict(files.length, p.sent));
     } catch {
       setPhotoMsg({ ok: false, text: "Không đọc hoặc gửi được ảnh, vui lòng thử lại." });
     } finally {
@@ -260,6 +283,17 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
       )}
     </div>
   );
+}
+
+/** What the driver is told after sending, from the colours read off the pictures. */
+function photoVerdict(n: number, sent: (JamScore | null)[]): { ok: boolean; text: string } {
+  const lvl = worstLevel(sent);
+  const best = sent.filter((x): x is JamScore => !!x).sort((a, b) => b.red + b.orange - (a.red + a.orange))[0];
+  if (lvl === "none") {
+    return { ok: false, text: `Đã gửi ${n} ảnh, nhưng ảnh không thấy đường đi trên Google Maps. Nếu được, chụp lại màn hình có đường đi màu xanh / đỏ rồi bấm Thêm ảnh.` };
+  }
+  const what = lvl === "jam" ? "đoạn kẹt màu đỏ" : lvl === "slow" ? "đoạn chậm màu cam" : "đường chủ yếu màu xanh (thông)";
+  return { ok: true, text: `Đã gửi ${n} ảnh. Ảnh cho thấy ${what}${best && lvl !== "clear" ? ` (đỏ ${best.red}%, cam ${best.orange}%)` : ""}.` };
 }
 
 function Step({ n, state, title, children }: { n: number; state: "done" | "now" | "todo"; title: string; children?: React.ReactNode }) {

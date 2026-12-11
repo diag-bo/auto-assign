@@ -35,7 +35,7 @@ const COMPLETED = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a leg row needs to explain its verdict: both clocks, both targets. */
 const TRAFFIC = "traffic_reports";
-const TRAFFIC_COLS = "id,driver_id,driver_name,reported_at,last_reported_at,taps,from_job_id,from_name,from_lat,from_lon,to_job_id,to_name,to_lat,to_lon,driver_lat,driver_lon,position_age_s,photo_urls";
+const TRAFFIC_COLS = "id,driver_id,driver_name,reported_at,last_reported_at,taps,from_job_id,from_name,from_lat,from_lon,to_job_id,to_name,to_lat,to_lon,driver_lat,driver_lon,position_age_s,photo_urls,photo_jam";
 const LEG_COLS = "seq,from_job_id,to_job_id,from_name,to_name,departed_ts,arrived_ts,available_at,tat_mins,idle_mins,distance_km,target_mins,eta_mins,benchmark_mins,on_time,long_gap,unscored";
 
 export async function GET(req: NextRequest) {

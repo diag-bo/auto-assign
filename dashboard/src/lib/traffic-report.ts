@@ -166,6 +166,8 @@ export interface TrafficReport {
   driver_lon: number | null;
   position_age_s: number | null;
   photo_urls: string[];
+  /** Per photo, the traffic colours read off it (lib/traffic-color.ts); null = no route found. */
+  photo_jam?: ({ red: number; orange: number } | null)[] | null;
 }
 
 export interface LegForMatch {

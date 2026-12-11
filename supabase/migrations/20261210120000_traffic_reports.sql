@@ -32,9 +32,15 @@ create table if not exists public.traffic_reports (
   -- Screenshots the driver took of Google Maps on their own phone (live traffic),
   -- stored as public Cartrack proof links (lib/cartrack-files.ts). At most 6.
   photo_urls        text[] not null default '{}',
+  -- Per screenshot, index for index with photo_urls: the traffic colours the driver's
+  -- phone read off it, {"red": %, "orange": %} of Google's route line (blue = clear),
+  -- or null when no route was found (lib/traffic-color.ts). A hint, not proof.
+  photo_jam         jsonb not null default '[]',
   created_at        timestamptz not null default now()
 );
 create unique index if not exists traffic_reports_leg_idx
   on public.traffic_reports (driver_id, report_date, from_key);
 create index if not exists traffic_reports_date_idx on public.traffic_reports (report_date);
+-- Safe to re-run on a table made from the first version of this file.
+alter table public.traffic_reports add column if not exists photo_jam jsonb not null default '[]';
 alter table public.traffic_reports enable row level security;

@@ -33,6 +33,7 @@ import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
 import { TrafficMap } from "./traffic-map";
 import { mapsLink, matchLeg, type TrafficReport } from "@/lib/traffic-report";
+import { jamLevel, worstLevel, type JamLevel, type JamScore } from "@/lib/traffic-color";
 
 type Count = { total: number; pass: number; fail: number };
 /** jobs: every Job_id on the driver's legs; trips: how many of them the trips
@@ -280,17 +281,40 @@ function TrafficVerdict({ leg }: { leg: LegVerdict | null }) {
   return <span className="font-semibold text-red-600">Trễ{over != null ? ` ${over}'` : ""}</span>;
 }
 
+/** What the screenshot colours say (lib/traffic-color.ts): Google draws the route blue
+ *  where it is clear, orange where slow, red where jammed. A hint read by the phone. */
+const JAM_LOOK: Record<JamLevel, { dot: string; label: string; why: string }> = {
+  jam: { dot: "bg-red-600", label: "Kẹt", why: "Ảnh có đoạn đường màu đỏ trên lộ trình" },
+  slow: { dot: "bg-orange-400", label: "Chậm", why: "Ảnh có đoạn đường màu cam trên lộ trình" },
+  clear: { dot: "bg-blue-500", label: "Thông", why: "Lộ trình trong ảnh chủ yếu màu xanh" },
+  none: { dot: "bg-slate-300", label: "Không thấy đường", why: "Không tìm thấy lộ trình Google Maps trong ảnh" },
+};
+const jamPct = (s: JamScore | null | undefined) => (s ? ` · đỏ ${s.red}%, cam ${s.orange}%` : "");
+
+function JamChip({ level, score }: { level: JamLevel; score?: JamScore | null }) {
+  const look = JAM_LOOK[level];
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-slate-700" title={`${look.why}${jamPct(score)}. Máy đọc màu ảnh, chỉ để tham khảo.`}>
+      <span className={`inline-block size-2.5 rounded-full ${look.dot}`} aria-hidden="true" />
+      {look.label}
+    </span>
+  );
+}
+
 /** A driver's screenshot of Google Maps, opening full size in a new tab. */
-function Shot({ url, n }: { url: string; n: number }) {
+function Shot({ url, n, score }: { url: string; n: number; score?: JamScore | null }) {
   const [broken, setBroken] = useState(false);
   return (
+    <div className="shrink-0 space-y-0.5">
     <a href={url} target="_blank" rel="noreferrer" title={`Mở ảnh ${n} (tab mới)`}
-      className="block h-40 w-24 shrink-0 rounded-md border border-slate-300 overflow-hidden bg-white hover:border-blue-500">
+      className="block h-40 w-24 rounded-md border border-slate-300 overflow-hidden bg-white hover:border-blue-500">
       {broken
         ? <span className="size-full grid place-items-center text-slate-500 text-[11px]"><ImageOff className="size-4" />Ảnh {n}</span>
         // eslint-disable-next-line @next/next/no-img-element
         : <img src={url} alt={`Ảnh Google Maps tài xế chụp ${n}`} loading="lazy" className="size-full object-cover object-top" onError={() => setBroken(true)} />}
     </a>
+    {score !== undefined && <JamChip level={jamLevel(score)} score={score} />}
+    </div>
   );
 }
 
@@ -317,6 +341,7 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
               <th className={th}>Tài xế</th>
               <th className={th}>Chặng</th>
               <th className={th} title="Kết quả TAT của chặng có giờ báo nằm trong (từ lúc rời điểm trước đến lúc tới)">TAT chặng</th>
+              <th className={th} title="Màu đường trong ảnh Google Maps tài xế gửi (xanh = thông, cam = chậm, đỏ = kẹt). Máy đọc màu, chỉ để tham khảo.">Ảnh cho thấy</th>
               <th className={th}>Bản đồ</th>
             </tr>
           </thead>
@@ -342,6 +367,14 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
                     </td>
                     <td className={`${td} whitespace-nowrap`}><TrafficVerdict leg={r.leg} /></td>
                     <td className={`${td} whitespace-nowrap`}>
+                      {(() => {
+                        const lvl = worstLevel(shots.map((_, i) => r.photo_jam?.[i] ?? null));
+                        if (!lvl) return <span className="text-slate-400">{shots.length ? "—" : "Chưa có ảnh"}</span>;
+                        const top = (r.photo_jam ?? []).filter((x): x is JamScore => !!x).sort((a, b) => b.red + b.orange - (a.red + a.orange))[0];
+                        return <JamChip level={lvl} score={top} />;
+                      })()}
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}>
                       {hasMap && (
                         <button onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen} title="Xem vị trí lúc báo trên bản đồ"
                           className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${isOpen ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
@@ -358,10 +391,10 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
                     </td>
                   </tr>
                   {isOpen && (
-                    <tr><td colSpan={5} className="bg-slate-50 px-3 py-2 space-y-1">
+                    <tr><td colSpan={6} className="bg-slate-50 px-3 py-2 space-y-1">
                       {shots.length > 0 && (
                         <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Ảnh Google Maps tài xế chụp">
-                          {shots.map((u, i) => <Shot key={u} url={u} n={i + 1} />)}
+                          {shots.map((u, i) => <Shot key={u} url={u} n={i + 1} score={r.photo_jam?.[i] ?? null} />)}
                         </div>
                       )}
                       <TrafficMap
@@ -707,7 +740,7 @@ export function TatDailyPanel() {
                         <td className={td}>{pct(data.attendance.PT[st] ?? 0, attTotal("PT"))}</td>
                       </tr>
                       {open && (
-                        <tr><td colSpan={5} className="bg-slate-50 px-2 pb-2">
+                        <tr><td colSpan={6} className="bg-slate-50 px-2 pb-2">
                           <table className="w-full text-xs">
                             <thead className={head}>
                               <tr>
