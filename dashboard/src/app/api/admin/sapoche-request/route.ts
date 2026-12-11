@@ -13,7 +13,7 @@ import { appendSapocheLog } from "@/lib/action-log";
 import { indexCustomer, rankCustomers, type Indexed } from "@/lib/customer-search";
 import { codeLabel } from "@/lib/place-label";
 import { buildRequestBody, createSapocheRequest } from "@/lib/sapoche-request";
-import { acquireCreateLock, pushRunLog } from "@/lib/smart-log-kv";
+import { acquireCreateLock, pushRunLog, releaseCreateLock } from "@/lib/smart-log-kv";
 import { sbSelect } from "@/lib/supabase-rest";
 import { vnTimestamp } from "@/lib/time";
 
@@ -83,7 +83,8 @@ export async function POST(req: NextRequest) {
   if (!place) return NextResponse.json({ error: "Điểm này không có trong Master (hoặc chưa liên kết Labcenter)" }, { status: 400 });
 
   // A double click must not make two requests; the lock lapses on its own.
-  if (!(await acquireCreateLock(`sapoche:${place.location_id}`).catch(() => true))) {
+  const lock = `sapoche:${place.location_id}`;
+  if (!(await acquireCreateLock(lock).catch(() => true))) {
     return NextResponse.json({ error: "Vừa tạo yêu cầu cho điểm này — đợi một lát rồi thử lại nếu cần thêm." }, { status: 409 });
   }
 
@@ -94,7 +95,11 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return NextResponse.json({ error: `Không gửi được tới Labcenter: ${String(e).slice(0, 160)} — kiểm tra Sapoche trước khi tạo lại` }, { status: 502 });
   }
-  if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+  // Labcenter answered "no": nothing was created, so a corrected retry need not wait.
+  if (!r.ok) {
+    await releaseCreateLock(lock).catch(() => {});
+    return NextResponse.json({ error: r.error }, { status: r.status });
+  }
 
   const ts = vnTimestamp();
   const code = r.created.code ?? r.created.id ?? "?";

@@ -3,6 +3,8 @@
 // Two separate accounts are in play:
 //   • admin (LABCENTER_EMAIL)        — spc-delivery: locations, pick/drop mappings.
 //   • receptionist (LABCENTER_RECEPTIONIST_*) — spc-pos: client search.
+//   • sale-ops (LABCENTER_SALEOPS_*)  — spc-delivery: CREATING delivery requests
+//     (Điều chỉnh job → Sapoche). delivery-admin may not create them (user, 2026-12-11).
 // Most spc-delivery endpoints require the DELIVERY_ADMIN role, so they must use
 // the admin account; the receptionist token gets a 403 there.
 
@@ -14,8 +16,8 @@ export const DELIVERY_BASE = "https://api.labcenter.vn/spc-delivery";
 export const CARTRACK_INTEGRATION_CODE = "cartrack_vn";
 
 type TokenCache = { token: string; expiresAt: number };
-type Kind = "admin" | "receptionist" | "pharmacist";
-const caches: Record<string, TokenCache | null> = { admin: null, receptionist: null, pharmacist: null };
+type Kind = "admin" | "receptionist" | "pharmacist" | "saleops";
+const caches: Record<string, TokenCache | null> = { admin: null, receptionist: null, pharmacist: null, saleops: null };
 const logins: Partial<Record<Kind, Promise<string | null>>> = {};
 
 function login(kind: Kind, rejectedToken?: string): Promise<string | null> {
@@ -31,10 +33,12 @@ async function freshLogin(kind: Kind): Promise<string | null> {
   const email =
     kind === "admin" ? process.env.LABCENTER_EMAIL
     : kind === "pharmacist" ? process.env.LABCENTER_PHARMACIST_EMAIL
+    : kind === "saleops" ? process.env.LABCENTER_SALEOPS_EMAIL
     : process.env.LABCENTER_RECEPTIONIST_EMAIL;
   const password =
     kind === "admin" ? process.env.LABCENTER_PASSWORD
     : kind === "pharmacist" ? process.env.LABCENTER_PHARMACIST_PASSWORD
+    : kind === "saleops" ? process.env.LABCENTER_SALEOPS_PASSWORD
     : process.env.LABCENTER_RECEPTIONIST_PASSWORD;
   if (!email || !password) return null;
 
@@ -61,6 +65,7 @@ async function freshLogin(kind: Kind): Promise<string | null> {
 
 export const getAdminToken = () => login("admin");
 export const getReceptionistToken = () => login("receptionist");
+export const getSaleOpsToken = () => login("saleops");
 
 /** Check a person's OWN Labcenter credentials (the /sales sign-in). Only the
  *  confirmed identity is kept; their token is not, every read still goes through
@@ -99,7 +104,7 @@ export class LabcenterAuthenticationError extends Error {
 }
 
 /** Renew a rejected session once; concurrent requests share the same login. */
-export async function labcenterFetch(url: string, init: RequestInit, kind: "admin" | "receptionist" = "admin"): Promise<Response> {
+export async function labcenterFetch(url: string, init: RequestInit, kind: "admin" | "receptionist" | "saleops" = "admin"): Promise<Response> {
   const headers = new Headers(init.headers);
   const token = await login(kind) ?? headers.get("Authorization")?.replace(/^Bearer /, "");
   if (token) headers.set("Authorization", `Bearer ${token}`);

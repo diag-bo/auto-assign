@@ -9,15 +9,16 @@
  * exactly as if the client had asked, so the request shows in Sapoche's own lists,
  * TAT and the failed-delivery alert like any other.
  *
- * Login: the LABCENTER_EMAIL service account (delivery-admin), which renews itself —
- * never a pasted browser token. WHO asked is the dashboard sign-in (admin_session),
+ * Login: the LABCENTER_SALEOPS_EMAIL service account (role sale-ops, the role the
+ * Labcenter screen creates requests with; delivery-admin may not), which renews
+ * itself — never a pasted browser token. Unset = the panel says so, nothing is sent. WHO asked is the dashboard sign-in (admin_session),
  * kept in master_action_logs ("Tạo yêu cầu Sapoche Log") and the run log.
  *
  * Cost: one Supabase read per instance per 5 minutes for the client list (searched
  * in memory), one Labcenter POST per request, one Supabase insert for the log. No
  * polling, nothing scheduled.
  */
-import { DELIVERY_BASE, getAdminToken, labcenterFetch } from "./labcenter";
+import { DELIVERY_BASE, getSaleOpsToken, labcenterFetch } from "./labcenter";
 
 export interface SapocheInput {
   location_id: number;
@@ -92,19 +93,22 @@ export type CreateResult = { ok: true; created: Created } | { ok: false; status:
 
 /** Sends the request ONCE (never retried: a retry after a lost answer makes a second request). */
 export async function createSapocheRequest(body: Extract<BuildResult, { ok: true }>["body"]): Promise<CreateResult> {
-  const token = await getAdminToken();
-  if (!token) return { ok: false, status: 503, error: "Không đăng nhập được Labcenter (tài khoản dịch vụ)" };
+  if (!process.env.LABCENTER_SALEOPS_EMAIL || !process.env.LABCENTER_SALEOPS_PASSWORD) {
+    return { ok: false, status: 503, error: "Chưa cài tài khoản Labcenter sale-ops (LABCENTER_SALEOPS_EMAIL / _PASSWORD) — chưa gửi gì" };
+  }
+  const token = await getSaleOpsToken();
+  if (!token) return { ok: false, status: 503, error: "Labcenter từ chối đăng nhập tài khoản sale-ops — kiểm tra email / mật khẩu" };
   const res = await labcenterFetch(`${DELIVERY_BASE}/api/delivery-requests`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", accept: "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
     signal: AbortSignal.timeout(20_000),
-  });
+  }, "saleops");
   const text = await res.text().catch(() => "");
   if (!res.ok) {
     const error = res.status === 403
-      ? "Tài khoản dịch vụ Labcenter không có quyền tạo yêu cầu (403) — cần cấp quyền cho tài khoản này"
+      ? "Tài khoản sale-ops trên Labcenter không có quyền tạo yêu cầu (403) — cần cấp quyền cho tài khoản này"
       : refusalText(res.status, text);
     return { ok: false, status: res.status === 403 ? 403 : 502, error };
   }
