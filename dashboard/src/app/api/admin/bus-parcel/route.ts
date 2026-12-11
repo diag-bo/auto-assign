@@ -6,7 +6,7 @@
  *   GET   the bus stations, from the PSC tỉnh 3PL list (loadTplEntries: cached 5 min,
  *         the same read /psc-tinh already makes), Đà Nẵng left out. Fetched once,
  *         when the mode is opened.
- *   POST  { tpl_uuid, contents[], detail, deadline, driver_id, files[] } → photos (pasted
+ *   POST  { tpl_uuid, contents[], detail, driver_id, files[] } → photos (pasted
  *         or picked, ≤3, ≤3 MB) uploaded through the Cartrack carrier (lib/cartrack-files.ts)
  *         and their links put on the D001 stop's note, then one Cartrack create
  *         (assigned at once when a driver is picked), one run-log line naming the admin.
@@ -21,7 +21,7 @@ import { uploadToCartrack, type UploadFile } from "@/lib/cartrack-files";
 import { checkProof } from "@/lib/pay-corrections";
 import { loadTplEntries } from "@/lib/psc-config";
 import { acquireCreateLock, pushRunLog, releaseCreateLock } from "@/lib/smart-log-kv";
-import { vnHoursMinutes, vnTimestamp } from "@/lib/time";
+import { vnTimestamp } from "@/lib/time";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
@@ -55,16 +55,13 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return NextResponse.json({ error: `Không đọc được danh sách nhà xe: ${String(e).slice(0, 120)}` }, { status: 502 });
   }
-  const { hours, minutes } = vnHoursMinutes();
   const input = {
     tpl_uuid: String(b?.tpl_uuid ?? ""),
     contents: Array.isArray(b?.contents) ? b.contents.map(String) : [],
     detail: String(b?.detail ?? ""),
-    deadline: String(b?.deadline ?? ""),
     driver_id: String(b?.driver_id ?? ""),
   };
-  const nowMin = hours * 60 + minutes;
-  let built = buildParcelJob(input, stops, nowMin);
+  let built = buildParcelJob(input, stops);
   if (!built.ok) return NextResponse.json({ error: built.error }, { status: 400 });
   // Same limits as every proof upload (3 files, 3 MB, image or PDF); photos optional.
   const files: UploadFile[] = Array.isArray(b?.files) ? b.files : [];
@@ -91,7 +88,7 @@ export async function POST(req: NextRequest) {
       photoWarning = `Chưa đính kèm được ảnh (${String((e as Error).message ?? e).slice(0, 80)}) — chuyến vẫn được tạo, gửi ảnh cho tài xế qua Zalo.`;
     }
     if (links.length) {
-      const again = buildParcelJob(input, stops, nowMin, links);
+      const again = buildParcelJob(input, stops, links);
       if (again.ok) built = again;
     }
   }

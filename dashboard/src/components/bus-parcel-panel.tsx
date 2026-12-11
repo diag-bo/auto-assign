@@ -6,9 +6,10 @@
  * Fetches the station list once when opened; nothing else until "Tạo chuyến".
  */
 import { useEffect, useId, useMemo, useState, type ClipboardEvent } from "react";
-import { Bus, CircleCheck, Clock, FileText, ImagePlus, MapPin, Package, Send, StickyNote, TestTube, TriangleAlert, UserRound, X } from "lucide-react";
+import { Bus, CircleCheck, FileText, ImagePlus, MapPin, Package, Send, StickyNote, TestTube, TriangleAlert, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { DriverCombobox } from "./driver-combobox";
+import { PasteImageBox, clipboardFiles } from "./paste-image-box";
 import { CONTENTS, type BusStop, type ContentKey } from "@/lib/bus-parcel";
 import type { ConfigDriver } from "@/lib/types";
 import { MAX_PROOF_BYTES, MAX_PROOF_FILES } from "@/lib/pay-corrections";
@@ -30,7 +31,6 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
   const [tpl, setTpl] = useState("");
   const [contents, setContents] = useState<ContentKey[]>([]);
   const [detail, setDetail] = useState("");
-  const [deadline, setDeadline] = useState("");
   const [driver, setDriver] = useState<ConfigDriver | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -48,8 +48,8 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
     });
   };
   const onPaste = (e: ClipboardEvent) => {
-    const files = [...e.clipboardData.files];
-    if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); addFiles(files); }
+    const files = clipboardFiles(e.clipboardData);
+    if (files.length) { e.preventDefault(); addFiles(files); }
   };
   const dropPhoto = (i: number) => setPhotos((p) => { URL.revokeObjectURL(p[i].url); return p.filter((_, j) => j !== i); });
 
@@ -95,7 +95,7 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
       const r = await fetch("/api/admin/bus-parcel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tpl_uuid: tpl, contents, detail, deadline, driver_id: driver?.driver_id ?? "", files }),
+        body: JSON.stringify({ tpl_uuid: tpl, contents, detail, driver_id: driver?.driver_id ?? "", files }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setError(d.error ?? `Lỗi ${r.status}`); return; }
@@ -103,7 +103,7 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
         photos: Number(d.photos ?? 0), warning: d.photo_warning ?? null }, ...m]);
       if (d.photo_warning) toast.warning(d.photo_warning);
       else toast.success(`Đã tạo Job ${d.job_id ?? ""} tới nhà xe`);
-      setContents([]); setDetail(""); setDeadline(""); setDriver(null);
+      setContents([]); setDetail(""); setDriver(null);
       photos.forEach((p) => URL.revokeObjectURL(p.url)); setPhotos([]);
     } catch {
       // The answer was lost, not necessarily the job: never invite a blind retry.
@@ -186,7 +186,7 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
 
             <div className="space-y-1">
               <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                <ImagePlus aria-hidden className="size-3.5" /> Ảnh <span className="font-normal text-slate-500">(dán Ctrl+V hoặc chọn, tối đa {MAX_PROOF_FILES})</span>
+                <ImagePlus aria-hidden className="size-3.5" /> Ảnh <span className="font-normal text-slate-500">(Ctrl+V, chuột phải → Dán, hoặc chọn; tối đa {MAX_PROOF_FILES})</span>
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {photos.map((p, i) => (
@@ -206,17 +206,13 @@ export function BusParcelPanel({ drivers }: { drivers: ConfigDriver[] }) {
                       onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
                   </label>
                 )}
+                {photos.length < MAX_PROOF_FILES && (
+                  <PasteImageBox onFiles={addFiles} label="Dán" className="size-16 flex-col gap-0.5 text-[11px]" />
+                )}
               </div>
             </div>
 
             <div className="flex flex-wrap gap-3">
-              <div className="space-y-1">
-                <label htmlFor={`${ids}-t`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                  <Clock aria-hidden className="size-3.5" /> Xe chạy lúc <span className="font-normal text-slate-500">(tuỳ chọn)</span>
-                </label>
-                <input id={`${ids}-t`} type="time" value={deadline} onChange={(e) => setDeadline(e.target.value)}
-                  className="rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500" />
-              </div>
               <div className="min-w-[220px] flex-1 space-y-1">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
                   <UserRound aria-hidden className="size-3.5" /> Tài xế <span className="font-normal text-slate-500">(bỏ trống = gán sau)</span>
