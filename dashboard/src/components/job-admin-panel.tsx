@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
 import { KqvtBookingPanel } from "./kqvt-booking-panel";
+import { SapocheRequestPanel } from "./sapoche-request-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -91,7 +92,7 @@ export function JobAdminPanel({
   const inputId = useId();
 
   // ── Search ────────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<"fix" | "kqvt">("fix");
+  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche">("fix");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -413,8 +414,9 @@ export function JobAdminPanel({
   const driverName = driverId ? driverNames.get(driverId) : undefined;
   const unlockedUntil = driverId && (openUntil[driverId] ?? 0) > now ? openUntil[driverId] : null;
 
-  // Two jobs in one panel: fix an existing job, or book a KQ/VT trip from a PSC.
-  const modeBtn = (m: "fix" | "kqvt") =>
+  // Three jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC, or
+  // create a Sapoche (Labcenter) pickup request for a client.
+  const modeBtn = (m: "fix" | "kqvt" | "sapoche") =>
     `flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
       mode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
   const header = (
@@ -427,12 +429,29 @@ export function JobAdminPanel({
         <button type="button" aria-pressed={mode === "kqvt"} onClick={() => setMode("kqvt")} className={modeBtn("kqvt")}>
           <Package aria-hidden className="size-3.5" /> Giao KQ/VT
         </button>
+        <button type="button" aria-pressed={mode === "sapoche"} onClick={() => setMode("sapoche")} className={modeBtn("sapoche")}
+          title="Tạo yêu cầu lấy mẫu trên Sapoche (Labcenter)">
+          <ClipboardPlus aria-hidden className="size-3.5" /> Sapoche
+        </button>
       </div>
       <p className="text-xs text-slate-600">{mode === "fix"
         ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
-        : "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."}</p>
+        : mode === "kqvt"
+          ? "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."
+          : "Tạo yêu cầu lấy mẫu trên Sapoche, như khách tự gọi: Labcenter tự đặt chuyến."}</p>
     </CardHeader>
   );
+
+  if (mode === "sapoche") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <SapocheRequestPanel />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (mode === "kqvt") {
     return (
