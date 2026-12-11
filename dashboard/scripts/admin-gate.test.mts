@@ -22,6 +22,8 @@ const OPEN = new Set([
   "/api/pharmacy/dav", "/api/pharmacy/dav-registry", "/api/pharmacy/dav-registry/refresh", "/api/pharmacy/drugs",
   "/api/pharmacy/imports", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
   "/api/pharmacy/vendor-docs/file", "/api/pharmacy/vendors",
+  // own sign-in (pharmacist or delivery-admin, lib/pharmacy-session.ts)
+  "/api/pharmacy/login", "/api/pharmacy/revenue-report",
   "/api/ao", "/api/ao/draft", "/api/ao/exclusions", "/api/ao/prints", "/api/assign/cron", "/api/audit",
   "/api/cham-cong", "/api/cham-cong/tap", "/api/corp", "/api/customers", "/api/dashboard-login",
   "/api/distance-checking", "/api/driver-auth", "/api/driver-jobs", "/api/drivers", "/api/env-fingerprint",
@@ -51,13 +53,25 @@ const routes: string[] = [];
 })(apiDir);
 assert.ok(routes.length > 100);
 for (const r of routes) assert.ok(gated(r) !== OPEN.has(r), `${r}: ${gated(r) ? "gated AND on OPEN" : "neither gated nor on OPEN — decide"}`);
-for (const r of ["/api/pharmacy/revenue-report", "/api/admin/assign", "/api/assign/arm", "/api/config/rows", "/api/leave-status", "/api/sunday-roster/post/test"]) assert.ok(gated(r), r);
+for (const r of ["/api/admin/assign", "/api/assign/arm", "/api/config/rows", "/api/leave-status", "/api/sunday-roster/post/test"]) assert.ok(gated(r), r);
 
 // 2. The cookie: admin and sales tokens never verify as each other; tampering fails.
 const who = { email: "a@diag.vn", name: "A" };
 const admin = signAdminSession(who);
 assert.deepEqual(verifyAdminSession(admin), who);
 assert.equal(verifySalesSession(admin), null);
+// The pharmacy sign-in (pharmacists) never opens the dashboard; a dashboard sign-in opens the pharmacy report.
+{
+  const { signPharmacySession, verifyPharmacySession, pharmacyUser, PHARMACY_COOKIE } = await import("../src/lib/pharmacy-session.ts");
+  const ph = signPharmacySession(who);
+  assert.equal(verifyAdminSession(ph), null);
+  assert.deepEqual(verifyPharmacySession(ph), who);
+  assert.equal(verifyPharmacySession(admin), null);
+  const asReq = (name: string, v: string) => new NextRequest("https://x/api/pharmacy/revenue-report", { headers: { cookie: `${name}=${v}` } });
+  assert.deepEqual(pharmacyUser(asReq(PHARMACY_COOKIE, ph)), who);
+  assert.deepEqual(pharmacyUser(asReq(ADMIN_COOKIE, admin)), who);
+  assert.equal(pharmacyUser(new NextRequest("https://x/api/pharmacy/revenue-report")), null);
+}
 assert.equal(verifyAdminSession(signSalesSession(who)), null);
 assert.equal(verifyAdminSession(admin.replace(/.$/, (c) => (c === "A" ? "B" : "A"))), null);
 

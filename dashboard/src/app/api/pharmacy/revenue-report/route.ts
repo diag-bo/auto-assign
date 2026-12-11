@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pharmacistFetch } from "@/lib/labcenter";
+import { pharmacyUser } from "@/lib/pharmacy-session";
 import { buildWorkbook, fileName, MAX_DAYS, parseReport, REPORT_URL, reportQuery } from "@/lib/pharmacy-revenue";
 import { addDays, vnDate } from "@/lib/time";
 
@@ -11,14 +12,17 @@ export const preferredRegion = "sin1";
 // Finance's "BẢNG KÊ DOANH THU NHÀ THUỐC" workbook (one sheet per day). One
 // Labcenter call per click, nothing stored, no schedule.
 //
-// Behind the DASHBOARD sign-in (src/proxy.ts) although the rest of /pharmacy is
-// open: this file names patients and what they paid. The Labcenter login stays on
+// Behind a sign-in although the rest of /pharmacy is open: this file names patients
+// and what they paid. A pharmacist or delivery-admin Labcenter login
+// (lib/pharmacy-session.ts, /api/pharmacy/login); checked here, not in src/proxy.ts,
+// because the proxy's cookie is the dashboard's alone. The Labcenter login stays on
 // the server (pharmacistFetch); the browser never sees a token.
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 const isDay = (s: string | null): s is string => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 
 export async function GET(req: NextRequest) {
+  if (!pharmacyUser(req)) return err("Chưa đăng nhập — tải lại trang để đăng nhập", 401);
   const from = req.nextUrl.searchParams.get("from");
   const to = req.nextUrl.searchParams.get("to");
   if (!isDay(from) || !isDay(to)) return err("Chọn ngày bắt đầu và ngày kết thúc", 400);
