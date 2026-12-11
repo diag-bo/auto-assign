@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Building2, ChevronDown, CircleCheck, Download, ExternalLink, Eye, FileText, Link2, Loader2, MessagesSquare, Plus, Search, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
-import type { Vendor } from "@/lib/pharmacy-import";
+import { vendorsChanged, type Vendor } from "@/lib/pharmacy-import";
 import { DOC_GROUPS, DOC_MAX_BYTES, DOC_SLOTS, DOC_TYPES, missingDocs, slotsOf, type VendorDoc } from "@/lib/pharmacy-vendor-docs";
 
 // /pharmacy, tab "Nhà cung cấp" (user, 2026-12-10): every vendor with its NCC code,
@@ -58,6 +58,7 @@ export function PharmacyVendors() {
     try {
       const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", send("PATCH", { id: v.id, ...body }));
       setVendors((vs) => (vs ?? []).map((x) => (x.id === v.id ? vendor : x)));
+      vendorsChanged();
       toast.success(ok);
       return true;
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); return false; }
@@ -69,6 +70,7 @@ export function PharmacyVendors() {
       if (add.zalo.trim()) await getJson("/api/pharmacy/vendors", send("PATCH", { id: vendor.id, zalo_group: add.zalo }));
       setAdd({ name: "", code: "", zalo: "" });
       await load();
+      vendorsChanged();
       setOpen(vendor.id);
       toast.success(`Đã thêm ${vendor.name}`);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
@@ -80,6 +82,7 @@ export function PharmacyVendors() {
     try {
       await getJson(`/api/pharmacy/vendors?id=${v.id}`, { method: "DELETE" });
       setVendors((vs) => (vs ?? []).filter((x) => x.id !== v.id));
+      vendorsChanged();
       if (open === v.id) setOpen(null);
       toast.success(`Đã xoá ${v.name}`);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
