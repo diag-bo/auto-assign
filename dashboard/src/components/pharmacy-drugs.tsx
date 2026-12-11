@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Ban, BookmarkPlus, BookOpen, Building2, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, BookmarkPlus, BookOpen, Building2, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, ShoppingCart, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, isCleanCode } from "@/lib/pharmacy-pricing";
@@ -10,6 +10,7 @@ import { DavRefresh } from "@/components/pharmacy-dav-registry";
 import { PharmacyImport, type RowSeed } from "@/components/pharmacy-import";
 import { PharmacyVendors } from "@/components/pharmacy-vendors";
 import { PharmacyRevenue } from "@/components/pharmacy-revenue";
+import { PharmacyRestock } from "@/components/pharmacy-restock";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy, signed in: three tabs, one per job — new drugs to KiotViet + ERP +
@@ -20,13 +21,15 @@ import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drug
 // One tab per job, named for the job rather than the data.
 type Tab = "nhap" | "gan" | "danh-muc" | "ncc" | "doanh-thu";
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
-  { id: "nhap", label: "Nhập thuốc mới", icon: PackagePlus },
+  // Đặt hàng and new drugs are one tab, ordering first (user, 2026-12-11).
+  { id: "nhap", label: "Đặt hàng · Thuốc mới", icon: ShoppingCart },
   { id: "gan", label: "Cần gắn thuốc", icon: Link2 },
   { id: "danh-muc", label: "Danh mục", icon: BookOpen },
   { id: "ncc", label: "Nhà cung cấp", icon: Building2 },
   { id: "doanh-thu", label: "Doanh thu", icon: FileSpreadsheet },
 ];
 // #mot / #add-drug (the one-drug tab, removed 2026-12-10) land on Nhập thuốc mới.
+// #dat-hang lands on the same tab.
 const tabFromHash = (h: string): Tab => (h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : h === "#doanh-thu" ? "doanh-thu" : "nhap");
 
 const POLICY_LABEL: Record<StockPolicy, string> = {
@@ -108,7 +111,7 @@ export function PharmacyDrugs() {
   // "Nhập thuốc mới" from a prescribed name: a batch row with the name, ticked to it.
   const startFromName = (n: UnmappedName) => {
     setSeed({ name: n.name, active: [n.ingredient, n.dosage].filter(Boolean).join(" "), rx_names: [n.written_key], nonce: Date.now() });
-    go("nhap"); window.scrollTo({ top: 0, behavior: "smooth" });
+    go("nhap"); setTimeout(() => document.getElementById("nhap-thuoc-moi")?.scrollIntoView({ behavior: "smooth" }), 50);
   };
   // A KiotViet product already exists: only its drug is missing from Danh mục.
   const addSku = async (s: UnmappedSku) => {
@@ -180,18 +183,22 @@ export function PharmacyDrugs() {
 
       {/* Doanh thu needs none of the drug data, so it never waits for it (or its errors). */}
       <section {...panel("doanh-thu")}>{tab === "doanh-thu" && <PharmacyRevenue />}</section>
+      {/* 1. Đặt hàng, then new drugs. Đặt hàng reads its own numbers (/api/pharmacy/restock), so it never
+          waits for the drug data; the batch table below does, and stays mounted across tab switches. */}
+      <section {...panel("nhap")}>
+        <h2 className="mb-2 flex items-center gap-2 text-base font-semibold"><ShoppingCart aria-hidden="true" className="size-5 text-sky-700" /> Đặt hàng</h2>
+        <PharmacyRestock />
+        <h2 id="nhap-thuoc-moi" className="mb-2 mt-8 flex scroll-mt-4 items-center gap-2 border-t border-slate-200 pt-6 text-base font-semibold"><PackagePlus aria-hidden="true" className="size-5 text-sky-700" /> Nhập thuốc mới</h2>
+        {data && <PharmacyImport skuCodes={data.skuCodes} rxNames={data.unmappedNames} seed={seed} onCreated={() => void load()} />}
+        {!data && !loadError && <p className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
+      </section>
 
       {loadError && tab !== "doanh-thu" && <p role="alert" className="m-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">Không tải được dữ liệu nhà thuốc: {loadError}. Bấm Tải lại.</p>}
-      {!data && !loadError && tab !== "doanh-thu" && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
+      {!data && !loadError && tab !== "doanh-thu" && tab !== "nhap" && <p className="m-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
 
 
       {data && (
         <>
-          {/* 1. Many new drugs at once: KiotViet + the ERP file. */}
-          <section {...panel("nhap")}>
-            <PharmacyImport skuCodes={data.skuCodes} rxNames={data.unmappedNames} seed={seed} onCreated={() => void load()} />
-          </section>
-
           {/* 2. Prescribed names and KiotViet products that point at no drug. */}
           <section {...panel("gan")}>
             <div className="flex flex-col gap-4">

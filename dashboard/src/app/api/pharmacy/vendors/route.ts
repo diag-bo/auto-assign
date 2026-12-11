@@ -77,6 +77,8 @@ export async function DELETE(req: NextRequest) {
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
     const used = await sbSelect<{ id: number }>("pharmacy_import_batches", `select=id&rows=cs.${encodeURIComponent(JSON.stringify([{ vendor_id: id }]))}&limit=1`);
     if (used.length) return err(`${v.name} đã dùng trong một lô đã xuất, không xoá được`, 409);
+    const orders = await sbSelect<{ id: number }>("pharmacy_orders", `select=id&vendor_id=eq.${id}&limit=1`).catch(() => []);   // column absent before migration 20261211090000
+    if (orders.length) return err(`${v.name} đã có đơn đặt hàng, không xoá được`, 409);
     const docs = await sbSelect<{ id: number }>("pharmacy_vendor_docs", `select=id&vendor_id=eq.${id}&limit=1`).catch(() => []);   // table absent before migration 20261210090000
     if (docs.length) return err(`${v.name} còn tài liệu, xoá tài liệu ở tab Nhà cung cấp trước`, 409);
     await sbDelete("pharmacy_vendors", `id=eq.${id}`);
