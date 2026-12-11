@@ -314,7 +314,6 @@ export async function POST(req: NextRequest) {
           // A closed PSC's clinic booked by its open next best (servedPscs) is that PSC's own.
           : planDelivery(route.pickup, dropoff && servedPscs(route.pickup).includes(dropoff) ? route.pickup : dropoff);
         const route_ = plan.hops.map(pscName).join(" → ");
-        const noteLine = [collectTodo(item, client), ...mine.map((u, i) => `Ảnh ${i + 1}: ${u}`)].join("\n");
 
         // Same client, collect job not yet set off → add to it rather than make another.
         // The NEWEST one: an older one that set off stays on the list until collected.
@@ -325,7 +324,7 @@ export async function POST(req: NextRequest) {
           .sort((a, b) => b.created_ms - a.created_ms)[0];
         if (open) {
           const adds = { [open.psc]: [collectTodo(item, client)], ...(open.direct ? { [open.client_id]: [deliverTodo(item)] } : {}) };
-          const r = open.job_id < 0 ? "ok" : await appendStopTodos(open.job_id, adds, "prod", noteLine).catch(() => "failed" as const);
+          const r = open.job_id < 0 ? "ok" : await appendStopTodos(open.job_id, adds, "prod", mine).catch(() => "failed" as const);
           if (r === "ok") {
             open.items.push(item);
             await savePending(open);
