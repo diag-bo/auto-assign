@@ -109,6 +109,24 @@ export function restockLines(rows: RestockRow[], pastVendors: Map<string, number
   return out.sort((a, b) => Number(b.stocked) - Number(a.stocked) || (a.weeks_left ?? Infinity) - (b.weeks_left ?? Infinity) || b.lines - a.lines);
 }
 
+/** "Sắp hết hàng" (user, 2026-12-11): shelf drugs (policy stock) that are out
+ *  now, or whose stock + what is coming covers under REORDER_WEEKS of
+ *  prescriptions. Shown whether suggestions are on or not. A product KiotViet
+ *  counts in boxes is compared in another unit, so only "out" is trusted for it.
+ *  Out and prescribed first, then low (fewest weeks first), then out but not
+ *  prescribed lately. */
+export interface StockWarning { line: RestockLine; level: "out" | "low" }
+export function stockWarnings(lines: RestockLine[]): StockWarning[] {
+  const out: StockWarning[] = [];
+  for (const l of lines) {
+    if (!l.stocked) continue;
+    if (l.on_hand <= 0) out.push({ line: l, level: "out" });
+    else if (!l.unit_mismatch && l.weeks_left !== null && l.weeks_left < REORDER_WEEKS) out.push({ line: l, level: "low" });
+  }
+  const rank = (w: StockWarning) => (w.level === "out" ? (w.line.lines > 0 ? 0 : 2) : 1);
+  return out.sort((a, b) => rank(a) - rank(b) || (a.line.weeks_left ?? Infinity) - (b.line.weeks_left ?? Infinity) || b.line.lines - a.line.lines);
+}
+
 /** The same line ordering another KiotViet product of the drug: its box size,
  *  box word and unit follow the product. */
 export function withSku(l: RestockLine, code: string): RestockLine {
