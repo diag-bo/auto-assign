@@ -10,7 +10,10 @@ const { classify, scoreJam, jamLevel, worstLevel, cleanScore } = await import(".
 // Google's own colours.
 assert.equal(classify(0x42, 0x85, 0xf4), "blue");
 assert.equal(classify(0x1a, 0x73, 0xe8), "blue");
-assert.equal(classify(0x8a, 0xb4, 0xf8), "blue", "dark-mode route");
+assert.equal(classify(70, 13, 251), "blue", "chosen route on iPhone Google Maps");
+assert.equal(classify(0xaa, 0xb4, 0xf8), null, "washed-out alternative route");
+assert.equal(classify(242, 170, 172), null, "pink jam on an alternative route");
+assert.equal(classify(253, 177, 60), "orange", "slow stretch on the chosen route");
 assert.equal(classify(0xf2, 0x99, 0x00), "orange");
 assert.equal(classify(0xea, 0x43, 0x35), "red");
 assert.equal(classify(0xa5, 0x0e, 0x0e), "dark");

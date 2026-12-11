@@ -11,23 +11,26 @@
  * which road. To stay close to the route line it
  *   - skips the top 12% and bottom 20% of the screen (search box, status bar,
  *     the trip card and buttons), and
- *   - counts only THIN shapes (a run of the same colour no wider than ~3.5% of the
- *     picture in at least one direction), so the red destination pin, a red button or
- *     a big coloured card drop out while the route line, a few % wide, stays.
+ *   - counts only LINE-thick shapes (a run of the same colour between ~0.8% and ~4.5% of the
+ *     picture wide in its narrow direction), so the red destination pin, food / shop icons,
+ *     the blue time bubble or a big coloured card drop out while the route line, a few % wide, stays.
  * Red text still counts a little; a screenshot with no route at all scores null.
  */
 
 export type Colour = "blue" | "orange" | "red" | "dark";
 export interface JamScore { red: number; orange: number }
 
-/** Which traffic colour a pixel is, if any. Thresholds fitted to Google's palette
- *  (route #4285F4 / #1A73E8, dark-mode #8AB4F8; slow #F29900-ish; jam #EA4335;
- *  stopped #A50E0E). */
+/** Which traffic colour a pixel is, if any. Fitted to a real driver screenshot
+ *  (iPhone Google Maps, motorbike directions, 2026-12-11): the CHOSEN route is a
+ *  saturated blue-violet (#460DFB, hue ~254, s 0.95), its slow stretch orange
+ *  (#FDB13C, hue ~36, s 0.76), jams red (#EA4335-ish). ALTERNATIVE routes are drawn
+ *  washed out (lavender s ~0.3–0.6, pink s 0.3), so the saturation floors keep them
+ *  — and their traffic — out of the score. */
 export function classify(r: number, g: number, b: number): Colour | null {
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
   if (max === 0) return null;
   const s = (max - min) / max, v = max / 255;
-  if (s < 0.4) return null;
+  if (s < 0.6) return null;
   const d = max - min;
   let h: number;
   if (max === r) h = ((g - b) / d) % 6;
@@ -35,9 +38,10 @@ export function classify(r: number, g: number, b: number): Colour | null {
   else h = (r - g) / d + 4;
   h *= 60;
   if (h < 0) h += 360;
-  if (h >= 200 && h <= 232 && v >= 0.55) return "blue";
-  if (s < 0.55) return null;
-  if (h >= 20 && h <= 50 && v >= 0.75) return "orange";
+  if (h >= 200 && h <= 262 && v >= 0.55 && s >= 0.7) return "blue";
+  // Google's traffic orange sits at hue ~36; restaurant / food icons are a redder
+  // orange (~26) and stay out.
+  if (h >= 30 && h <= 50 && v >= 0.75) return "orange";
   if (h >= 345 || h <= 14) {
     if (v >= 0.7) return "red";
     if (v >= 0.3) return "dark";
@@ -84,10 +88,14 @@ export function scoreJam(data: Uint8ClampedArray | number[], w: number, h: numbe
       y = e;
     }
   }
-  const maxW = Math.max(4, Math.round(w * 0.035));
+  // Thick enough to be the chosen route (alternative routes are drawn with a thin
+  // saturated outline only), thin enough not to be a pin, an icon or a card.
+  const maxW = Math.max(4, Math.round(w * 0.045));
+  const minW = Math.max(2, Math.round(w * 0.008));
   const n = [0, 0, 0, 0, 0];
   for (let i = 0; i < cls.length; i++) {
-    if (cls[i] && Math.min(hRun[i], vRun[i]) <= maxW) n[cls[i]]++;
+    const t = Math.min(hRun[i], vRun[i]);
+    if (cls[i] && t >= minW && t <= maxW) n[cls[i]]++;
   }
   const total = n[1] + n[2] + n[3] + n[4];
   if (total < w * rows * MIN_ROUTE_SHARE) return null;
@@ -99,8 +107,11 @@ export type JamLevel = "jam" | "slow" | "clear" | "none";
 /** What a score means, for the dashboard and the driver's card. */
 export function jamLevel(s: JamScore | null | undefined): JamLevel {
   if (!s) return "none";
-  if (s.red >= 15) return "jam";
-  if (s.red + s.orange >= 15) return "slow";
+  // The red destination pin alone adds ~3% red to a clear route, so the bars sit
+  // above it. Calibrated on the first real screenshot (2026-12-11): a short orange
+  // stretch on QL13 read red 3 / orange 9 → "slow".
+  if (s.red >= 10) return "jam";
+  if (s.red + s.orange >= 8) return "slow";
   return "clear";
 }
 
