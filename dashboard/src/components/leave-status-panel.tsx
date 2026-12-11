@@ -1346,7 +1346,8 @@ const DUTY_PSC_SHOWN = 4;
  * The driver's day as the config has it: working hours (clock) and the PSCs
  * their rules sit under (pin). Solid chip = they are the fixed driver there,
  * dashed = one of a smart pool. Per-PSC hours ride in the chip only when the
- * fixed PSCs keep different hours; otherwise they are on hover.
+ * fixed PSCs keep different hours; otherwise they are on hover. Hours follow
+ * the same language: plain = fixed rule, dashed = only as one of a smart pool.
  */
 function DutyLine({ duty }: { duty?: DriverDuty }) {
   if (!duty || (duty.hours.length === 0 && duty.pscs.length === 0)) return null;
@@ -1354,16 +1355,25 @@ function DutyLine({ duty }: { duty?: DriverDuty }) {
   const shown = duty.pscs.slice(0, DUTY_PSC_SHOWN);
   const rest = duty.pscs.slice(DUTY_PSC_SHOWN);
   const overall = duty.hours.join(", ");
+  // Older cached responses carry no segments: fall back to the fixed-first hours.
+  const segments = duty.segments ?? duty.hours.map((text) => ({ text, fixed: !duty.smartOnly }));
   const inlineHours = fixed.length > 1 && fixed.length <= 3 && fixed.some((p) => p.hours.join(", ") !== overall);
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
-      {duty.hours.length > 0 && (
-        <span
-          className="inline-flex items-center gap-1"
-          title={duty.smartOnly ? "Giờ làm theo config (chỉ trong nhóm smart)" : "Giờ làm theo config (tuyến cố định)"}
-        >
+      {segments.length > 0 && (
+        <span className="inline-flex flex-wrap items-center gap-1">
           <Clock className="size-3 text-slate-400" aria-hidden="true" />
-          <span className="font-mono">{overall}</span>
+          {segments.map((g) => (
+            <span
+              key={g.text}
+              title={g.fixed ? "Giờ làm theo config (tuyến cố định)" : "Giờ làm theo config (trong nhóm smart)"}
+              className={g.fixed
+                ? "font-mono"
+                : "rounded border border-dashed border-slate-300 px-1 font-mono text-slate-500"}
+            >
+              {g.text}
+            </span>
+          ))}
         </span>
       )}
       {shown.length > 0 && (

@@ -36,8 +36,21 @@ export interface DriverDuty {
   hours: string[];
   /** True when `hours` came from smart pools only. */
   smartOnly: boolean;
+  /** The whole day in clock order: fixed hours, plus the smart-pool hours that
+   *  fall OUTSIDE them, each piece marked. `hours` alone hid the pools whenever
+   *  the driver had any fixed rule, so a PT driver fixed 21:45–22:30 at one
+   *  branch but in smart pools 16:00–22:00 read as a 45-minute day (user,
+   *  2026-12-11). Optional: an older cached response has none. */
+  segments?: DutySegment[];
   /** Fixed PSCs first, then by rule count. */
   pscs: DutyPsc[];
+}
+
+export interface DutySegment {
+  /** "16:00–21:45", or "Cả ngày". */
+  text: string;
+  /** False = only as one of a smart pool. */
+  fixed: boolean;
 }
 
 const DAY = 24 * 60;
@@ -70,6 +83,32 @@ function merge(blocks: Block[]): Block[] {
 
 function hhmm(m: number): string {
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/** `from` with every block of `cut` taken out. Both merged first. */
+function subtract(from: Block[], cut: Block[]): Block[] {
+  const c = merge(cut);
+  const out: Block[] = [];
+  for (const [s0, e0] of merge(from)) {
+    let s = s0;
+    for (const [cs, ce] of c) {
+      if (ce <= s || cs >= e0) continue;
+      if (cs > s) out.push([s, cs]);
+      s = Math.max(s, ce);
+      if (s >= e0) break;
+    }
+    if (s < e0) out.push([s, e0]);
+  }
+  return out;
+}
+
+/** Fixed hours plus the smart hours outside them, in clock order. */
+export function dutySegments(fixed: Block[], smart: Block[]): DutySegment[] {
+  const pieces = [
+    ...merge(fixed).map((b) => ({ b, fixed: true })),
+    ...subtract(smart, fixed).map((b) => ({ b, fixed: false })),
+  ].sort((x, y) => x.b[0] - y.b[0]);
+  return pieces.map(({ b, fixed: f }) => ({ text: formatBlocks([b])[0], fixed: f }));
 }
 
 export function formatBlocks(blocks: Block[]): string[] {
@@ -120,6 +159,7 @@ export function driverDuty(
     out[id] = {
       hours: formatBlocks(smartOnly ? a.smart : a.fixed),
       smartOnly,
+      segments: dutySegments(a.fixed, a.smart),
       pscs: [...a.pscs.entries()]
         .map(([code, p]) => ({ code, fixed: p.fixed, hours: formatBlocks(p.blocks), rules: p.rules }))
         .sort((x, y) => Number(y.fixed) - Number(x.fixed) || y.rules - x.rules || x.code.localeCompare(y.code)),
