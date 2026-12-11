@@ -5,11 +5,11 @@ import { toast } from "sonner";
 import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
-import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
+import { COVER_WEEKS, DEMAND_FROM, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
 import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
 
-// /pharmacy → "Đặt hàng · Thuốc mới" (#nhap), top half (2026-12-11): what to order, by vendor.
+// /pharmacy → "Đặt hàng" (#dat-hang, the first tab, 2026-12-11): what to order, by vendor.
 // Suggestions come from the last 8 weeks of prescriptions against this morning's
 // KiotViet stock (lib/pharmacy-restock.ts). Loaded on tab open and on "Tải lại"
 // only. "Tạo phiếu đặt hàng" saves one order per vendor and downloads the day's
@@ -20,10 +20,11 @@ interface Vendor { id: number; code: string | null; name: string }
 interface Data {
   lines: RestockLine[]; missing: MissingDrug[]; vendors: Vendor[]; orders: OpenOrder[];
   rx_until: string | null; stock_day: string | null; stock_synced_at: string | null;
+  rx_from: string | null; rx_days: number;
 }
 
 const RULE = `Đề xuất khi tồn + đang về còn dưới ${REORDER_WEEKS} tuần kê đơn; đặt đủ ${COVER_WEEKS} tuần, làm tròn lên cả hộp. `
-  + `Kê đơn = ${WINDOW_WEEKS} tuần gần nhất. Thuốc kê trong ít hơn ${MIN_WEEKS} tuần không được đề xuất.`;
+  + `Kê đơn = tối đa ${WINDOW_WEEKS} tuần gần nhất, chỉ tính từ ${DEMAND_FROM.slice(8, 10)}/${DEMAND_FROM.slice(5, 7)}. Thuốc kê trong ít hơn ${MIN_WEEKS} tuần không được đề xuất.`;
 const POLICY: Record<string, string> = { stock: "Giữ trong kho (chưa có trên KiotViet)", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới" };
 const input = "h-8 rounded-md border border-slate-300 bg-white px-2 text-sm outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 const num = (v: number, d = 0) => v.toLocaleString("vi-VN", { maximumFractionDigits: d });
@@ -206,7 +207,7 @@ export function PharmacyRestock() {
         </span>
         <span className={`flex items-center gap-1.5 ${staleRx ? "font-medium text-amber-800" : "text-slate-600"}`} title="Đơn thuốc Labcenter được lưu mỗi sáng (ngày hôm trước)">
           {staleRx ? <TriangleAlert aria-hidden="true" className="size-4" /> : <CalendarClock aria-hidden="true" className="size-4 text-slate-400" />}
-          Kê đơn đến {day(data.rx_until)}
+          Kê đơn {data.rx_days > 0 ? `${day(data.rx_from)} → ${day(data.rx_until)}` : `từ ${day(DEMAND_FROM)} (chưa có)`}
         </span>
         <span className="flex items-center gap-1 text-slate-600"><ShoppingCart aria-hidden="true" className="size-4 text-slate-400" /> {toOrder} thuốc nên đặt <Hint text={RULE} /></span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -253,7 +254,9 @@ export function PharmacyRestock() {
       {/* What to order, by vendor. */}
       {groups.length === 0 && (
         <p className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-6 text-sm text-slate-600">
-          <CircleCheck aria-hidden="true" className="size-4 text-emerald-600" /> {q ? "Không có thuốc khớp." : "Không có thuốc nào cần đặt lúc này."}
+          <CircleCheck aria-hidden="true" className="size-4 text-emerald-600" /> {q ? "Không có thuốc khớp."
+            : data.rx_days < MIN_WEEKS * 7 ? `Đang gom đơn kê từ ${day(DEMAND_FROM)}: đề xuất sẽ có khi đủ ${MIN_WEEKS} tuần. Bật “Hiện cả thuốc còn đủ” để tự nhập số cần đặt.`
+            : "Không có thuốc nào cần đặt lúc này."}
         </p>
       )}
       {groups.map(({ vendor, lines }) => {
@@ -277,7 +280,7 @@ export function PharmacyRestock() {
                     <th className="px-3 py-1.5 font-medium">Thuốc</th>
                     <th className="px-2 py-1.5 text-right font-medium">Tồn</th>
                     <th className="px-2 py-1.5 text-right font-medium">Đang về</th>
-                    <th className="px-2 py-1.5 text-right font-medium">Kê / tuần <Hint text={`Trung bình ${WINDOW_WEEKS} tuần gần nhất, mọi đơn Labcenter`} /></th>
+                    <th className="px-2 py-1.5 text-right font-medium">Kê / tuần <Hint text={`Trung bình theo tuần, tối đa ${WINDOW_WEEKS} tuần gần nhất, từ ${day(DEMAND_FROM)}, mọi đơn Labcenter`} /></th>
                     <th className="px-2 py-1.5 font-medium">Còn</th>
                     <th className="px-2 py-1.5 font-medium">Đặt</th>
                     <th className="px-3 py-1.5 font-medium">Nhà cung cấp</th>
@@ -331,7 +334,7 @@ export function PharmacyRestock() {
         <details className="rounded-lg border border-slate-200 bg-white">
           <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold">
             <PackageSearch aria-hidden="true" className="size-4 text-sky-700" /> Kê nhiều nhưng chưa có trên kệ <span className="font-normal text-slate-500">({data.missing.length})</span>
-            <Hint text={`Thuốc được kê trong ${WINDOW_WEEKS} tuần qua mà nhà thuốc chưa có sản phẩm KiotViet hoặc chỉ mua khi có đơn. Thêm sản phẩm ở tab Nhập thuốc mới.`} />
+            <Hint text={`Thuốc được kê từ ${day(DEMAND_FROM)} (tối đa ${WINDOW_WEEKS} tuần) mà nhà thuốc chưa có sản phẩm KiotViet hoặc chỉ mua khi có đơn. Thêm sản phẩm ở tab Nhập thuốc mới.`} />
           </summary>
           <table className="w-full border-t border-slate-200 text-sm">
             <thead className="text-left text-xs text-slate-600"><tr><th className="px-3 py-1.5 font-medium">Thuốc</th><th className="px-2 py-1.5 font-medium">Hiện tại</th><th className="px-2 py-1.5 text-right font-medium">Dòng kê</th><th className="px-3 py-1.5 text-right font-medium">Số lượng</th></tr></thead>

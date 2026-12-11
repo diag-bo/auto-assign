@@ -7,7 +7,9 @@ import { packOptions, unitsPerBox } from "./pharmacy-drugs";
 // The rule, one sentence: when a drug's stock plus what is on its way covers less
 // than REORDER_WEEKS of prescriptions, order enough to cover COVER_WEEKS, in
 // whole boxes. Demand = the last WINDOW_WEEKS of prescription lines (every
-// Labcenter vendor, full quantity, as the fill rate counts it). A drug prescribed
+// Labcenter vendor, full quantity, as the fill rate counts it), counted from
+// DEMAND_FROM only (user, 2026-12-11: the Sep–Nov seed is not used for ordering),
+// so the weekly rate is quantity ÷ the weeks the window really covers. A drug prescribed
 // in fewer than MIN_WEEKS of those weeks gets no suggestion: one big prescription
 // would otherwise order a month of a drug nobody asks for again.
 
@@ -15,6 +17,11 @@ export const WINDOW_WEEKS = 8;
 export const REORDER_WEEKS = 2;
 export const COVER_WEEKS = 4;
 export const MIN_WEEKS = 3;
+export const DEMAND_FROM = "2026-12-11";   // also in the view (migration 20261211090000)
+
+/** Prescribed units a week over a window of `days` days (never less than one week,
+ *  so the first day's prescriptions are not read as a week's). */
+export const weeklyRate = (qty: number, days: number) => (qty > 0 ? qty / (Math.max(days, 7) / 7) : 0);
 
 export interface RestockSku { code: string; name: string; unit: string; packaging: string; active?: string; content?: string; on_hand: number; cost: number | null }
 /** One row of the view. */
@@ -23,6 +30,7 @@ export interface RestockRow {
   vendor_id: number | null; proposed_product: string | null;
   on_hand: number; on_order: number; qty_56d: number; lines_56d: number; short_56d: number; weeks_with_rx: number;
   skus: RestockSku[]; rx_until: string | null; stock_day: string | null;
+  rx_from?: string | null; rx_days?: number;   // the window: from 11/12/2026, at most 56 days
 }
 
 /** A line of the Đặt hàng table, as the API returns it. */
@@ -80,7 +88,7 @@ export function restockLines(rows: RestockRow[], pastVendors: Map<string, number
     if (r.stock_policy !== "stock" || skus.length === 0) continue;
     const sku = skus[0];
     const { perBox, word, mismatch: unitMismatch } = skuBox(sku);
-    const weekly = n(r.qty_56d) / WINDOW_WEEKS;
+    const weekly = weeklyRate(n(r.qty_56d), r.rx_days == null ? WINDOW_WEEKS * 7 : n(r.rx_days));
     const onHand = n(r.on_hand), onOrder = n(r.on_order);
     const guessed = r.vendor_id == null ? skus.map((s) => pastVendors.get(s.code)).find((v) => v != null) ?? null : null;
     out.push({

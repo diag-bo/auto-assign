@@ -38,6 +38,8 @@ export async function GET() {
       vendors,
       orders,
       rx_until: rows[0]?.rx_until ?? null,
+      rx_from: rows[0]?.rx_from ?? null,
+      rx_days: rows[0]?.rx_days ?? 0,
       stock_day: rows[0]?.stock_day ?? null,
       stock_synced_at: synced[0]?.synced_at ?? null,
     });

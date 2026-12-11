@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { boxWord, lineValue, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
+import { boxWord, lineValue, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
 import { orderWorkbook } from "../src/lib/pharmacy-order-xlsx.ts";
 
 // The rule: under 2 weeks of cover → order up to 4 weeks, whole boxes.
@@ -46,6 +46,14 @@ assert.equal(lines.find((l) => l.drug_id === 2)!.suggest_boxes, 0);
 assert.equal(lines.find((l) => l.drug_id === 2)!.vendor_guessed, false);
 assert.equal(lines.find((l) => l.drug_id === 5)!.suggest_boxes, 0);  // counted in boxes: typed by hand
 assert.equal(lines.find((l) => l.drug_id === 5)!.unit_mismatch, true);
+
+// Demand only from 11/12: the rate is over the days the window really covers.
+assert.equal(weeklyRate(300, 21), 100);
+assert.equal(weeklyRate(50, 1), 50);                                   // one day is never read as a week
+assert.equal(weeklyRate(0, 0), 0);
+const fresh = restockLines([row({ drug_id: 9, qty_56d: 300, rx_days: 14, weeks_with_rx: 2, skus: [sku("NEW-001", 0)] })])[0];
+assert.equal(fresh.weekly, 150);
+assert.equal(fresh.suggest_boxes, 0);                                  // two weeks of data: nothing suggested yet
 
 // Not on the shelf, most prescribed first; not_stocking never listed.
 assert.deepEqual(missingDrugs([row({ drug_id: 3, stock_policy: "on_demand", lines_56d: 5 }), row({ drug_id: 4, skus: [], lines_56d: 9 }), row({ drug_id: 6, stock_policy: "not_stocking" })]).map((m) => m.drug_id), [4, 3]);
