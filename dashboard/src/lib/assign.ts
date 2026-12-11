@@ -13,6 +13,7 @@ import { NDTP_PICKUP } from "./ndtp";
 import { detectAndCreateReturnTrips, PSC_RETURN_LABEL, PSC_OUTBOUND_LABEL } from "./return-trips";
 import { detectAndCreateViaLegs, PSC_VIA_LABEL } from "./via-legs";
 import { cleanupStaleTrips } from "./cleanup-trips";
+import { completeArrivedReturns } from "./return-autocomplete";
 import type { MorningReads } from "./morning-reads";
 import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readDropoffSwaps, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
 import { PSC_TABLE, isClosingWindow, closingClockMin, pickAssignedSwitches, planDropoff, resolveOpenDropoff, fmtMin, pscCode, type PscTable, type DropoffSwapRecord } from "./psc-closing";
@@ -3642,12 +3643,23 @@ export async function autoAssignCycle(
       }
       clog(`[follow-ups] ${name} done: ${Date.now() - t0}ms`);
     };
+    // Returns the driver rode but never tapped through: completed when their live
+    // position has sat at the drop-off PSC for two cycles (lib/return-autocomplete.ts).
+    // Reads only the shared s4 list and this cycle's live driver list.
+    let autoCompleted = new Set<number>();
     await Promise.all([
       followStep("via-legs", "Via-leg hook failed", () =>
         detectAndCreateViaLegs(env, log, shared && { s4: shared.s4, s5: shared.s5 })),
       followStep("return-trips", "Return-trip hook failed", () =>
         detectAndCreateReturnTrips(config, env, log, shared, followLeave)),
+      followStep("return-arrive", "Return auto-complete failed", async () => {
+        autoCompleted = await completeArrivedReturns(shared?.s4 ?? null, env, log);
+      }),
     ]);
+    // Cleanup must not cancel (or delete) a return just completed above.
+    if (shared && autoCompleted.size > 0) {
+      shared = { ...shared, s4: shared.s4.filter((j) => !autoCompleted.has(j.job_id)) };
+    }
     // Cleanup runs last: it acts on via-legs/returns the steps above may have just
     // created, and reuses the same prefetch. No-op unless CLEANUP_STALE_TRIPS=1.
     clog(`[follow-ups] cleanup start (t=${Date.now() - tStart}ms)`);
