@@ -188,6 +188,15 @@ export async function sbInsert(
   return rows.length;
 }
 
+/** INSERT one row and return it as stored (its generated id included). */
+export async function sbInsertOne<T>(table: string, row: Record<string, unknown>): Promise<T> {
+  checkHistoryDate(table, [row]);
+  const res = await request(table, { method: "POST", body: JSON.stringify([row]), headers: { Prefer: "return=representation" } });
+  const [made] = (await res.json()) as T[];
+  if (!made) throw new Error(`Supabase POST ${table} returned no row`);
+  return made;
+}
+
 /** UPSERT. `onConflict` names the conflict target column(s); rows colliding on it
  *  are merged rather than rejected, which is what makes the archiver safe to run
  *  repeatedly against a day that is still in progress.
