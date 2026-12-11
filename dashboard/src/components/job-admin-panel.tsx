@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
+import { AlertTriangle, Bus, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
 import { KqvtBookingPanel } from "./kqvt-booking-panel";
 import { SapocheRequestPanel } from "./sapoche-request-panel";
+import { BusParcelPanel } from "./bus-parcel-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -92,7 +93,7 @@ export function JobAdminPanel({
   const inputId = useId();
 
   // ── Search ────────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche">("fix");
+  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche" | "nhaxe">("fix");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -414,15 +415,16 @@ export function JobAdminPanel({
   const driverName = driverId ? driverNames.get(driverId) : undefined;
   const unlockedUntil = driverId && (openUntil[driverId] ?? 0) > now ? openUntil[driverId] : null;
 
-  // Three jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC, or
-  // create a Sapoche (Labcenter) pickup request for a client.
-  const modeBtn = (m: "fix" | "kqvt" | "sapoche") =>
+  // Four jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC,
+  // create a Sapoche (Labcenter) pickup request for a client, or send a parcel from
+  // D001 to a bus station for a provincial PSC.
+  const modeBtn = (m: "fix" | "kqvt" | "sapoche" | "nhaxe") =>
     `flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
       mode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
   const header = (
     <CardHeader className="px-4 gap-2">
       <CardTitle className="text-sm">Điều chỉnh job</CardTitle>
-      <div role="group" aria-label="Chọn việc" className="flex gap-1 rounded-lg border border-slate-200 p-0.5">
+      <div role="group" aria-label="Chọn việc" className="flex flex-wrap gap-1 rounded-lg border border-slate-200 p-0.5">
         <button type="button" aria-pressed={mode === "fix"} onClick={() => setMode("fix")} className={modeBtn("fix")}>
           <Wrench aria-hidden className="size-3.5" /> Sửa job
         </button>
@@ -433,14 +435,31 @@ export function JobAdminPanel({
           title="Tạo task SPC: yêu cầu lấy mẫu trên Labcenter">
           <ClipboardPlus aria-hidden className="size-3.5" /> Tạo task SPC
         </button>
+        <button type="button" aria-pressed={mode === "nhaxe"} onClick={() => setMode("nhaxe")} className={modeBtn("nhaxe")}
+          title="Gửi vật tư / kết quả từ D001 ra nhà xe cho PSC tỉnh">
+          <Bus aria-hidden className="size-3.5" /> Gửi nhà xe
+        </button>
       </div>
       <p className="text-xs text-slate-600">{mode === "fix"
         ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
         : mode === "kqvt"
           ? "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."
-          : "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."}</p>
+          : mode === "sapoche"
+            ? "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."
+            : "Chuyến D001 → nhà xe, mang vật tư / kết quả cho PSC tỉnh. Tài xế ghi mã gửi tại quầy."}</p>
     </CardHeader>
   );
+
+  if (mode === "nhaxe") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <BusParcelPanel drivers={drivers} />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (mode === "sapoche") {
     return (
