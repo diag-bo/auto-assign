@@ -1166,7 +1166,7 @@ const tripClaimKey = (kind: string, env: string, jobId: number) =>
  *  creating return trips fleet-wide on a Redis blip, which is far worse than a
  *  rare duplicate a dispatcher can cancel in one click. */
 export async function claimTripAction(
-  kind: "return" | "via" | "cleanup",
+  kind: "return" | "via" | "cleanup" | "return-done",
   jobId: number,
   env = "prod",
   ttlSec = 60
