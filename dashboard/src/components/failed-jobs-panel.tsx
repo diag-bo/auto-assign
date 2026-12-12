@@ -742,7 +742,9 @@ export function FailedJobsPanel({
                         {onOpenJob && b.job_id != null && <OpenInAdminButton jobId={b.job_id} onOpen={onOpenJob} />}
                       </div>
                       <div className="mt-0.5 text-slate-500">
-                        Giao D001 lúc {b.delivered_at.slice(11, 16)} {b.delivered_at.slice(8, 10)}/{b.delivered_at.slice(5, 7)}{b.driver ? ` · ${b.driver}` : ""} · {ago(b.delivered_at.replace(" ", "T") + "+07:00")}
+                        {b.eta_at
+                          ? <>Gửi Grab lúc {b.delivered_at.slice(11, 16)} {b.delivered_at.slice(8, 10)}/{b.delivered_at.slice(5, 7)} · dự kiến tới {b.eta_at.slice(11, 16)} · {ago(b.eta_at.replace(" ", "T") + "+07:00")}</>
+                          : <>Giao D001 lúc {b.delivered_at.slice(11, 16)} {b.delivered_at.slice(8, 10)}/{b.delivered_at.slice(5, 7)}{b.driver ? ` · ${b.driver}` : ""} · {ago(b.delivered_at.replace(" ", "T") + "+07:00")}</>}
                       </div>
                     </div>
                   ))}

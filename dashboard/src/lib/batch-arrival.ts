@@ -6,6 +6,13 @@
  * is still "created"/"transferred" (not "completed") 30 min after the drop-off,
  * the bag is physically at the lab and nobody has scanned it in.
  *
+ * A Grab trip (3PL proxy driver) is different: its D001 drop-off is completed by
+ * hand the moment the branch hands the bag to the courier, so that time is the
+ * hand-over, not the arrival. Its clock is the ETA instead — hand-over + the
+ * per-km rule (`targetMinsFor`) on the straight line from the pickup to D001, both
+ * read off the same timeline — and it is listed only 1 hour after that
+ * (`GRAB_GRACE_MS`, user 2026-12-12). No extra call: coordinates are on the stops.
+ *
  * Cost: rides the assign cycle's own timeline (no Cartrack call), two small
  * Labcenter list calls every CHECK_EVERY_MS, and a Redis write only when the list
  * changes. The open list is ~20 rows over two weeks (measured 2026-11-11), so it
@@ -15,13 +22,18 @@
  * forward until Labcenter completes it — an evening delivery must not vanish at
  * midnight. A batch with no Cartrack D001 drop-off is never listed.
  */
+import { haversineKm } from "./distance";
 import { receptionistFetch } from "./labcenter";
+import { proxyKind } from "./proxy-drivers";
 import { getBatchArrivals, setCycleSnapshot } from "./smart-log-kv";
-import { parseVnTimestamp } from "./time";
+import { targetMinsFor } from "./tat";
+import { parseVnTimestamp, vnTimestamp } from "./time";
 import { isD001 } from "./unmapped-row";
 import type { Job } from "./types";
 
 export const GRACE_MS = 30 * 60_000;
+/** A Grab trip waits this long past its ETA before it is listed. */
+export const GRAB_GRACE_MS = 60 * 60_000;
 const CHECK_EVERY_MS = 10 * 60_000;
 const LOOKBACK_MS = 14 * 24 * 60 * 60_000;
 const BATCH_RE = /^B\d{15}$/;
@@ -48,9 +60,28 @@ export interface StuckBatch {
   transferred_at: string | null;
   job_id: number | null;
   driver: string | null;
+  /** Grab trips only: when the courier should reach D001, VN "YYYY-MM-DD HH:MM:SS".
+   *  delivered_at is then the hand-over to the courier. */
+  eta_at?: string;
 }
 
-type Delivery = Pick<StuckBatch, "delivered_at" | "job_id" | "driver">;
+type Delivery = Pick<StuckBatch, "delivered_at" | "job_id" | "driver" | "eta_at">;
+
+/** Hand-over + the per-km rule on the straight line pickup → D001; the hand-over
+ *  itself when either end has no coordinates. */
+function grabEta(j: Job, handover: string): string {
+  const p = (j.stops ?? []).find((s) => s.stop_type_id === 1);
+  const d = (j.stops ?? []).find((s) => s.stop_type_id !== 1 && !!s.customer_id && isD001(s.customer_id));
+  const km = p?.latitude != null && p.longitude != null && d?.latitude != null && d.longitude != null
+    ? haversineKm(p.latitude, p.longitude, d.latitude, d.longitude) : null;
+  const mins = targetMinsFor(km) ?? 0;
+  return vnTimestamp(new Date(parseVnTimestamp(handover).getTime() + mins * 60_000));
+}
+
+/** The moment a batch starts counting as missing. */
+function alarmAt(d: Delivery): number {
+  return d.eta_at ? parseVnTimestamp(d.eta_at).getTime() + GRAB_GRACE_MS : parseVnTimestamp(d.delivered_at).getTime() + GRACE_MS;
+}
 
 /** Every batch code whose job completed a drop-off at D001, with when. */
 export function deliveriesAtD001(jobs: Job[]): Map<string, Delivery> {
@@ -62,7 +93,11 @@ export function deliveriesAtD001(jobs: Job[]): Map<string, Delivery> {
       if (!BATCH_RE.test(code)) continue;
       const prev = out.get(code);
       if (!prev || stop.activity_completed_ts! < prev.delivered_at!) {
-        out.set(code, { delivered_at: stop.activity_completed_ts!, job_id: j.job_id, driver: j.driver?.first_name || null });
+        const grab = proxyKind(j.driver?.first_name, j.delivery_driver_id) === "3pl";
+        out.set(code, {
+          delivered_at: stop.activity_completed_ts!, job_id: j.job_id, driver: j.driver?.first_name || null,
+          ...(grab ? { eta_at: grabEta(j, stop.activity_completed_ts!) } : {}),
+        });
       }
     }
   }
@@ -77,11 +112,12 @@ export function findStuckBatches(jobs: Job[], open: LisBatch[], previous: StuckB
     if (b.destination_location !== "001" || !BATCH_RE.test(b.batch_code)) continue;
     if (b.status !== "created" && b.status !== "transferred") continue;
     const d = delivered.get(b.batch_code) ?? carried.get(b.batch_code);
-    if (!d || now - parseVnTimestamp(d.delivered_at).getTime() < GRACE_MS) continue;
+    if (!d || now < alarmAt(d)) continue;
     rows.push({
       code: b.batch_code, branch: `D${b.source_location ?? b.batch_code.slice(1, 4)}`, status: b.status,
       samples: b.total_sample ?? null, delivered_at: d.delivered_at,
       transferred_at: b.transferred_at ?? null, job_id: d.job_id, driver: d.driver,
+      ...(d.eta_at ? { eta_at: d.eta_at } : {}),
     });
   }
   return rows.sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));

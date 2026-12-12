@@ -38,4 +38,29 @@ for (const status of ["arrived", "completed"]) {
 }
 // Not headed to D001 in Labcenter → never listed.
 assert.deepEqual(findStuckBatches([job(1, [A], "2026-11-11 09:00:00")], [lis(A, "transferred", "2026-11-11T01:00:00Z", "007")], [], now), []);
+
+// Grab: the D001 drop-off is completed at hand-over, so the clock is the ETA (hand-over +
+// 4 min per straight-line km, pickup → D001) and the row waits 1 hour past it.
+const GRAB = "6437bace-6578-11f1-9378-fa163ee8d8ac";
+const grabJob = (id: number, code: string, handover: string, coords = true): Job => ({
+  job_id: id, item_tracking_numbers: [code], delivery_driver_id: GRAB,
+  driver: { delivery_driver_id: GRAB, first_name: "Proxy 3PL Express (Grab) Driver" },
+  stops: [
+    { stop_type_id: 1, customer_id: "branch", activity_completed_ts: handover, ...(coords ? { latitude: 10.80, longitude: 106.70 } : {}) },
+    { stop_type_id: 2, customer_id: D001, activity_completed_ts: handover, ...(coords ? { latitude: 10.80 + 9.5 / 111.2, longitude: 106.70 } : {}) },
+  ],
+} as unknown as Job);
+// ~9.5 km → 10 km → 40 min: hand-over 08:00, ETA 08:40, listed from 09:40.
+const g = (t: string, coords = true) => findStuckBatches([grabJob(5, A, "2026-11-11 08:00:00", coords)], [lis(A)], [], Date.parse(`2026-11-11T${t}+07:00`));
+assert.deepEqual(g("09:00:00"), [], "30 min after hand-over is not late for Grab");
+assert.deepEqual(g("09:39:00"), [], "59 min past ETA");
+const late = g("09:40:00");
+assert.deepEqual(late.map((r) => [r.code, r.eta_at]), [[A, "2026-11-11 08:40:00"]]);
+// No coordinates: the ETA is the hand-over itself, so 1 hour after it.
+assert.deepEqual(g("08:59:00", false), []);
+assert.equal(g("09:00:00", false)[0]?.eta_at, "2026-11-11 08:00:00");
+// Carried past midnight with its ETA, and still judged by it.
+assert.equal(findStuckBatches([], [lis(A)], late, now + 86_400_000)[0].eta_at, "2026-11-11 08:40:00");
+// A Diag driver's trip keeps the 30-minute rule and carries no ETA.
+assert.equal(rows[0].eta_at, undefined);
 console.log("batch-arrival ok");
