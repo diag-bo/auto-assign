@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -948,6 +948,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             <button aria-pressed={rightTab === "batchtrips"} onClick={() => setRightTab("batchtrips")} className={tabBtn(rightTab === "batchtrips")}>
               <Boxes aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Batch → chuyến
             </button>
+            {/* Its own page (phone-sized, one job at a time), same sign-in as this dashboard. */}
+            <a href="/picture" target="_blank" rel="noopener" title="Chấm Đạt / Không đạt ảnh giao nhận của chuyến đã xong hôm nay" className={tabBtn(false)}>
+              <Images aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Duyệt ảnh
+            </a>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
             <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}><Route aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách</button>
