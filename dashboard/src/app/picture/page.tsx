@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Images, StickyNote, X } from "lucide-react";
 import { LabcenterGate, type LabcenterUser } from "@/components/labcenter-gate";
 import { FAIL_REASONS, pickNotes, pickPhotos, type QueueItem, type ReviewJob } from "@/lib/photo-review";
@@ -13,10 +13,10 @@ import { FAIL_REASONS, pickNotes, pickPhotos, type QueueItem, type ReviewJob } f
  * A supervisor is shown one completed job's photos, two per screen, and files one
  * verdict per job. Signed in with the điều phối dashboard's own login (delivery-admin
  * only, same cookie). The queue is today's completed jobs newest-finish-first
- * (GET /api/admin/photo-review, read off the day the engine already publishes); the
- * photos come from the SAME job-detail endpoint the /qr job sheet uses, so a job opened
- * on both costs one Cartrack fetch, not two. The photos themselves load straight from
- * Cartrack in the browser.
+ * (GET /api/admin/photo-review, read off the day the engine already publishes); each
+ * job's detail comes from the same route with ?job_id= (one call per job, reusing the
+ * /qr job sheet's cached copy if it has one, storing none). The photos themselves load
+ * straight from Cartrack in the browser.
  *
  * Pass/Fail stays disabled until every photo has been on screen: a verdict filed
  * without seeing photo 3 of 4 is worse than no verdict, because it reads as one.
@@ -27,6 +27,20 @@ const PER_SCREEN = 2;
 type Detail = ReviewJob & { job_id: number; reference_number: string | null };
 
 const hhmm = (ts: string | null) => (ts ? ts.slice(11, 16) : "");
+
+/** Jobs found to carry no photo, remembered on this device for the day, so reopening
+ *  the page does not ask Cartrack about them again just to skip them a second time. */
+const noPhotoKey = (date: string) => `photo-review:no-photo:${date}`;
+function noPhotoIds(date: string): Set<number> {
+  try { return new Set(JSON.parse(localStorage.getItem(noPhotoKey(date)) ?? "[]")); } catch { return new Set(); }
+}
+function rememberNoPhoto(date: string, id: number) {
+  try {
+    const ids = noPhotoIds(date);
+    ids.add(id);
+    localStorage.setItem(noPhotoKey(date), JSON.stringify([...ids]));
+  } catch { /* storage off: it is just asked again next time */ }
+}
 
 export default function PictureReviewPage() {
   return (
@@ -69,7 +83,8 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
       if (d.error) { setMsg(d.error); return; }
       setMsg(null);
       setDate(d.date ?? null);
-      setQueue(d.queue ?? []);
+      const skip = d.date ? noPhotoIds(d.date) : new Set<number>();
+      setQueue(((d.queue ?? []) as QueueItem[]).filter((q) => !skip.has(q.job_id)));
     } catch {
       setMsg("Không kết nối được máy chủ.");
     } finally {
@@ -85,19 +100,37 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
   }, [jobId, queue, open]);
 
   // ── one job's photos ───────────────────────────────────────────────────────
+  // Each job's detail is asked for ONCE and kept here: the prefetch below and the open
+  // share the same request, so a job costs one server call and nothing is stored in
+  // Redis for it (the server never writes a copy for this page).
+  const details = useRef(new Map<number, Promise<Detail | null>>());
+  const loadDetail = useCallback((id: number) => {
+    let p = details.current.get(id);
+    if (!p) {
+      p = fetch(`/api/admin/photo-review?job_id=${id}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+        .then((d) => (d.job ?? null) as Detail | null);
+      // A failed load is forgotten, so opening the job again asks again.
+      p.catch(() => details.current.delete(id));
+      details.current.set(id, p);
+    }
+    return p;
+  }, []);
+
   useEffect(() => {
     if (!jobId) return;
+    let live = true;
     setLoading(true);
     setDetail(null);
     setPage(0);
     setSeen(new Set());
     setFailing(false);
-    fetch(`/api/location-jobs?job_id=${jobId}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setDetail(d.job ?? null))
-      .catch(() => setMsg("Không tải được ảnh."))
-      .finally(() => setLoading(false));
-  }, [jobId]);
+    loadDetail(jobId)
+      .then((d) => { if (live) setDetail(d); })
+      .catch((status) => { if (!live) return; if (status === 401) onLogout(); else setMsg("Không tải được ảnh."); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [jobId, loadDetail, onLogout]);
 
   const photos = useMemo(() => pickPhotos(detail), [detail]);
 
@@ -131,21 +164,22 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
     else { setDetail(null); open(null); }
   }, [jobId, nextJobId, open]);
 
-  // Fetch the NEXT job's photos while this one is being looked at. One job's detail is
-  // ~2.8 s from Cartrack and is cached for the day once fetched, so by the time a verdict
-  // is filed the next job is already in the cache and arrives instantly. Only the first
-  // job of a session waits. Fire-and-forget: a failed prefetch just means the normal
-  // load happens on arrival.
+  // Ask for the NEXT job's photos while this one is being looked at (~2.8 s from
+  // Cartrack), so it opens at once after a verdict. Held in the page, not on the server.
   useEffect(() => {
     if (!nextJobId || loading || !photos.length) return;
-    fetch(`/api/location-jobs?job_id=${nextJobId}`).catch(() => {});
-  }, [nextJobId, loading, photos.length]);
+    loadDetail(nextJobId).catch(() => {});
+  }, [nextJobId, loading, photos.length, loadDetail]);
 
   // A job with no photos has nothing to review — skip it rather than record a verdict
-  // about pictures that do not exist.
+  // about pictures that do not exist, and remember it for the day on this device.
   useEffect(() => {
-    if (!loading && detail && photos.length === 0) goNext();
-  }, [loading, detail, photos.length, goNext]);
+    // detail must be THIS job's: on the render that switches jobs, the previous job's
+    // detail is still in state until the load effect clears it.
+    if (loading || !detail || Number(detail.job_id) !== jobId || photos.length > 0) return;
+    if (date && jobId) rememberNoPhoto(date, jobId);
+    goNext();
+  }, [loading, detail, photos.length, goNext, date, jobId]);
 
   const submit = async (result: "pass" | "fail") => {
     if (!jobId || saving) return;

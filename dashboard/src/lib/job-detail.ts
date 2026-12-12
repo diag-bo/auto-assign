@@ -99,7 +99,10 @@ function getRedis(): Redis | null {
 export async function fetchJobDetail(
   jobId: number,
   env: Env,
-  keyPrefix: string
+  keyPrefix: string,
+  /** false = read a cached copy if one is there, but never write one. For a reader that
+   *  opens each job once (Duyệt ảnh): a stored copy would only be paid for, not reused. */
+  store = true,
 ): Promise<{ job: JobDetail; cached: boolean } | null> {
   const redis = getRedis();
   const detailKey = `jobdetail:${keyPrefix}:v1:${env}:${jobId}`;
@@ -115,7 +118,7 @@ export async function fetchJobDetail(
   if (!data?.job_id) return null;
   const job = detailJob(data);
 
-  if (redis) {
+  if (redis && store) {
     const ttl = job.job_status_id === 5 ? 86_400 : 60;
     try { await redis.set(detailKey, job, { ex: ttl }); } catch {}
   }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isProxyDriver, type Env } from "@/lib/cartrack";
 import { adminUser } from "@/lib/admin-session";
 import { dayJobs } from "@/lib/day-snapshot";
+import { fetchJobDetail } from "@/lib/job-detail";
 import { sbSelect, sbUpsert, supabaseConfigured, missingSupabaseEnv } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
 import { FAIL_REASON_CODES, reviewQueue } from "@/lib/photo-review";
@@ -19,11 +20,26 @@ const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 // Read off the day the assign engine already publishes (dayJobs) — NO Cartrack call of
 // its own on a normal day; the September version fetched 5 MB of jobs from Cartrack on
 // every open. The reviewed set is read fresh from Supabase, so a verdict leaves the
-// queue at once. Carries no photos: the page pulls one job's detail at a time from
-// /api/location-jobs?job_id= (cached a day for a completed job, shared with /qr).
+// queue at once. Carries no photos: the page pulls one job's detail at a time with
+// ?job_id= below.
 export async function GET(req: NextRequest) {
   const user = adminUser(req);
   if (!user) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+
+  // ?job_id= — ONE job's photos. Reads the /qr job sheet's cached copy when there is
+  // one, but never writes one: each job is graded once, and the page holds the next
+  // job's detail in memory itself, so a stored copy here would only cost Redis.
+  const jobParam = Number(req.nextUrl.searchParams.get("job_id"));
+  if (jobParam) {
+    const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
+    try {
+      const result = await fetchJobDetail(jobParam, env, "qr", false);
+      if (!result) return NextResponse.json({ error: "Job not found" }, { status: 404 });
+      return NextResponse.json({ job: result.job });
+    } catch (e) {
+      return NextResponse.json({ error: String(e) }, { status: 500 });
+    }
+  }
   if (!supabaseConfigured()) {
     return NextResponse.json({ error: `Supabase chưa cấu hình: ${missingSupabaseEnv().join(", ")}` }, { status: 503 });
   }
