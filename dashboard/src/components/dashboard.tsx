@@ -41,6 +41,7 @@ import type { LogEntry, PickupWarning, FailedJob, ConfigDriver, SheetAlarm, Unfi
 import type { DeploymentBeat } from "@/lib/smart-log-kv";
 import type { ShiftOverlap } from "@/lib/types";
 import { overlapKey } from "@/lib/config-shift";
+import { initialPollMemory, nextPoll, type PollStatus } from "@/lib/poll-schedule";
 import { ConfigBrowserPanel } from "./config-browser-panel";
 import { PickupSetupPanel } from "./pickup-setup-panel";
 import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave-config";
@@ -237,8 +238,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         for (const [id, exp] of dismissed) if (exp <= now) dismissed.delete(id);
         setFailed((data.failed as FailedJob[]).filter((j) => !dismissed.has(j.job_id)));
       }
+      return data as PollStatus & { now?: number };
     } catch {
       /* transient network error — keep last known state */
+      return null;
     }
   }, []);
 
@@ -444,9 +447,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     }
   }, [env, loadScheduleErrors]);
 
-  // Load config once, then poll status every 30s — but only while the tab is
-  // visible. A backgrounded tab pauses (and resumes + refreshes on return), so
-  // it stops firing pointless invocations when nobody's looking.
+  // Load config once, then poll status just after each engine cycle should have
+  // finished (lib/poll-schedule.ts: once per ~3-min beat, not every 90 s) — and only
+  // while the tab is visible. A backgrounded tab pauses (and resumes + refreshes on
+  // return), so it stops firing pointless invocations when nobody's looking.
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json())
@@ -470,18 +474,31 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       })
       .catch(() => {});
 
-    let id: ReturnType<typeof setInterval> | null = null;
-    const start = () => { if (!id) id = setInterval(syncStatus, 90_000); };
-    const stop = () => { if (id) { clearInterval(id); id = null; } };
+    // One chain of timeouts. `gen` retires a chain when the tab hides or a new one
+    // starts on return, so a poll already in flight cannot start a second chain.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let gen = 0;
+    let memory = initialPollMemory();
+    const stop = () => { gen++; if (timer) { clearTimeout(timer); timer = null; } };
+    const poll = async () => {
+      const mine = ++gen;
+      timer = null;
+      const data = await syncStatus();
+      if (mine !== gen || document.hidden) return;
+      // Server time: the heartbeat stamps are the server's, a phone's clock may not be.
+      const now = typeof data?.now === "number" ? data.now : Date.now();
+      const next = nextPoll(memory, data, now);
+      memory = next.memory;
+      timer = setTimeout(poll, next.delay);
+    };
     const onVisibility = () => {
       if (document.hidden) stop();
       // Refetch leave on resume too: a tab left open past midnight would
       // otherwise keep yesterday's roster under the "Hôm nay" header.
-      else { syncStatus(); loadLeaveStatus(); start(); }
+      else { stop(); poll(); loadLeaveStatus(); }
     };
 
-    syncStatus();
-    start();
+    poll();
     document.addEventListener("visibilitychange", onVisibility);
     return () => { stop(); document.removeEventListener("visibilitychange", onVisibility); };
   }, [syncStatus, loadScheduleErrors, loadLeaveStatus]);

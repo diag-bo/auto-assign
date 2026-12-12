@@ -290,7 +290,7 @@ ever named, which is how a warning stops being read.
 
 1. **Config** is loaded on each assign cycle via `src/lib/config.ts` — from Supabase master rules (Redis L2 copy first). It maps `customer_id → driver_id` with optional shift windows and Zalo notification tokens.
 
-2. **Dashboard UI** (`src/components/dashboard.tsx`) polls `POST /api/assign` every 3 minutes when running (hardcoded `180_000` ms in `dashboard.tsx`). It calls `POST /api/assign`, which handles all jobs (smart + fixed) in one cycle.
+2. **Dashboard UI** (`src/components/dashboard.tsx`) does not run the engine; the cron ping (`/api/assign/cron`, ~every 3 min) does. The dashboard reads `GET /api/assign/status` just after each cycle should have finished (`lib/poll-schedule.ts`). `POST /api/assign` (one cycle, smart + fixed) is the manual run.
 
 3. **Assign cycle** (`src/lib/assign.ts → autoAssignCycle`):
    - Fetches unassigned jobs (status 2) from Cartrack REST API
@@ -784,6 +784,12 @@ Already done — do not redo:
 - Sunday roster pictures (~3.5 s CPU a drawing): the same roster is drawn once and
   reused for a day, keyed on what goes into it, so repeated "Xem ảnh" cost nothing
   after the first; 2026-11-12 had 17 drawings for one unchanged roster (2026-11-12).
+- Dashboard status poll follows the engine's beat instead of a fixed 90 s timer
+  (`lib/poll-schedule.ts`): it asks a few seconds after each cycle should have
+  finished (cycle start = the domain's cron heartbeat, end = `warningsAt`; beat and
+  cycle length learned from them), so about one /api/assign/status call per ~3-min
+  cycle instead of two, and a cycle's results show within seconds. No heartbeat →
+  the old 90 s. `scripts/poll-schedule.test.mts` (2026-12-12).
 - Posted roster pictures now live in Cartrack, not on our site: Zalo re-fetched the
   picture on every driver view, 31 calls (8 fresh drawings) on the morning of
   2026-11-13 once the 1-day copy expired. Driver views now cost nothing (2026-11-13).
