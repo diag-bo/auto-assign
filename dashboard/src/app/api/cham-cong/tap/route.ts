@@ -6,7 +6,7 @@ import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { NV_COOKIE, verifySession } from "@/lib/driver-session";
 import { CHAM_CONG_PREFIX } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, getChamCongIds, setChamCongIds, addChamCongId } from "@/lib/smart-log-kv";
-import { vnDate } from "@/lib/time";
+import { vnDate, vnTimestamp } from "@/lib/time";
 import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftBlock, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
@@ -344,8 +344,20 @@ export async function POST(req: NextRequest) {
   }
   const at = new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });
   const what = next.type === "check-in" ? "vào ca" : "ra ca";
+  // The page's next state, worked out from what this tap already read plus the punch it
+  // just made — so the page does not read Cartrack again after the confirmation. Only
+  // for a completed punch; otherwise the page asks (GET) as before.
+  let afterTap: { next: NextPunch; tasks: ReturnType<typeof shape> } | null = null;
+  if (done.ok) {
+    const stamp = vnTimestamp(new Date());
+    const updated = next.action === "complete"
+      ? tasks.map((t) => (t.job_id === jobId ? { ...t, done: true, at: stamp } : t))
+      : [...tasks, { job_id: jobId, type: next.type, done: true, at: stamp, place: verdict.place.name, customer_id: verdict.place.customer_id }];
+    afterTap = { next: punchFor(updated, new Date(), windows, today), tasks: shape(updated) };
+  }
   return reply({
     ok: true,
+    ...(afterTap ? { after: afterTap } : {}),
     completed: done.ok,
     job_id: jobId,
     type: next.type,

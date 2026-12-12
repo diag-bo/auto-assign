@@ -790,6 +790,16 @@ Already done — do not redo:
   cycle length learned from them), so about one /api/assign/status call per ~3-min
   cycle instead of two, and a cycle's results show within seconds. No heartbeat →
   the old 90 s. `scripts/poll-schedule.test.mts` (2026-12-12).
+- Pages feel faster with no new calls (2026-12-12): the dashboard opens on this
+  device's remembered sign-in while `/api/dashboard-login` checks in parallel
+  (`LabcenterGate`; the APIs still check the cookie); a tab once opened stays mounted
+  hidden (`KeepTab` in `dashboard.tsx` — none poll on a timer; a panel that adds one
+  must pause it while hidden) and every tab but Cần xử lý downloads its code on first
+  open (`next/dynamic`; first-open script 1,347 → 1,034 KB); Đổi điểm giao keeps
+  Cartrack's location directory for the page and 10 min per instance (it re-read every
+  page of it on each open); /qr and /psc-tinh paint the device's last list for today
+  (its time shown) while the fresh one loads; a /tap punch answers with the next step
+  (`after`), so the page no longer reads Cartrack again 5 s later.
 - Posted roster pictures now live in Cartrack, not on our site: Zalo re-fetched the
   picture on every driver view, 31 calls (8 fresh drawings) on the morning of
   2026-11-13 once the 1-day copy expired. Driver views now cost nothing (2026-11-13).

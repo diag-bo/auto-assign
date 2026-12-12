@@ -9,8 +9,16 @@ export interface DropoffLocation {
 }
 
 // ponytail: load the directory once per panel; use server search if it outgrows the browser.
+// The directory per env, for 10 minutes per instance: each panel already keeps it for
+// the page, this saves the pages of Cartrack reads when several admins (or a reload)
+// open the picker close together. A location added in Cartrack shows within 10 min.
+const DIRECTORY_TTL_MS = 10 * 60_000;
+const directory = new Map<Env, { at: number; locations: DropoffLocation[] }>();
+
 export async function GET(req: NextRequest) {
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
+  const hit = directory.get(env);
+  if (hit && Date.now() - hit.at < DIRECTORY_TTL_MS) return NextResponse.json({ locations: hit.locations });
   try {
     const headers = getHeaders(env);
     const locations = new Map<string, DropoffLocation>();
@@ -31,7 +39,9 @@ export async function GET(req: NextRequest) {
       }
       if (locations.size === previousSize) throw new Error("Không thể tải hết danh sách địa điểm Cartrack");
     }
-    return NextResponse.json({ locations: [...locations.values()] });
+    const list = [...locations.values()];
+    directory.set(env, { at: Date.now(), locations: list });
+    return NextResponse.json({ locations: list });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 502 });
   }

@@ -989,6 +989,28 @@ function RideHailRecord({ trip, onSaved }: { trip: RideHailTrip; onSaved: (t: Ri
   );
 }
 
+// Cartrack's whole location directory, once per page (per env): it is several pages of
+// 1,000 read one after another, and it was fetched again every time the picker opened.
+// A failed read is dropped, so "thử lại" asks again. A location created after the
+// first load shows after a reload of the page.
+const loadedLocations = new Map<Env, DropoffLocation[]>();
+const pendingLocations = new Map<Env, Promise<DropoffLocation[]>>();
+function loadLocations(env: Env): Promise<DropoffLocation[]> {
+  let p = pendingLocations.get(env);
+  if (!p) {
+    p = fetch(`/api/admin/change-dropoff?env=${env}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data.locations)) throw new Error(data.error ?? "Không tải được danh sách địa điểm");
+        loadedLocations.set(env, data.locations);
+        return data.locations as DropoffLocation[];
+      })
+      .finally(() => pendingLocations.delete(env));
+    pendingLocations.set(env, p);
+  }
+  return p;
+}
+
 /**
  * Pick a Cartrack location. Same contract as DriverCombobox: picked, never typed, arrow keys
  * and Enter work, the search folds accents, and the menu is positioned FIXED so
@@ -1007,30 +1029,25 @@ function LocationCombobox({
   /** The job's current dropoff — changing to it would be a no-op. */
   excludeId: string | null;
 }) {
-  const [locations, setLocations] = useState<DropoffLocation[]>([]);
-  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [locations, setLocations] = useState<DropoffLocation[]>(() => loadedLocations.get(env) ?? []);
+  const [locationsLoading, setLocationsLoading] = useState(() => !loadedLocations.has(env));
   const [locationsError, setLocationsError] = useState("");
   const [locationsRetry, setLocationsRetry] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let live = true;
+    const ready = loadedLocations.get(env);
+    if (ready) { setLocations(ready); setLocationsLoading(false); setLocationsError(""); return; }
     setLocations([]);
     setLocationsLoading(true);
     setLocationsError("");
-    async function loadLocations() {
-      try {
-        const res = await fetch(`/api/admin/change-dropoff?env=${env}`, { signal: controller.signal });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? "Không tải được danh sách địa điểm");
-        if (!controller.signal.aborted) setLocations(data.locations);
-      } catch {
-        if (!controller.signal.aborted) setLocationsError("Không tải được địa điểm. Vui lòng thử lại.");
-      } finally {
-        if (!controller.signal.aborted) setLocationsLoading(false);
-      }
-    }
-    loadLocations();
-    return () => controller.abort();
+    // Not aborted on unmount: the list is shared, so a picker closed mid-load still
+    // fills the cache for the next one.
+    loadLocations(env)
+      .then((list) => { if (live) setLocations(list); })
+      .catch(() => { if (live) setLocationsError("Không tải được địa điểm. Vui lòng thử lại."); })
+      .finally(() => { if (live) setLocationsLoading(false); });
+    return () => { live = false; };
   }, [env, locationsRetry]);
 
   const [q, setQ] = useState("");
