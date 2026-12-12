@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Images, StickyNote, X } from "lucide-react";
 import { LabcenterGate, type LabcenterUser } from "@/components/labcenter-gate";
-import { FAIL_REASONS, pickNotes, pickPhotos, type QueueItem, type ReviewJob } from "@/lib/photo-review";
+import { FAIL_REASONS, shotsOf, type QueueItem } from "@/lib/photo-review";
 
 /**
  * /picture (or /picture?job=<id>) — POD photo review. A static page: the job being
@@ -13,10 +13,10 @@ import { FAIL_REASONS, pickNotes, pickPhotos, type QueueItem, type ReviewJob } f
  * A supervisor is shown one completed job's photos, two per screen, and files one
  * verdict per job. Signed in with the điều phối dashboard's own login (delivery-admin
  * only, same cookie). The queue is today's completed jobs newest-finish-first
- * (GET /api/admin/photo-review, read off the day the engine already publishes); each
- * job's detail comes from the same route with ?job_id= (one call per job, reusing the
- * /qr job sheet's cached copy if it has one, storing none). The photos themselves load
- * straight from Cartrack in the browser.
+ * (GET /api/admin/photo-review, read off the day the engine already publishes), and
+ * each job arrives WITH its photo links and notes — the same ones /qr shows — so going
+ * from job to job asks the server nothing. The photos load straight from Cartrack in
+ * the browser; the next job's are warmed while this one is on screen.
  *
  * Pass/Fail stays disabled until every photo has been on screen: a verdict filed
  * without seeing photo 3 of 4 is worse than no verdict, because it reads as one.
@@ -24,23 +24,7 @@ import { FAIL_REASONS, pickNotes, pickPhotos, type QueueItem, type ReviewJob } f
 
 const PER_SCREEN = 2;
 
-type Detail = ReviewJob & { job_id: number; reference_number: string | null };
-
 const hhmm = (ts: string | null) => (ts ? ts.slice(11, 16) : "");
-
-/** Jobs found to carry no photo, remembered on this device for the day, so reopening
- *  the page does not ask Cartrack about them again just to skip them a second time. */
-const noPhotoKey = (date: string) => `photo-review:no-photo:${date}`;
-function noPhotoIds(date: string): Set<number> {
-  try { return new Set(JSON.parse(localStorage.getItem(noPhotoKey(date)) ?? "[]")); } catch { return new Set(); }
-}
-function rememberNoPhoto(date: string, id: number) {
-  try {
-    const ids = noPhotoIds(date);
-    ids.add(id);
-    localStorage.setItem(noPhotoKey(date), JSON.stringify([...ids]));
-  } catch { /* storage off: it is just asked again next time */ }
-}
 
 export default function PictureReviewPage() {
   return (
@@ -62,8 +46,6 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
   const [loaded, setLoaded] = useState(false);
   const [date, setDate] = useState<string | null>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(0);
   const [seen, setSeen] = useState<Set<number>>(new Set());
   const [failing, setFailing] = useState(false);
@@ -83,8 +65,7 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
       if (d.error) { setMsg(d.error); return; }
       setMsg(null);
       setDate(d.date ?? null);
-      const skip = d.date ? noPhotoIds(d.date) : new Set<number>();
-      setQueue(((d.queue ?? []) as QueueItem[]).filter((q) => !skip.has(q.job_id)));
+      setQueue(d.queue ?? []);
     } catch {
       setMsg("Không kết nối được máy chủ.");
     } finally {
@@ -99,43 +80,16 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
     if (!jobId && queue.length) open(queue[0].job_id);
   }, [jobId, queue, open]);
 
-  // ── one job's photos ───────────────────────────────────────────────────────
-  // Each job's detail is asked for ONCE and kept here: the prefetch below and the open
-  // share the same request, so a job costs one server call and nothing is stored in
-  // Redis for it (the server never writes a copy for this page).
-  const details = useRef(new Map<number, Promise<Detail | null>>());
-  const loadDetail = useCallback((id: number) => {
-    let p = details.current.get(id);
-    if (!p) {
-      p = fetch(`/api/admin/photo-review?job_id=${id}`, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((d) => (d.job ?? null) as Detail | null);
-      // A failed load is forgotten, so opening the job again asks again.
-      p.catch(() => details.current.delete(id));
-      details.current.set(id, p);
-    }
-    return p;
-  }, []);
-
-  useEffect(() => {
-    if (!jobId) return;
-    let live = true;
-    setLoading(true);
-    setDetail(null);
-    setPage(0);
-    setSeen(new Set());
-    setFailing(false);
-    loadDetail(jobId)
-      .then((d) => { if (live) setDetail(d); })
-      .catch((status) => { if (!live) return; if (status === 401) onLogout(); else setMsg("Không tải được ảnh."); })
-      .finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [jobId, loadDetail, onLogout]);
-
-  const photos = useMemo(() => pickPhotos(detail), [detail]);
+  // ── one job's photos: already in the queue item, no request ─────────────────
+  const current = queue.find((q) => q.job_id === jobId) ?? null;
+  useEffect(() => { setPage(0); setSeen(new Set()); setFailing(false); }, [jobId]);
+  const photos = useMemo(() => (current ? shotsOf(current) : []), [current]);
 
   // The typed note sits beside the photos because one fail reason compares against it.
-  const notes = useMemo(() => pickNotes(detail), [detail]);
+  const notes = useMemo(() => [
+    ...(current?.note_p ? [{ where: current.pickup, note: current.note_p }] : []),
+    ...(current?.note_d ? [{ where: current.dropoff, note: current.note_d }] : []),
+  ], [current]);
 
   const pages = Math.max(1, Math.ceil(photos.length / PER_SCREEN));
   const shown = photos.slice(page * PER_SCREEN, page * PER_SCREEN + PER_SCREEN);
@@ -150,7 +104,6 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
     });
   }, [page, photos.length]);
 
-  const current = queue.find((q) => q.job_id === jobId) ?? null;
   const nextJobId = useMemo(() => {
     const idx = queue.findIndex((q) => q.job_id === jobId);
     if (idx >= 0 && idx + 1 < queue.length) return queue[idx + 1].job_id;
@@ -161,25 +114,15 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
   const goNext = useCallback(() => {
     setQueue((q) => q.filter((x) => x.job_id !== jobId));
     if (nextJobId) open(nextJobId);
-    else { setDetail(null); open(null); }
+    else open(null);
   }, [jobId, nextJobId, open]);
 
-  // Ask for the NEXT job's photos while this one is being looked at (~2.8 s from
-  // Cartrack), so it opens at once after a verdict. Held in the page, not on the server.
+  // Warm the NEXT job's photos in the browser's cache while this one is on screen, so it
+  // opens at once after a verdict. Cartrack serves them; nothing passes through us.
   useEffect(() => {
-    if (!nextJobId || loading || !photos.length) return;
-    loadDetail(nextJobId).catch(() => {});
-  }, [nextJobId, loading, photos.length, loadDetail]);
-
-  // A job with no photos has nothing to review — skip it rather than record a verdict
-  // about pictures that do not exist, and remember it for the day on this device.
-  useEffect(() => {
-    // detail must be THIS job's: on the render that switches jobs, the previous job's
-    // detail is still in state until the load effect clears it.
-    if (loading || !detail || Number(detail.job_id) !== jobId || photos.length > 0) return;
-    if (date && jobId) rememberNoPhoto(date, jobId);
-    goNext();
-  }, [loading, detail, photos.length, goNext, date, jobId]);
+    const next = queue.find((q) => q.job_id === nextJobId);
+    for (const url of next?.photos ?? []) { const img = new Image(); img.src = url; }
+  }, [queue, nextJobId]);
 
   const submit = async (result: "pass" | "fail") => {
     if (!jobId || saving) return;
@@ -222,7 +165,7 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
           <p className="text-xs text-slate-500 truncate">
             {current?.driver ?? ""}
             {current?.completed_ts ? ` · xong ${hhmm(current.completed_ts)}` : ""}
-            {detail?.reference_number ? ` · ${detail.reference_number}` : ""}
+            {current?.reference_number ? ` · ${current.reference_number}` : ""}
           </p>
         </div>
         <span className="inline-flex items-center gap-1 text-xs text-slate-400 shrink-0" title="Chuyến hoàn thành hôm nay chưa duyệt">
@@ -241,24 +184,27 @@ function Review({ user, onLogout }: { user: LabcenterUser; onLogout: () => void 
         </div>
       )}
 
-      {loading && <p className="text-sm text-slate-500">Đang tải ảnh…</p>}
 
       {/* Only when the queue really is empty — an errored queue is also empty, and
           saying "nothing left to review" over a failure is a lie the reader acts on. */}
-      {!loading && !jobId && !msg && (
+      {!jobId && !msg && (
         <p className="text-sm text-slate-500">Hết việc cần duyệt hôm nay.</p>
       )}
 
-      {!loading && photos.length > 0 && (
+      {jobId && !current && !msg && (
+        <p className="text-sm text-slate-500">Chuyến này không có trong danh sách chờ duyệt hôm nay (đã duyệt, hoặc không có ảnh).</p>
+      )}
+
+      {photos.length > 0 && (
         <>
           <div className="grid grid-cols-2 gap-3">
             {shown.map((p) => (
-              <figure key={p.id} className="min-w-0">
+              <figure key={p.url} className="min-w-0">
                 <a href={p.url} target="_blank" rel="noopener noreferrer">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={p.url}
-                    alt={p.caption || "Ảnh giao nhận"}
+                    alt={`Ảnh giao nhận · ${p.where}`}
                     className="w-full aspect-square object-cover rounded-2xl border border-slate-200 bg-slate-100"
                   />
                 </a>

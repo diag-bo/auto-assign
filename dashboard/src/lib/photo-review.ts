@@ -1,18 +1,20 @@
 /**
  * What /picture reviews, and what it can say about it.
  *
- * The deck is PHOTO todos only (todo_type_id 2). The e-Sign todo also carries an
- * image — the signature — and putting it in the deck would pad every job with a
- * picture nobody is auditing, and count toward the "seen everything" gate.
+ * The photos are the SAME ones the /qr pages already show: the trip-notes hash
+ * (lib/trip-notes.ts, `stopnotes:<env>:<date>`) keeps every trip's photo links and the
+ * driver's typed notes, frozen once the trip is finished, because each branch's feed
+ * asks for them. So the queue carries each job's photos and grading a job costs no
+ * call at all; only a job no branch has opened is asked of Cartrack, in batches of 50,
+ * and written back to that same hash for /qr to reuse.
  *
- * The typed NOTE (todo_type_id 5, "2tui") is pulled out beside them because one of
- * the three fail reasons is "quantity does not match the note": without the note on
- * screen the reviewer is being asked to compare against something they cannot see.
+ * The typed NOTE (todo 5) is shown beside the photos because one of the three fail
+ * reasons is "quantity does not match the note".
  *
- * Pure functions, no React — so the rule that decides what a verdict is ABOUT can be
- * pinned by scripts/photo-review.test.mts instead of only existing inside a component.
+ * Pure functions, no React, pinned by scripts/photo-review.test.mts.
  */
 import { isChamCong } from "./job-filters";
+import type { NoteMap } from "./stop-notes";
 
 /** Fail reasons. The CODE is what is stored and counted; the label is display only, so
  *  rewording one never rewrites history. Adding a code here also needs the CHECK
@@ -26,49 +28,7 @@ export const FAIL_REASONS = [
 
 export const FAIL_REASON_CODES: readonly string[] = FAIL_REASONS.map((r) => r.code);
 
-export interface ReviewImage { image_id: number; image_url: string; is_deleted?: boolean }
-export interface ReviewTodo {
-  todo_type_id: number;
-  description?: string | null;
-  note?: string | null;
-  images?: ReviewImage[];
-}
-export interface ReviewStop { customer_name?: string; todos?: ReviewTodo[] }
-export interface ReviewJob { stops?: ReviewStop[] }
-
-export interface Shot { id: number; url: string; where: string; caption: string }
-
-/** Every reviewable photo on the job, in stop order (pickup first, then dropoff). */
-export function pickPhotos(job: ReviewJob | null | undefined): Shot[] {
-  const out: Shot[] = [];
-  for (const s of job?.stops ?? []) {
-    for (const t of s.todos ?? []) {
-      if (t.todo_type_id !== 2) continue;
-      for (const img of t.images ?? []) {
-        if (img.is_deleted) continue;
-        out.push({
-          id: img.image_id,
-          url: img.image_url,
-          where: s.customer_name ?? "",
-          caption: (t.description ?? "").trim(),
-        });
-      }
-    }
-  }
-  return out;
-}
-
-/** The driver's typed notes, one per stop that has one. */
-export function pickNotes(job: ReviewJob | null | undefined): { where: string; note: string }[] {
-  const out: { where: string; note: string }[] = [];
-  for (const s of job?.stops ?? []) {
-    for (const t of s.todos ?? []) {
-      const note = (t.note ?? "").trim();
-      if (t.todo_type_id === 5 && note) out.push({ where: s.customer_name ?? "", note });
-    }
-  }
-  return out;
-}
+export interface Shot { url: string; where: string }
 
 /** One line of the review queue. Built from the stored day (lib/day-snapshot.ts), which
  *  carries no todos — whether a job has photos is only known once its detail is open. */
@@ -79,6 +39,13 @@ export interface QueueItem {
   driver: string | null;
   pickup: string;
   dropoff: string;
+  /** Every photo link, pickup's first (StopNotes.imgs). */
+  photos: string[];
+  /** Which of them were taken at the drop-off (StopNotes.dimgs). */
+  dropoff_photos: string[];
+  /** The driver's typed notes at pickup / drop-off. */
+  note_p: string | null;
+  note_d: string | null;
 }
 
 export interface QueueJob {
@@ -105,13 +72,14 @@ export function completedTs(j: QueueJob): string | null {
 /**
  * The day's COMPLETED jobs, newest finish first, minus the ones already reviewed.
  * Left out: chấm công tasks (a check-in, not a delivery) and jobs still on a proxy
- * driver (never really driven). `isProxy` is passed in so this stays pure.
+ * driver (never really driven). Photos are attached later by `withPhotos`.
  */
+export type QueueBase = Omit<QueueItem, "photos" | "dropoff_photos" | "note_p" | "note_d">;
 export function reviewQueue(
   jobs: QueueJob[],
   reviewed: ReadonlySet<number>,
   isProxy: (driverId: string) => boolean = () => false,
-): QueueItem[] {
+): QueueBase[] {
   return jobs
     .filter((j) => j.job_status_id === 5
       && !reviewed.has(Number(j.job_id))
@@ -126,4 +94,22 @@ export function reviewQueue(
       dropoff: (j.stops ?? []).find((s) => s.stop_type_id !== 1)?.customer_name ?? "",
     }))
     .sort((a, b) => (b.completed_ts ?? "").localeCompare(a.completed_ts ?? ""));
+}
+
+/** Attach each job's saved photos and notes; a job with no photo is dropped — there is
+ *  nothing to grade, and leaving it out costs nothing. */
+export function withPhotos(queue: QueueBase[], notes: NoteMap): QueueItem[] {
+  const out: QueueItem[] = [];
+  for (const q of queue) {
+    const n = notes[q.job_id];
+    if (!n?.imgs?.length) continue;
+    out.push({ ...q, photos: n.imgs, dropoff_photos: n.dimgs ?? [], note_p: n.p ?? null, note_d: n.d ?? null });
+  }
+  return out;
+}
+
+/** The deck for one job: each photo with the stop it was taken at. */
+export function shotsOf(item: Pick<QueueItem, "photos" | "dropoff_photos" | "pickup" | "dropoff">): Shot[] {
+  const atDrop = new Set(item.dropoff_photos);
+  return item.photos.map((url) => ({ url, where: atDrop.has(url) ? item.dropoff : item.pickup }));
 }

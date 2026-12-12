@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { isProxyDriver, type Env } from "@/lib/cartrack";
 import { adminUser } from "@/lib/admin-session";
 import { dayJobs } from "@/lib/day-snapshot";
-import { fetchJobDetail } from "@/lib/job-detail";
+import { notesFor } from "@/lib/trip-notes";
 import { sbSelect, sbUpsert, supabaseConfigured, missingSupabaseEnv } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
-import { FAIL_REASON_CODES, reviewQueue } from "@/lib/photo-review";
+import { FAIL_REASON_CODES, reviewQueue, withPhotos } from "@/lib/photo-review";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
@@ -20,26 +20,12 @@ const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 // Read off the day the assign engine already publishes (dayJobs) — NO Cartrack call of
 // its own on a normal day; the September version fetched 5 MB of jobs from Cartrack on
 // every open. The reviewed set is read fresh from Supabase, so a verdict leaves the
-// queue at once. Carries no photos: the page pulls one job's detail at a time with
-// ?job_id= below.
+// queue at once. Each job arrives WITH its photo links and notes, so grading it costs
+// no further call.
 export async function GET(req: NextRequest) {
   const user = adminUser(req);
   if (!user) return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
 
-  // ?job_id= — ONE job's photos. Reads the /qr job sheet's cached copy when there is
-  // one, but never writes one: each job is graded once, and the page holds the next
-  // job's detail in memory itself, so a stored copy here would only cost Redis.
-  const jobParam = Number(req.nextUrl.searchParams.get("job_id"));
-  if (jobParam) {
-    const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
-    try {
-      const result = await fetchJobDetail(jobParam, env, "qr", false);
-      if (!result) return NextResponse.json({ error: "Job not found" }, { status: 404 });
-      return NextResponse.json({ job: result.job });
-    } catch (e) {
-      return NextResponse.json({ error: String(e) }, { status: 500 });
-    }
-  }
   if (!supabaseConfigured()) {
     return NextResponse.json({ error: `Supabase chưa cấu hình: ${missingSupabaseEnv().join(", ")}` }, { status: 503 });
   }
@@ -55,7 +41,12 @@ export async function GET(req: NextRequest) {
     ]);
     if (!jobs) return NextResponse.json({ error: "Chưa đọc được danh sách chuyến trong ngày — thử lại sau." }, { status: 503 });
     const done = new Set(reviewed.map((r) => Number(r.job_id)));
-    const queue = reviewQueue(jobs, done, isProxyDriver);
+    const base = reviewQueue(jobs, done, isProxyDriver);
+    // The photos and notes /qr already keeps per trip: one Redis read for all of them;
+    // only trips no branch page has asked about go to Cartrack (50 a call), and the
+    // answer is saved in the same hash for /qr. A job with no photo is left out.
+    const notes = base.length ? await notesFor(env, date, base.map((q) => q.job_id)) : {};
+    const queue = withPhotos(base, notes);
     return NextResponse.json({ email: user.email, date, queue, reviewed: done.size });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });

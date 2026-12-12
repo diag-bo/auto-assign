@@ -3,10 +3,8 @@
  *
  * Two things here are worth pinning offline.
  *
- * The DECK. A job's images are not all photos: the e-Sign todo carries one too. If a
- * signature slipped into the deck, every job would gain a picture nobody is auditing
- * and — worse — one more unit for the "seen everything" gate to demand, so the gate
- * would train reviewers to click through an image that never tells them anything.
+ * The DECK. The photos are the ones /qr already keeps per trip; a job without any is
+ * left out, and each photo is labelled with the stop it was taken at.
  *
  * The QUEUE. Completed jobs only, newest FINISH first (not scheduled time), minus the
  * reviewed ones, chấm công tasks and proxy-parked jobs. Who filed a verdict is the
@@ -15,7 +13,7 @@
  *   npx tsx scripts/photo-review.test.mts
  */
 
-const { pickPhotos, pickNotes, reviewQueue, FAIL_REASON_CODES } = await import("../src/lib/photo-review");
+const { shotsOf, withPhotos, reviewQueue, FAIL_REASON_CODES } = await import("../src/lib/photo-review");
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -24,54 +22,25 @@ function check(name: string, cond: boolean, detail = "") {
   console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-// A trimmed copy of job 34448099 as Cartrack returns it: a photo + a note + an e-Sign
-// at pickup, and the same three at dropoff — where the e-Sign one HAS an image.
-const JOB = {
-  stops: [
-    {
-      customer_name: "46511528 - D1 - TVCan",
-      todos: [
-        { todo_type_id: 5, description: "Note @ pickup", note: "2tui", images: [] },
-        {
-          todo_type_id: 2, description: "Take a photo @ pickup", note: null,
-          images: [{ image_id: 23237014, image_url: "https://x/pickup.jpeg", is_deleted: false }],
-        },
-        { todo_type_id: 1, description: "e-Sign @ pickup", note: null, images: [] },
-      ],
-    },
-    {
-      customer_name: "BRA - D026",
-      todos: [
-        { todo_type_id: 5, description: "Note @ dropoff", note: "2tui", images: [] },
-        {
-          todo_type_id: 2, description: "Take a photo @ dropoff", note: null,
-          images: [
-            { image_id: 23237033, image_url: "https://x/dropoff.jpeg", is_deleted: false },
-            { image_id: 99999999, image_url: "https://x/retaken.jpeg", is_deleted: true },
-          ],
-        },
-        {
-          todo_type_id: 1, description: "e-Sign @ dropoff", note: null,
-          images: [{ image_id: 23237036, image_url: "https://x/signature.jpeg", is_deleted: false }],
-        },
-      ],
-    },
-  ],
-};
-
+// The photos /qr keeps per trip (StopNotes): every photo, pickup first, plus which
+// were taken at the drop-off, plus the typed notes.
 console.log("the deck");
-const shots = pickPhotos(JOB);
-check("photo todos only — the signature is not in the deck", shots.length === 2, `got ${shots.length}`);
-check("a deleted (retaken) image is skipped", !shots.some((s) => s.url.includes("retaken")));
-check("no signature url anywhere", !shots.some((s) => s.url.includes("signature")));
+const NOTES = {
+  1: { p: "2tui", d: "2tui", imgs: ["https://x/pickup.jpeg", "https://x/dropoff.jpeg"], dimgs: ["https://x/dropoff.jpeg"] },
+  2: { p: "ghi chú, không ảnh" },
+};
+const base = [
+  { job_id: 1, reference_number: "A", completed_ts: "t", driver: "Hùng", pickup: "46511528 - D1 - TVCan", dropoff: "BRA - D026" },
+  { job_id: 2, reference_number: "B", completed_ts: "t", driver: "Nam", pickup: "X", dropoff: "Y" },
+  { job_id: 3, reference_number: "C", completed_ts: "t", driver: "Nam", pickup: "X", dropoff: "Y" },
+];
+const withP = withPhotos(base, NOTES);
+check("a job with no photo is left out (none saved, or notes only)", withP.map((q) => q.job_id).join(",") === "1", withP.map((q) => q.job_id).join(","));
+check("notes ride along", withP[0]?.note_p === "2tui" && withP[0]?.note_d === "2tui");
+const shots = shotsOf(withP[0]);
 check("pickup first, then dropoff", shots[0]?.url.includes("pickup") && shots[1]?.url.includes("dropoff"));
-check("each shot says which stop it is from", shots[0]?.where.includes("TVCan") && shots[1]?.where === "BRA - D026");
-
-const notes = pickNotes(JOB);
-check("both typed notes are surfaced", notes.length === 2 && notes.every((n) => n.note === "2tui"),
-  JSON.stringify(notes));
-
-check("an empty job yields an empty deck, not a throw", pickPhotos(null).length === 0 && pickNotes(undefined).length === 0);
+check("each shot says which stop it is from", shots[0]?.where.includes("TVCan") && shots[1]?.where === "BRA - D026",
+  JSON.stringify(shots));
 
 // The DB's CHECK constraint lists these three codes. A code added to one side only is
 // either a reason the UI offers and Postgres rejects, or a dead option.
