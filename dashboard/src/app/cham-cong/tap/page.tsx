@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { cartrackAppLink } from "@/lib/cartrack-app-link";
 
 type Type = "check-in" | "check-out";
 type Next =
@@ -30,23 +31,9 @@ function detailOf(d: { reason?: string; position_age_s?: number | null; distance
   ].filter(Boolean).join(" · ");
 }
 
-/**
- * The place comes from the Cartrack app's last position, read by the server — the page
- * asks the browser for nothing (2026-12-07). When that position is missing or old the
- * server says `open_app`, and the page offers this button: it opens the Cartrack
- * Driver App, whose refresh sends a new position at once.
- * Android: an intent that launches the app (Play Store if it is not installed).
- * iOS has no public link into the app, so its App Store page, which shows "Mở".
- */
-const ANDROID_APP = "com.cartrack.driverapp";
-const IOS_APP_STORE = "https://apps.apple.com/vn/app/id1609405696";
-function cartrackAppLink(): string {
-  if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent)) {
-    const store = encodeURIComponent(`https://play.google.com/store/apps/details?id=${ANDROID_APP}`);
-    return `intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=${ANDROID_APP};S.browser_fallback_url=${store};end`;
-  }
-  return IOS_APP_STORE;
-}
+// The place comes from the Cartrack app's last position, read by the server — the page
+// asks the browser for nothing (2026-12-07). When it is missing or old the server says
+// `open_app`, and the page offers cartrackAppLink.
 
 const word = (t: Type) => (t === "check-in" ? "vào ca" : "ra ca");
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });

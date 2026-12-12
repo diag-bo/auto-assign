@@ -17,13 +17,23 @@
  * that runs in the browser on the response already loaded. The CSV has a row per
  * leg (the drivers and Job_id on screen); it reads the day's legs once, on the
  * click, and reuses them for later clicks on the same day.
+ *
+ * Báo kẹt xe: the day's driver traffic reports come in the same response, each with
+ * the leg it fell on. They are listed in their own table (the leg's verdict beside
+ * each, the driver's own Google Maps screenshots and a map on click), counted beside
+ * the driver's name, and marked on the leg.
+ * The map is OpenStreetMap drawn from the stored coordinates, and the Google Maps
+ * link is a plain Maps URL: neither bills a request.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X } from "lucide-react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink, Camera, ImageOff } from "lucide-react";
 import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
+import { TrafficMap } from "./traffic-map";
+import { mapsLink, matchLeg, type TrafficReport } from "@/lib/traffic-report";
+import { jamLevel, worstLevel, type JamLevel, type JamScore } from "@/lib/traffic-color";
 
 type Count = { total: number; pass: number; fail: number };
 /** jobs: every Job_id on the driver's legs; trips: how many of them the trips
@@ -43,6 +53,9 @@ const GROUPS: [string, string][] = [
   ["PSC", "PSC"], ["C&H", "C&H"], ["AHC", "AHC"], ["KQ/VT", "Giao kết quả + Vật tư + Trả mẫu"], ["Khác", "Khác"],
 ];
 
+type LegVerdict = { seq: number; on_time: boolean | null; unscored: boolean; tat_mins: number | null; benchmark_mins: number | null };
+type Traffic = TrafficReport & { leg: LegVerdict | null };
+
 interface DayReport {
   ok: boolean;
   date: string;
@@ -52,6 +65,8 @@ interface DayReport {
   other: { job_id: number; reference: string | null; labels: string[] }[];
   attendance: { FT: Record<string, number>; PT: Record<string, number> };
   people: Person[];
+  /** Absent from a server that predates Báo kẹt xe. */
+  traffic?: Traffic[];
   error?: string;
 }
 
@@ -161,8 +176,8 @@ function JobChip({ id, active, onPick }: { id: number | null; active: boolean; o
 
 /** One driver's legs for the day, in the order ridden. With a Job_id picked,
  *  only the legs that leave or reach that job's stops. */
-function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
-  driverId: string; driverName: string; date: string; job: number | null; onPickJob: (id: number | null) => void;
+function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
+  driverId: string; driverName: string; date: string; job: number | null; onPickJob: (id: number | null) => void; reports: TrafficReport[];
 }) {
   const [legs, setLegs] = useState<Leg[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +193,9 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
   if (error) return <p className="px-3 py-2 text-sm text-red-600">{error}</p>;
   if (!legs) return <div className="flex justify-center py-3 text-slate-400"><Loader2 className="size-4 animate-spin" /></div>;
   const shown = job == null ? legs : legs.filter((l) => l.from_job_id === job || l.to_job_id === job);
+  // Which legs the driver reported traffic on (Báo kẹt xe), by leg number.
+  const jams = new Map<number, TrafficReport[]>();
+  for (const r of reports) { const l = matchLeg(r, legs); if (l) jams.set(l.seq, [...(jams.get(l.seq) ?? []), r]); }
   const exportLegs = () => {
     const { code } = splitDriverName(driverName);
     downloadCsv(`chang-${code ?? driverId.slice(0, 8)}-${date}${job != null ? `-job${job}` : ""}.csv`,
@@ -237,12 +255,167 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob }: {
                 title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 10'`}>
               {l.benchmark_mins == null ? "—" : `${l.benchmark_mins}'`}
             </td>
-            <td className="px-2 py-1.5 text-right whitespace-nowrap"><Verdict l={l} /></td>
+            <td className="px-2 py-1.5 text-right whitespace-nowrap">
+              {jams.has(l.seq) && (
+                <span title={`Báo kẹt xe lúc ${jams.get(l.seq)!.map((r) => hm(r.reported_at)).join(", ")}`}>
+                  <TrafficCone className="inline size-3.5 mr-1 align-[-2px] text-amber-500" aria-label="Tài xế báo kẹt xe trên chặng này" />
+                </span>
+              )}
+              <Verdict l={l} />
+            </td>
           </tr>
         ))}
       </tbody>
     </table>
     </>
+  );
+}
+
+/** The TAT verdict of the leg a traffic report fell on. */
+function TrafficVerdict({ leg }: { leg: LegVerdict | null }) {
+  if (!leg) return <span className="text-slate-400" title="Chưa có chặng TAT khớp giờ báo (hôm nay chưa chốt, hoặc chặng không được lưu)">Chưa có TAT</span>;
+  if (leg.unscored) return <span className="text-slate-400">Không chấm</span>;
+  if (leg.on_time == null) return <span className="text-slate-400">—</span>;
+  if (leg.on_time) return <span className="font-semibold text-green-700">Đạt</span>;
+  const over = leg.tat_mins != null && leg.benchmark_mins != null ? leg.tat_mins - leg.benchmark_mins : null;
+  return <span className="font-semibold text-red-600">Trễ{over != null ? ` ${over}'` : ""}</span>;
+}
+
+/** What the screenshot colours say (lib/traffic-color.ts): Google draws the route blue
+ *  where it is clear, orange where slow, red where jammed. A hint read by the phone. */
+const JAM_LOOK: Record<JamLevel, { dot: string; label: string; why: string }> = {
+  jam: { dot: "bg-red-600", label: "Kẹt", why: "Ảnh có đoạn đường màu đỏ trên lộ trình" },
+  slow: { dot: "bg-orange-400", label: "Chậm", why: "Ảnh có đoạn đường màu cam trên lộ trình" },
+  clear: { dot: "bg-blue-500", label: "Thông", why: "Lộ trình trong ảnh chủ yếu màu xanh" },
+  none: { dot: "bg-slate-300", label: "Không thấy đường", why: "Không tìm thấy lộ trình Google Maps trong ảnh" },
+};
+const jamPct = (s: JamScore | null | undefined) => (s ? ` · đỏ ${s.red}%, cam ${s.orange}%` : "");
+
+function JamChip({ level, score }: { level: JamLevel; score?: JamScore | null }) {
+  const look = JAM_LOOK[level];
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-slate-700" title={`${look.why}${jamPct(score)}. Máy đọc màu ảnh, chỉ để tham khảo.`}>
+      <span className={`inline-block size-2.5 rounded-full ${look.dot}`} aria-hidden="true" />
+      {look.label}
+    </span>
+  );
+}
+
+/** A driver's screenshot of Google Maps, opening full size in a new tab. */
+function Shot({ url, n, score }: { url: string; n: number; score?: JamScore | null }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <div className="shrink-0 space-y-0.5">
+    <a href={url} target="_blank" rel="noreferrer" title={`Mở ảnh ${n} (tab mới)`}
+      className="block h-40 w-24 rounded-md border border-slate-300 overflow-hidden bg-white hover:border-blue-500">
+      {broken
+        ? <span className="size-full grid place-items-center text-slate-500 text-[11px]"><ImageOff className="size-4" />Ảnh {n}</span>
+        // eslint-disable-next-line @next/next/no-img-element
+        : <img src={url} alt={`Ảnh Google Maps tài xế chụp ${n}`} loading="lazy" className="size-full object-cover object-top" onError={() => setBroken(true)} />}
+    </a>
+    {score !== undefined && <JamChip level={jamLevel(score)} score={score} />}
+    </div>
+  );
+}
+
+const pt = (lat: number | null, lon: number | null, label: string) => (lat != null && lon != null ? { lat, lon, label } : null);
+
+/** Hiệu suất → Theo ngày → "Báo kẹt xe": every report of the day against its leg. */
+function TrafficSection({ rows }: { rows: Traffic[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const late = rows.filter((r) => r.leg?.on_time === false).length;
+  return (
+    <section className="rounded-lg border border-amber-200 overflow-hidden">
+      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-amber-50 px-3 py-2 border-b border-amber-200">
+        <TrafficCone className="size-3.5 text-amber-500" aria-hidden="true" />
+        Báo kẹt xe
+        <span className="font-normal text-slate-500">· {rows.length} lần báo{rows.length ? ` · ${late} trên chặng trễ` : ""}</span>
+      </h3>
+      {rows.length === 0 ? (
+        <p className="px-3 py-2 text-xs text-slate-500">Không có tài xế nào báo kẹt xe trong ngày này.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead className={head}>
+            <tr>
+              <th className={`${th} w-16`}>Giờ</th>
+              <th className={th}>Tài xế</th>
+              <th className={th}>Chặng</th>
+              <th className={th} title="Kết quả TAT của chặng có giờ báo nằm trong (từ lúc rời điểm trước đến lúc tới)">TAT chặng</th>
+              <th className={th} title="Màu đường trong ảnh Google Maps tài xế gửi (xanh = thông, cam = chậm, đỏ = kẹt). Máy đọc màu, chỉ để tham khảo.">Ảnh cho thấy</th>
+              <th className={th}>Bản đồ</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((r) => {
+              const isOpen = open === r.id;
+              const link = mapsLink({ lat: r.from_lat, lon: r.from_lon }, { lat: r.to_lat, lon: r.to_lon }, { lat: r.driver_lat, lon: r.driver_lon });
+              const shots = r.photo_urls ?? [];
+              const hasMap = shots.length > 0 || r.driver_lat != null || r.from_lat != null || r.to_lat != null;
+              return (
+                <Fragment key={r.id}>
+                  <tr className={r.leg?.on_time === false ? "bg-red-50/60" : undefined}>
+                    <td className={`${td} whitespace-nowrap text-slate-700`}>
+                      {hm(r.reported_at)}
+                      {r.taps > 1 && <span className="block text-[10px] text-slate-400" title={`Báo lần cuối lúc ${hm(r.last_reported_at)}`}>{r.taps} lần</span>}
+                    </td>
+                    <td className={td}><DriverName full={r.driver_name ?? ""} className="text-slate-800" /></td>
+                    <td className={`${td} text-slate-700`}>
+                      <span title={r.from_name ?? ""}>{r.from_name ? place(r.from_name) : "Đầu ca"}</span>
+                      <span className="text-slate-400"> → </span>
+                      <span title={r.to_name ?? ""}>{place(r.to_name)}</span>
+                      {r.leg && <span className="ml-1 text-[10px] text-slate-400">chặng {r.leg.seq}</span>}
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}><TrafficVerdict leg={r.leg} /></td>
+                    <td className={`${td} whitespace-nowrap`}>
+                      {(() => {
+                        const lvl = worstLevel(shots.map((_, i) => r.photo_jam?.[i] ?? null));
+                        if (!lvl) return <span className="text-slate-400">{shots.length ? "—" : "Chưa có ảnh"}</span>;
+                        const top = (r.photo_jam ?? []).filter((x): x is JamScore => !!x).sort((a, b) => b.red + b.orange - (a.red + a.orange))[0];
+                        return <JamChip level={lvl} score={top} />;
+                      })()}
+                    </td>
+                    <td className={`${td} whitespace-nowrap`}>
+                      {hasMap && (
+                        <button onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen} title="Xem vị trí lúc báo trên bản đồ"
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${isOpen ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+                          {shots.length > 0 ? <Camera className="size-3.5" aria-hidden="true" /> : <MapIcon className="size-3.5" aria-hidden="true" />}
+                          Xem{shots.length > 0 ? ` · ${shots.length} ảnh` : ""}
+                        </button>
+                      )}
+                      {link && (
+                        <a href={link} target="_blank" rel="noopener noreferrer" title="Mở chặng trên Google Maps (giao thông hiện tại, không phải lúc báo)"
+                          className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-blue-700 hover:bg-blue-50">
+                          <ExternalLink className="size-3.5" aria-hidden="true" /> Google
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                  {isOpen && (
+                    <tr><td colSpan={6} className="bg-slate-50 px-3 py-2 space-y-1">
+                      {shots.length > 0 && (
+                        <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Ảnh Google Maps tài xế chụp">
+                          {shots.map((u, i) => <Shot key={u} url={u} n={i + 1} score={r.photo_jam?.[i] ?? null} />)}
+                        </div>
+                      )}
+                      <TrafficMap
+                        from={pt(r.from_lat, r.from_lon, place(r.from_name) || "Điểm trước")}
+                        to={pt(r.to_lat, r.to_lon, place(r.to_name) || "Điểm tới")}
+                        driver={pt(r.driver_lat, r.driver_lon, `Tài xế lúc ${hm(r.reported_at)}`)} />
+                      <p className="text-[11px] text-slate-500">
+                        Xanh: điểm rời · Đỏ: điểm tới · Cam: vị trí tài xế từ app Cartrack
+                        {r.position_age_s != null && r.position_age_s > 600 ? ` (vị trí cũ ${Math.round(r.position_age_s / 60)} phút lúc báo)` : ""}
+                        {r.driver_lat == null ? " (không có vị trí lúc báo)" : ""}.
+                        Đường nét đứt nối các điểm, không phải đường đã đi.
+                      </p>
+                    </td></tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 
@@ -310,6 +483,11 @@ export function TatDailyPanel() {
       return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
     });
   }, [data, group, query, job, sort]);
+  const jamsBy = useMemo(() => {
+    const m = new Map<string, Traffic[]>();
+    for (const r of data?.traffic ?? []) m.set(r.driver_id, [...(m.get(r.driver_id) ?? []), r]);
+    return m;
+  }, [data]);
   const onSort = (k: SortKey) =>
     setSort((s) => (s.key === k ? { key: k, dir: s.dir === 1 ? -1 : 1 } : { key: k, dir: k === "name" ? 1 : -1 }));
   // One driver rode the Job_id typed in: open their legs straight away.
@@ -442,6 +620,11 @@ export function TatDailyPanel() {
                             <tr className={open ? "bg-slate-50" : "hover:bg-slate-50"}>
                               <OpenCell open={open} onClick={() => setOpenDriver(open ? null : d.driver_id)}>
                                 <DriverName full={d.driver_name} className="font-medium text-slate-800" />
+                                {(jamsBy.get(d.driver_id)?.length ?? 0) > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-amber-600" title={`Báo kẹt xe ${jamsBy.get(d.driver_id)!.length} lần`}>
+                                    <TrafficCone className="size-3.5" aria-label="Báo kẹt xe" />{jamsBy.get(d.driver_id)!.length}
+                                  </span>
+                                )}
                               </OpenCell>
                               <td className={td}>{d.trips ?? "—"}</td>
                               <td className={td}>{d.total}</td>
@@ -452,7 +635,7 @@ export function TatDailyPanel() {
                             {open && (
                               <tr><td colSpan={6} className="bg-slate-50 px-2 pb-2">
                                 <DriverLegs driverId={d.driver_id} driverName={d.driver_name} date={data.date}
-                                  job={job} onPickJob={(id) => setJobText(id == null ? "" : String(id))} />
+                                  job={job} onPickJob={(id) => setJobText(id == null ? "" : String(id))} reports={jamsBy.get(d.driver_id) ?? []} />
                               </td></tr>
                             )}
                           </Fragment>
@@ -489,6 +672,8 @@ export function TatDailyPanel() {
                 </caption>
               )}
             </Section>
+
+            {data.traffic && <TrafficSection rows={data.traffic} />}
 
             <Section title="Số lượng chuyến giao nhận (đã hoàn thành)">
               <thead className={head}>
@@ -555,7 +740,7 @@ export function TatDailyPanel() {
                         <td className={td}>{pct(data.attendance.PT[st] ?? 0, attTotal("PT"))}</td>
                       </tr>
                       {open && (
-                        <tr><td colSpan={5} className="bg-slate-50 px-2 pb-2">
+                        <tr><td colSpan={6} className="bg-slate-50 px-2 pb-2">
                           <table className="w-full text-xs">
                             <thead className={head}>
                               <tr>

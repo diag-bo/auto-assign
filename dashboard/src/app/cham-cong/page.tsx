@@ -11,6 +11,7 @@ import { CorrectionForm, CorrectionChip } from "@/components/correction-form";
 import { HolidaySignup } from "@/components/holiday-signup";
 import { ParkingFeeTab } from "@/components/parking-fee-tab";
 import { MyLeaveList } from "@/components/my-leave-list";
+import { TrafficReportButton } from "@/components/traffic-report-button";
 
 interface Location {
   customer_id: string;
@@ -1655,6 +1656,12 @@ export default function ChamCongPage() {
         </div>
 
         <div className="p-6 space-y-5">
+
+          {/* ── Báo kẹt xe: on the two tabs a driver opens during the day. One tap, the
+                 server works out the leg and the position (lib/traffic-report.ts). ── */}
+          {(tab === "cham-cong" || tab === "nhan-viec") && (
+            <TrafficReportButton onExpired={nvHandleExpired} />
+          )}
 
           {/* ── Who this is: the signed-in driver (phone + PIN), never a picked name.
                  Chấm Công and Đơn Nghỉ act as the session on the server. ── */}

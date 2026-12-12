@@ -35,7 +35,7 @@ const OPEN = new Set([
   "/api/psc-delivery", "/api/psc-routes", "/api/psc-tinh", "/api/qr-preview", "/api/sales/address", "/api/sales/clients",
   "/api/sales/hours", "/api/sales/locations", "/api/sales/login", "/api/sales/reject-job", "/api/sales/search-trips",
   "/api/sales/trips", "/api/smart-assign", "/api/sunday-roster/claim", "/api/sunday-roster/image", "/api/sunday-roster/off",
-  "/api/sunday-schedule", "/api/tat/archive", "/api/tat/me", "/api/tender-email", "/api/zalo/an-sinh",
+  "/api/sunday-schedule", "/api/tat/archive", "/api/tat/me", "/api/tender-email", "/api/traffic-report", "/api/zalo/an-sinh",
   "/api/zalo/bot/[id]", "/api/zalo/daily-report", "/api/zalo/sample-cancel", "/api/zalo/webhook",
 ]);
 
