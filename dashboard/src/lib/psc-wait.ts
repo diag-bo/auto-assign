@@ -152,10 +152,12 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
 
     if (origin && originAt) {
       const chain = [origin, ...ahead, target];
-      let mins = 0;
-      for (let k = 1; k < chain.length; k++) mins += legMins(chain[k - 1], chain[k]);
       // Each stop ahead is worked; so is the one they are standing at, if unfinished.
-      mins += ahead.length * WAIT_STOP_MINS + (atOrigin ? WAIT_STOP_MINS : 0);
+      let mins = atOrigin ? WAIT_STOP_MINS : 0;
+      for (let k = 1; k < chain.length; k++) {
+        if (k > 1) mins += WAIT_STOP_MINS; // the stop just reached is worked before riding on
+        mins += legMins(chain[k - 1], chain[k]);
+      }
       wait.from = { name: origin.customerName ?? "", ts: originAt, left: !atOrigin };
       wait.mins = Math.round(mins);
     }

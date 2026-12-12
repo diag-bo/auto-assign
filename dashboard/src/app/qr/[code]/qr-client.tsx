@@ -895,28 +895,38 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
         </>
       )}
 
-      {/* The route between the driver and the branch, in order. */}
-      <ol className="mt-3 space-y-1.5 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu">
+      {/* The route between the driver and the branch, IN ORDER (user, 2026-12-12): plain
+          dots joined by a line, the stops ahead numbered, and only two times — where the
+          driver was seen, and the ETA at the branch. No per-stop times, no icons. */}
+      <ol className="relative mt-3 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu, theo thứ tự">
+        <span aria-hidden className="absolute left-[9px] top-2.5 bottom-2.5 w-0.5 bg-blue-200" />
         {from && (
-          <li className="flex items-start gap-2 text-slate-600">
-            <Check aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-green-600" />
-            <span className="min-w-0">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b> · {fmtTs(from.ts)}</span>
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-600">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
+            </span>
+            <span className="min-w-0 flex-1">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></span>
+            <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
         )}
         {wait.ahead.map((n, i) => (
-          <li key={`${n}-${i}`} className="flex items-start gap-2 text-slate-600">
-            <span aria-hidden className="mt-[3px] h-2.5 w-2.5 shrink-0 rounded-full border-2 border-slate-400 bg-white ml-0.5" />
-            <span className="min-w-0 truncate">{placeLabel(n)}</span>
+          <li key={`${n}-${i}`} className="relative flex items-center gap-2.5 pb-2.5 text-slate-700">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-slate-400 bg-white text-[10px] font-bold text-slate-600">{i + 1}</span>
+            <span className="min-w-0 flex-1 break-words">{placeLabel(n)}</span>
           </li>
         ))}
         {more > 0 && (
-          <li className="flex items-start gap-2 text-slate-500">
-            <Route aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />+{more} điểm khác
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-500">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
+              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+            </span>
+            +{more} điểm khác
           </li>
         )}
-        <li className="flex items-start gap-2 font-bold text-blue-800">
-          <MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
-          Chi nhánh của bạn{wait.aheadCount > 0 ? ` · sau ${wait.aheadCount} điểm` : " · điểm kế tiếp"}
+        <li className="relative flex items-center gap-2.5 font-bold text-blue-800">
+          <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[10px] font-bold text-white">{wait.aheadCount + 1}</span>
+          <span className="min-w-0 flex-1">Chi nhánh của bạn</span>
+          {eta != null && <span className="shrink-0 tabular-nums">~{vnClock(eta)}</span>}
         </li>
       </ol>
       {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
