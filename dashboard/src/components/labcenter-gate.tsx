@@ -4,6 +4,15 @@ import { useEffect, useState, type ReactNode } from "react";
 
 export type LabcenterUser = { email: string; name: string };
 
+const rememberKey = (endpoint: string) => `labcenter-gate:${endpoint}`;
+/** Who was signed in on this device last time (name + email only; the cookie is the login). */
+function remember(endpoint: string, user: LabcenterUser | null) {
+  try {
+    if (user) localStorage.setItem(rememberKey(endpoint), JSON.stringify({ email: user.email, name: user.name }));
+    else localStorage.removeItem(rememberKey(endpoint));
+  } catch { /* storage off: the page just waits for the check next time */ }
+}
+
 /** Sign-in with the person's own Labcenter account in front of a page — /sales
  *  (`/api/sales/login`) and the điều phối dashboard (`/api/dashboard-login`). The
  *  server keeps only the confirmed email + name in a signed cookie; this form is the
@@ -24,9 +33,23 @@ export function LabcenterGate({ endpoint, label, children, inline, hint }: {
 
   // Asked on open AND whenever the page comes back to the screen: a home-screen app stays
   // open for days, and each ask renews the login (7 days), so it never runs out under it.
+  //
+  // The page does not wait for that answer when this device was signed in last time:
+  // the remembered name opens it at once and its own loads start in parallel with the
+  // check. Only the screen is optimistic — every API checks the cookie itself — and a
+  // "no" from the check swaps the page for the form a moment later.
   useEffect(() => {
+    const key = rememberKey(endpoint);
+    let remembered: LabcenterUser | null = null;
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (v && typeof v.email === "string" && typeof v.name === "string") remembered = { email: v.email, name: v.name };
+    } catch { /* storage off or junk: just wait for the check */ }
+    if (remembered) setUser(remembered);
     const check = (first: boolean) => fetch(endpoint).then((r) => r.json())
-      .then((d) => setUser(d.user ?? null)).catch(() => { if (first) setUser(null); });
+      .then((d) => { setUser(d.user ?? null); remember(endpoint, d.user ?? null); })
+      // Offline on open: a remembered sign-in stays (its loads fail on their own).
+      .catch(() => { if (first && !remembered) setUser(null); });
     check(true);
     const onShow = () => { if (document.visibilityState === "visible") check(false); };
     document.addEventListener("visibilitychange", onShow);
@@ -43,7 +66,7 @@ export function LabcenterGate({ endpoint, label, children, inline, hint }: {
         body: JSON.stringify({ email, password }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) { setUser(data.user); setPassword(""); }
+      if (res.ok) { setUser(data.user); remember(endpoint, data.user); setPassword(""); }
       else setError(data.error ?? "Đăng nhập thất bại");
     } catch {
       setError("Không kết nối được máy chủ");
@@ -54,6 +77,7 @@ export function LabcenterGate({ endpoint, label, children, inline, hint }: {
 
   const logout = async () => {
     await fetch(endpoint, { method: "DELETE" }).catch(() => {});
+    remember(endpoint, null);
     setUser(null);
   };
 

@@ -86,6 +86,37 @@ const GALLERY_WINDOWS = [
 ];
 
 
+/** The trips a branch sees, newest activity first. */
+function tripsToShow(raw: Job[]): Job[] {
+  const list = raw
+    .filter((j: Job) => (j.stops ?? []).length > 1)
+    // Plan slots regenerate daily; the unfinished ones are noise, not real trips.
+    .filter((j: Job) => j.last_assigned_plan_id == null || j.job_status_id === 5)
+    // Rejections are a dispatch matter, not the branch's: a rejected trip is
+    // re-created or re-routed by the team, and surfacing it here only prompts
+    // calls about a trip the branch cannot act on. /psc-tinh still shows them —
+    // there the branch owns the 3PL handoff and does need to know.
+    .filter((j: Job) => j.job_status_id !== 3);
+  list.sort((a, b) => {
+    const t = (j: Job) => j.stops.map((s) => s.activity_completed_ts ?? s.activity_arrived_ts ?? s.activity_started_ts).filter(Boolean).sort().at(-1) ?? "";
+    return t(b).localeCompare(t(a));
+  });
+  return list;
+}
+
+/** This device's last list for a branch: today's only, one per branch. */
+interface LastList { date: string; at: number; jobs: Job[]; notes: Record<number, StopNotes>; eta: Record<string, number>; noDriver: string[] }
+const lastListKey = (code: string) => `qr-last-list:${code}`;
+function saveLastList(code: string, v: LastList) {
+  try { localStorage.setItem(lastListKey(code), JSON.stringify(v)); } catch { /* full or off: the next open just waits */ }
+}
+function readLastList(code: string, date: string): LastList | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(lastListKey(code)) ?? "null") as LastList | null;
+    return v && v.date === date && Array.isArray(v.jobs) && typeof v.at === "number" ? { ...v, notes: v.notes ?? {}, eta: v.eta ?? {}, noDriver: v.noDriver ?? [] } : null;
+  } catch { return null; }
+}
+
 function todayVN(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
 }
@@ -1286,6 +1317,8 @@ export default function QrPage() {
   // When the feed last reached the server, so a refresh can be skipped while the answer
   // is guaranteed unchanged. A ref, not state: reading it must not re-render the feed.
   const lastLoadRef = useRef(0);
+  // The date the list on screen was last FETCHED for (not restored from the device).
+  const freshDateRef = useRef("");
 
   // Never asks for fresh=1. Every read this page makes is happy with the day the assign
   // cycle publishes each time it runs — and the moments that genuinely need to reflect a
@@ -1324,20 +1357,12 @@ export default function QrPage() {
           return next;
         });
       }
-      const list: Job[] = raw
-        .filter((j: Job) => (j.stops ?? []).length > 1)
-        // Plan slots regenerate daily; the unfinished ones are noise, not real trips.
-        .filter((j: Job) => j.last_assigned_plan_id == null || j.job_status_id === 5)
-        // Rejections are a dispatch matter, not the branch's: a rejected trip is
-        // re-created or re-routed by the team, and surfacing it here only prompts
-        // calls about a trip the branch cannot act on. /psc-tinh still shows them —
-        // there the branch owns the 3PL handoff and does need to know.
-        .filter((j: Job) => j.job_status_id !== 3);
-      list.sort((a, b) => {
-        const t = (j: Job) => j.stops.map((s) => s.activity_completed_ts ?? s.activity_arrived_ts ?? s.activity_started_ts).filter(Boolean).sort().at(-1) ?? "";
-        return t(b).localeCompare(t(a));
-      });
+      const list = tripsToShow(raw);
+      freshDateRef.current = date;
       setJobs(list);
+      if (date === todayVN()) saveLastList(code, {
+        date, at: Date.now(), jobs: list, notes: data.notes ?? {}, eta: data.eta ?? {}, noDriver: data.noDriverRoutes ?? [],
+      });
       // Saved notes come with the list. Only trips whose notes are missing or stale are
       // asked for after — never blocking the list, which must not wait on Cartrack. (A
       // reply without `notes` is the REST fallback: ask for every trip, as before.)
@@ -1359,6 +1384,21 @@ export default function QrPage() {
   }, [date, code, ownIds, pendingKey]);
 
   const noDriverFor = (pickup?: string, dropoff?: string) => noDriverRoutes.has(`${pickup}|${dropoff}`);
+
+  // Opened from Zalo, the page shows this device's last list for today at once — its
+  // "Tải lúc" time is the old one — while the fresh one loads. Nothing is asked for
+  // it; the fresh answer replaces it whole. Never shown once a fresh list for this
+  // date has arrived, nor for another day.
+  useEffect(() => {
+    if (date !== todayVN() || freshDateRef.current === date) return;
+    const last = readLastList(code, date);
+    if (!last) return;
+    setJobs(last.jobs.filter((j) => !cancelledRef.current.has(Number(j.job_id))));
+    setNotes(last.notes);
+    setEtaMins(last.eta);
+    setNoDriverRoutes(new Set(last.noDriver));
+    setLoadedAt(last.at);
+  }, [code, date]);
 
   // On open, and whenever the date or the branch's bookings change.
   useEffect(() => { loadJobs(); }, [loadJobs]);
