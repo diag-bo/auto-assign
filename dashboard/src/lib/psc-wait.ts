@@ -64,6 +64,9 @@ export interface PscWait {
   /** Stops still to work before this branch, in route order (names capped). */
   ahead: string[];
   aheadCount: number;
+  /** Minutes from `from.ts` to reaching each name in `ahead` (same clock as `mins`), so
+   *  the card can show the order WITH a time beside each stop. */
+  aheadMins?: number[];
 }
 
 const ts19 = (s: string | null | undefined): string | null =>
@@ -152,12 +155,17 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
 
     if (origin && originAt) {
       const chain = [origin, ...ahead, target];
-      let mins = 0;
-      for (let k = 1; k < chain.length; k++) mins += legMins(chain[k - 1], chain[k]);
       // Each stop ahead is worked; so is the one they are standing at, if unfinished.
-      mins += ahead.length * WAIT_STOP_MINS + (atOrigin ? WAIT_STOP_MINS : 0);
+      let mins = atOrigin ? WAIT_STOP_MINS : 0;
+      const reach: number[] = [];
+      for (let k = 1; k < chain.length; k++) {
+        if (k > 1) mins += WAIT_STOP_MINS; // the stop just reached is worked before riding on
+        mins += legMins(chain[k - 1], chain[k]);
+        if (k < chain.length - 1) reach.push(Math.round(mins));
+      }
       wait.from = { name: origin.customerName ?? "", ts: originAt, left: !atOrigin };
       wait.mins = Math.round(mins);
+      if (reach.length) wait.aheadMins = reach.slice(0, MAX_AHEAD_NAMES);
     }
     out.set(target.jobId, wait);
   }

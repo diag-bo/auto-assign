@@ -869,6 +869,12 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
   const pct = eta == null || Number.isNaN(fromMs) || eta <= fromMs ? 0
     : Math.min(96, Math.max(4, ((now - fromMs) / (eta - fromMs)) * 100));
   const more = wait.aheadCount - wait.ahead.length;
+  // A stop ahead is reached the same number of minutes before the branch as on paper,
+  // so it moves with the ETA (a late driver's stops slide along with it).
+  const stopAt = (i: number): number | null => {
+    const m = wait.aheadMins?.[i];
+    return eta == null || m == null || wait.mins == null ? null : eta - (wait.mins - m) * 60_000;
+  };
 
   return (
     <div className="mt-2.5 rounded-xl bg-blue-50/70 border border-blue-100 p-3">
@@ -895,28 +901,48 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
         </>
       )}
 
-      {/* The route between the driver and the branch, in order. */}
-      <ol className="mt-3 space-y-1.5 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu">
+      {/* The route between the driver and the branch, IN ORDER (user, 2026-12-12: "I
+          don't see the subsequencing"): a numbered timeline on one line, each stop with
+          the time the driver should reach it, on the same clock as the ETA above. */}
+      <ol className="relative mt-3 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu, theo thứ tự">
+        <span aria-hidden className="absolute left-[9px] top-2.5 bottom-2.5 w-0.5 bg-blue-200" />
         {from && (
-          <li className="flex items-start gap-2 text-slate-600">
-            <Check aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-green-600" />
-            <span className="min-w-0">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b> · {fmtTs(from.ts)}</span>
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-600">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-600 text-white">
+              {from.left ? <Check className="h-3 w-3" /> : <MapPin className="h-3 w-3" />}
+            </span>
+            <span className="min-w-0 flex-1">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></span>
+            <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
         )}
-        {wait.ahead.map((n, i) => (
-          <li key={`${n}-${i}`} className="flex items-start gap-2 text-slate-600">
-            <span aria-hidden className="mt-[3px] h-2.5 w-2.5 shrink-0 rounded-full border-2 border-slate-400 bg-white ml-0.5" />
-            <span className="min-w-0 truncate">{placeLabel(n)}</span>
-          </li>
-        ))}
+        {wait.ahead.map((n, i) => {
+          const at = stopAt(i);
+          return (
+            <li key={`${n}-${i}`} className="relative flex items-center gap-2.5 pb-2.5 text-slate-700">
+              <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-slate-400 bg-white text-[10px] font-bold text-slate-600">{i + 1}</span>
+              <span className="min-w-0 flex-1 break-words">
+                {i === 0 && <span className="mr-1.5 rounded bg-slate-200 px-1.5 py-px text-[10px] font-bold uppercase text-slate-700">Tiếp theo</span>}
+                {placeLabel(n)}
+              </span>
+              {at != null && <span className="shrink-0 tabular-nums text-slate-500">~{vnClock(at)}</span>}
+            </li>
+          );
+        })}
         {more > 0 && (
-          <li className="flex items-start gap-2 text-slate-500">
-            <Route aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />+{more} điểm khác
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-500">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white"><Route className="h-3.5 w-3.5" /></span>
+            +{more} điểm khác
           </li>
         )}
-        <li className="flex items-start gap-2 font-bold text-blue-800">
-          <MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
-          Chi nhánh của bạn{wait.aheadCount > 0 ? ` · sau ${wait.aheadCount} điểm` : " · điểm kế tiếp"}
+        <li className="relative flex items-center gap-2.5 font-bold text-blue-800">
+          <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-700 text-white">
+            <MapPin className="h-3 w-3" />
+          </span>
+          <span className="min-w-0 flex-1">
+            {wait.aheadCount === 0 && <span className="mr-1.5 rounded bg-blue-700 px-1.5 py-px text-[10px] font-bold uppercase text-white">Tiếp theo</span>}
+            Chi nhánh của bạn{wait.aheadCount > 0 ? ` · điểm thứ ${wait.aheadCount + 1}` : ""}
+          </span>
+          {eta != null && <span className="shrink-0 tabular-nums">~{vnClock(eta)}</span>}
         </li>
       </ol>
       {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
