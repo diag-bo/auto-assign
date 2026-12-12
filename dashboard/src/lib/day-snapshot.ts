@@ -745,6 +745,40 @@ export async function jobsByIds(
   return built ? pick(built) : null;
 }
 
+/**
+ * The WHOLE stored day in one HGETALL — for /picture (Duyệt ảnh), which needs every
+ * completed job and has no index to ask by. ~1 MB on an 800-job day, read when a
+ * reviewer opens the page, not on a timer. Same freshness as a feed slice (the engine
+ * publishes every ~3 min, so this is almost always a day the cron already paid for);
+ * a missing or stale day is rebuilt once under the shared lock. null = unavailable.
+ */
+export async function dayJobs(date: string, env: Env, opts: ReadOpts = {}): Promise<SnapJob[] | null> {
+  const redis = getRedis();
+  const all = (s: Snapshot) => [...s.jobs.values()];
+  let hit: SnapJob[] | null = null;
+  if (redis && !opts.fresh) {
+    try {
+      const raw = await redis.hgetall<Record<string, unknown>>(key(env, date));
+      const builtAt = Number(raw?.[BUILT] ?? 0);
+      if (raw && builtAt) {
+        hit = [];
+        for (const [f, v] of Object.entries(raw)) {
+          if (!f.startsWith("j:")) continue;
+          const j = parse<SnapJob | null>(v, null);
+          if (j) hit.push(j);
+        }
+        const maxAge = Math.max(opts.maxAgeMs ?? FEED_MAX_AGE_MS, isPastDay(date) ? PAST_MAX_AGE_MS : 0);
+        if (Date.now() - builtAt < maxAge) return hit;
+      }
+    } catch { /* rebuild below */ }
+  }
+  const built = await rebuild(redis, date, env);
+  if (built) return all(built);
+  if (hit) return hit; // someone else is rebuilding: serve the copy we already read
+  const direct = await buildSnapshot(date, env);
+  return direct ? all(direct) : null;
+}
+
 /** `readSlice` for many drivers: same revision check, one row fetch for all of them. */
 async function readDriversSlice(
   redis: Redis, env: Env, date: string, driverIds: string[],
