@@ -1166,7 +1166,7 @@ const tripClaimKey = (kind: string, env: string, jobId: number) =>
  *  creating return trips fleet-wide on a Redis blip, which is far worse than a
  *  rare duplicate a dispatcher can cancel in one click. */
 export async function claimTripAction(
-  kind: "return" | "via" | "cleanup",
+  kind: "return" | "via" | "cleanup" | "return-done",
   jobId: number,
   env = "prod",
   ttlSec = 60
@@ -1302,8 +1302,9 @@ export interface StatusBundle {
 }
 
 /** One pipeline request to Upstash — and, since held/failed/warnings moved into a
- *  single hash, FOUR commands per poll instead of six. The dashboard polls every
- *  90s per open tab, so each command removed here is ~24k a month. */
+ *  single hash, FOUR commands per poll instead of six. The dashboard polls once per
+ *  engine cycle (~3 min) per open tab (lib/poll-schedule.ts; every 90 s until
+ *  2026-12-12), so each command here is still ~12k a month. */
 export async function getStatusBundle(logLimit = 100, withConfigLists = true): Promise<StatusBundle> {
   const redis = getRedis();
   if (!redis) return { state: null, lastChecked: null, deployments: [], logs: [], held: [], warnings: [], warningsAt: null, failed: [], sheetAlarms: [], unfinished: [], gaps: [], overlaps: [], parsedAt: "", branchRules: {}, batchArrivals: [] };
@@ -1389,6 +1390,9 @@ export function statusPayload(bundle: StatusBundle, since: string | null) {
   return {
     ...bundle,
     armed: !!bundle.state,
+    /** Server clock, so the dashboard can time its next poll against the heartbeat
+     *  stamps without trusting the device's clock (lib/poll-schedule.ts). */
+    now: Date.now(),
     logs: since ? bundle.logs.filter((l) => l.ts >= since) : bundle.logs,
   };
 }

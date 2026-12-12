@@ -8,6 +8,13 @@ import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavI
 
 export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string }
 
+/** Fired on window after a vendor is added, changed or deleted anywhere on /pharmacy.
+ *  The tabs are hidden, never unmounted, so the batch table's vendor picker loads its
+ *  list once and would otherwise keep offering a vendor deleted on the "Nhà cung cấp"
+ *  tab (user, 2026-12-11). */
+export const VENDORS_CHANGED = "pharmacy:vendors-changed";
+export const vendorsChanged = () => { if (typeof window !== "undefined") window.dispatchEvent(new Event(VENDORS_CHANGED)); };
+
 /** One row of the batch table. Strings, because they come from typing and pasting. */
 export interface ImportRow {
   name: string;          // Tên thuốc

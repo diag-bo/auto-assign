@@ -26,6 +26,11 @@ import { addDays, vnDate } from "@/lib/time";
 import { tatByGroup, tatByDriver, jobsByDriver, tripGroupOf, TRIP_GROUPS, type TripGroup } from "@/lib/daily-report";
 import { shiftGridRows } from "@/lib/shift-grid-data";
 import { matchLeg, type TrafficReport } from "@/lib/traffic-report";
+import { proxyKind } from "@/lib/proxy-drivers";
+
+/** Proxy accounts (Grab 3PL, queue, reject, supply) are not people: left out of Hiệu suất. */
+const isPerson = (l: { driver_id?: unknown; driver_name?: unknown }) =>
+  proxyKind(typeof l.driver_name === "string" ? l.driver_name : null, typeof l.driver_id === "string" ? l.driver_id : null) == null;
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -53,7 +58,7 @@ export async function GET(req: NextRequest) {
     try {
       const legs = await sbSelectAll<Record<string, unknown>>(
         "tat_legs", `select=driver_id,driver_name,${LEG_COLS}&trip_date=eq.${date}`, "driver_id.asc,seq.asc");
-      return NextResponse.json({ ok: true, date, legs });
+      return NextResponse.json({ ok: true, date, legs: legs.filter(isPerson) });
     } catch (e) {
       console.error("[tat/daily] all legs:", e instanceof Error ? e.message : e);
       return NextResponse.json({ ok: false, error: "Không tải được các chặng." }, { status: 502 });
@@ -76,7 +81,7 @@ export async function GET(req: NextRequest) {
       driver_id: string; driver_name: string | null; on_time: boolean | null; from_job_id: number | null; to_job_id: number | null;
       seq: number; departed_ts: string | null; arrived_ts: string | null; tat_mins: number | null; benchmark_mins: number | null; unscored: boolean;
     };
-    const [legs, grid, jobs, reports] = await Promise.all([
+    const [allLegs, grid, jobs, reports] = await Promise.all([
       sbSelectAll<DayLeg>(
         "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id,seq,departed_ts,arrived_ts,tat_mins,benchmark_mins,unscored&trip_date=eq.${date}`, "id.asc"),
       shiftGridRows(date, date, vnDate()),
@@ -91,6 +96,7 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
+    const legs = allLegs.filter(isPerson);
     const legsOf = new Map<string, DayLeg[]>();
     for (const l of legs) legsOf.set(l.driver_id, [...(legsOf.get(l.driver_id) ?? []), l]);
     const traffic = reports.map((r) => {

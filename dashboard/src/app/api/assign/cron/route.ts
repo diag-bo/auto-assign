@@ -20,6 +20,7 @@ import { maybeSundayRosterPost } from "@/lib/sunday-roster-zalo";
 import { maybePharmacySync } from "@/lib/pharmacy-sync";
 import { PRIMARY_HOST } from "@/lib/self-url";
 import { maybeClientBotGuides } from "@/lib/client-bot-actions";
+import { maybeAlertFailedDeliveries } from "@/lib/labcenter-failed";
 
 // The cycle (Cartrack + Goong calls) can take a while; give it headroom.
 export const maxDuration = 60;
@@ -77,6 +78,8 @@ export async function GET(req: NextRequest) {
   after(() => maybePharmacySync().catch(e => console.error("[cron] pharmacy sync:", e)));
   // Client bots' daily "how to use" message, Mon–Sat at each group's own time.
   after(() => maybeClientBotGuides().catch(e => console.error("[cron] client bot guide:", e)));
+  // Labcenter outsource deliveries that failed → admin Zalo, each once. ≤1 Labcenter read / 10 min.
+  after(() => maybeAlertFailedDeliveries());
 
   // 1) Switch off? Inside 05:30–22:00 the engine should be running, so self-heal
   //    by auto-arming — unless someone turned it off by hand, which now holds

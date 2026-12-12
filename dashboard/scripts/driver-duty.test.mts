@@ -55,4 +55,27 @@ const o = driverDuty([A, "nobody"], [rule("c3", "22:00", "02:00", A)], pscOf);
 assert.deepEqual(o[A].hours, ["00:00–02:00", "22:00–24:00"]);
 assert.equal(o["nobody"], undefined);
 
+// Segments: fixed hours plus the smart hours outside them, in clock order.
+assert.deepEqual(d[A].segments, [
+  { text: "05:00–17:00", fixed: true },
+  { text: "17:00–18:00", fixed: false },
+  { text: "18:00–20:00", fixed: true },
+  { text: "20:00–22:00", fixed: false },
+]);
+assert.deepEqual(s[B].segments, [{ text: "08:00–12:00", fixed: false }]);
+
+// The PT evening driver (Võ Minh Vũ, 2026-12-11): fixed only on the last 45
+// minutes at D007, smart in the pools from 16:00. The line must show the evening,
+// not just 21:45–22:30.
+const vu = driverDuty([A], [
+  rule("c4", "21:45", "22:30", A),
+  rule("c1", "16:00", "21:45", "", [B, A]),
+  rule("c2", "16:45", "22:00", "", [B, A]),
+], pscOf);
+assert.deepEqual(vu[A].hours, ["21:45–22:30"]);
+assert.deepEqual(vu[A].segments, [
+  { text: "16:00–21:45", fixed: false },
+  { text: "21:45–22:30", fixed: true },
+]);
+
 console.log("driver-duty: ok");

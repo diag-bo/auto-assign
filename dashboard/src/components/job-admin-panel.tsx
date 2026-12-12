@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
+import { AlertTriangle, Bus, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
 import { KqvtBookingPanel } from "./kqvt-booking-panel";
+import { SapocheRequestPanel } from "./sapoche-request-panel";
+import { BusParcelPanel } from "./bus-parcel-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -91,7 +93,7 @@ export function JobAdminPanel({
   const inputId = useId();
 
   // ── Search ────────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<"fix" | "kqvt">("fix");
+  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche" | "nhaxe">("fix");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -413,26 +415,62 @@ export function JobAdminPanel({
   const driverName = driverId ? driverNames.get(driverId) : undefined;
   const unlockedUntil = driverId && (openUntil[driverId] ?? 0) > now ? openUntil[driverId] : null;
 
-  // Two jobs in one panel: fix an existing job, or book a KQ/VT trip from a PSC.
-  const modeBtn = (m: "fix" | "kqvt") =>
+  // Four jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC,
+  // create a Sapoche (Labcenter) pickup request for a client, or send a parcel from
+  // D001 to a bus station for a provincial PSC.
+  const modeBtn = (m: "fix" | "kqvt" | "sapoche" | "nhaxe") =>
     `flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
       mode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
   const header = (
     <CardHeader className="px-4 gap-2">
       <CardTitle className="text-sm">Điều chỉnh job</CardTitle>
-      <div role="group" aria-label="Chọn việc" className="flex gap-1 rounded-lg border border-slate-200 p-0.5">
+      <div role="group" aria-label="Chọn việc" className="flex flex-wrap gap-1 rounded-lg border border-slate-200 p-0.5">
         <button type="button" aria-pressed={mode === "fix"} onClick={() => setMode("fix")} className={modeBtn("fix")}>
           <Wrench aria-hidden className="size-3.5" /> Sửa job
         </button>
         <button type="button" aria-pressed={mode === "kqvt"} onClick={() => setMode("kqvt")} className={modeBtn("kqvt")}>
           <Package aria-hidden className="size-3.5" /> Giao KQ/VT
         </button>
+        <button type="button" aria-pressed={mode === "sapoche"} onClick={() => setMode("sapoche")} className={modeBtn("sapoche")}
+          title="Tạo task SPC: yêu cầu lấy mẫu trên Labcenter">
+          <ClipboardPlus aria-hidden className="size-3.5" /> Tạo task SPC
+        </button>
+        <button type="button" aria-pressed={mode === "nhaxe"} onClick={() => setMode("nhaxe")} className={modeBtn("nhaxe")}
+          title="Gửi vật tư / kết quả từ D001 ra nhà xe cho PSC tỉnh">
+          <Bus aria-hidden className="size-3.5" /> Gửi nhà xe
+        </button>
       </div>
       <p className="text-xs text-slate-600">{mode === "fix"
         ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
-        : "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."}</p>
+        : mode === "kqvt"
+          ? "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."
+          : mode === "sapoche"
+            ? "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."
+            : "Chuyến D001 → nhà xe, mang vật tư / kết quả cho PSC tỉnh. Tài xế ghi mã gửi tại quầy."}</p>
     </CardHeader>
   );
+
+  if (mode === "nhaxe") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <BusParcelPanel drivers={drivers} />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (mode === "sapoche") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <SapocheRequestPanel />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (mode === "kqvt") {
     return (
@@ -951,6 +989,28 @@ function RideHailRecord({ trip, onSaved }: { trip: RideHailTrip; onSaved: (t: Ri
   );
 }
 
+// Cartrack's whole location directory, once per page (per env): it is several pages of
+// 1,000 read one after another, and it was fetched again every time the picker opened.
+// A failed read is dropped, so "thử lại" asks again. A location created after the
+// first load shows after a reload of the page.
+const loadedLocations = new Map<Env, DropoffLocation[]>();
+const pendingLocations = new Map<Env, Promise<DropoffLocation[]>>();
+function loadLocations(env: Env): Promise<DropoffLocation[]> {
+  let p = pendingLocations.get(env);
+  if (!p) {
+    p = fetch(`/api/admin/change-dropoff?env=${env}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data.locations)) throw new Error(data.error ?? "Không tải được danh sách địa điểm");
+        loadedLocations.set(env, data.locations);
+        return data.locations as DropoffLocation[];
+      })
+      .finally(() => pendingLocations.delete(env));
+    pendingLocations.set(env, p);
+  }
+  return p;
+}
+
 /**
  * Pick a Cartrack location. Same contract as DriverCombobox: picked, never typed, arrow keys
  * and Enter work, the search folds accents, and the menu is positioned FIXED so
@@ -969,30 +1029,25 @@ function LocationCombobox({
   /** The job's current dropoff — changing to it would be a no-op. */
   excludeId: string | null;
 }) {
-  const [locations, setLocations] = useState<DropoffLocation[]>([]);
-  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [locations, setLocations] = useState<DropoffLocation[]>(() => loadedLocations.get(env) ?? []);
+  const [locationsLoading, setLocationsLoading] = useState(() => !loadedLocations.has(env));
   const [locationsError, setLocationsError] = useState("");
   const [locationsRetry, setLocationsRetry] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let live = true;
+    const ready = loadedLocations.get(env);
+    if (ready) { setLocations(ready); setLocationsLoading(false); setLocationsError(""); return; }
     setLocations([]);
     setLocationsLoading(true);
     setLocationsError("");
-    async function loadLocations() {
-      try {
-        const res = await fetch(`/api/admin/change-dropoff?env=${env}`, { signal: controller.signal });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? "Không tải được danh sách địa điểm");
-        if (!controller.signal.aborted) setLocations(data.locations);
-      } catch {
-        if (!controller.signal.aborted) setLocationsError("Không tải được địa điểm. Vui lòng thử lại.");
-      } finally {
-        if (!controller.signal.aborted) setLocationsLoading(false);
-      }
-    }
-    loadLocations();
-    return () => controller.abort();
+    // Not aborted on unmount: the list is shared, so a picker closed mid-load still
+    // fills the cache for the next one.
+    loadLocations(env)
+      .then((list) => { if (live) setLocations(list); })
+      .catch(() => { if (live) setLocationsError("Không tải được địa điểm. Vui lòng thử lại."); })
+      .finally(() => { if (live) setLocationsLoading(false); });
+    return () => { live = false; };
   }, [env, locationsRetry]);
 
   const [q, setQ] = useState("");

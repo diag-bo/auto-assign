@@ -151,7 +151,20 @@ export async function getLiveDrivers(env: Env = "prod"): Promise<LiveDriver[] | 
   // list of rows without driver ids is a changed API, and silently returning it
   // would read as "nobody is anywhere near this branch".
   if (rows.length > 0 && typeof (rows[0] as LiveDriver)?.deliveryDriverId !== "string") return null;
+  liveStash = { env, at: Date.now(), rows: rows as LiveDriver[] };
   return rows as LiveDriver[];
+}
+
+// The last live list this instance fetched. The cycle's smart ranking reads it
+// anyway, so a later step in the SAME cycle (return-trip arrival) reuses it
+// instead of asking Cartrack twice.
+let liveStash: { env: Env; at: number; rows: LiveDriver[] } | null = null;
+
+/** {@link getLiveDrivers}, but reusing this instance's last answer when it is at
+ *  most `maxAgeMs` old. Only a fetch when nothing this cycle has asked yet. */
+export async function getLiveDriversRecent(env: Env = "prod", maxAgeMs = 120_000): Promise<LiveDriver[] | null> {
+  if (liveStash && liveStash.env === env && Date.now() - liveStash.at <= maxAgeMs) return liveStash.rows;
+  return getLiveDrivers(env);
 }
 
 /** The live list in the REST Driver shape, for readers that need positions, shift

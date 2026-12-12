@@ -151,8 +151,15 @@ export default function ChamCongTapPage() {
     setTaps((list) => [{ at: new Date().toISOString(), label: label(state.next), status: res?.status ?? 0, roundTrip, timings: data?.timings ?? {}, message: text, detail: detailOf(data) }, ...list].slice(0, 10));
     setNotice({ ok: !!data?.ok && data?.completed !== false, text, openApp: data?.open_app === true });
     if (data?.ok) {
-      // Hold the confirmation in place of the button, so a second tap hits nothing.
-      setTimeout(() => { setNotice(null); setBusy(false); void load(); }, 5000);
+      // Hold the confirmation in place of the button, so a second tap hits nothing. Then
+      // the next step the tap itself worked out (`after`), with no second Cartrack read;
+      // only an answer without one asks the server again.
+      const after = data.after?.next ? data.after as Pick<State, "next" | "tasks"> : null;
+      setTimeout(() => {
+        setNotice(null); setBusy(false);
+        if (after) setState((s) => (s ? { ...s, next: after.next, tasks: after.tasks } : s));
+        else void load();
+      }, 5000);
     } else {
       if (data?.next && state) setState({ ...state, next: data.next, tasks: data.tasks ?? state.tasks });
       setBusy(false);

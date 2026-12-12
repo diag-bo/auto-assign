@@ -18,7 +18,7 @@ import { proxyKind, driverLabel, THREE_PL_LABEL } from "@/lib/proxy-drivers";
 import { driverDisplayName } from "@/lib/display-names";
 import { PSC_DELIVERY_LABEL } from "@/lib/job-filters";
 import type { PickerDriver } from "@/lib/psc-driver-choices";
-import { WAIT_STOP_MINS, type PscWait } from "@/lib/psc-wait";
+import { WAIT_STOP_MINS, type DriverLast, type PscWait } from "@/lib/psc-wait";
 import { retirePending, type PendingReq } from "@/lib/pending-cards";
 import { DeliveryBooking } from "./delivery-booking";
 import { ExpectedResults } from "./expected-results";
@@ -85,6 +85,37 @@ const GALLERY_WINDOWS = [
   { mins: 60, label: "1 giờ" }, { mins: 120, label: "2 giờ" },
 ];
 
+
+/** The trips a branch sees, newest activity first. */
+function tripsToShow(raw: Job[]): Job[] {
+  const list = raw
+    .filter((j: Job) => (j.stops ?? []).length > 1)
+    // Plan slots regenerate daily; the unfinished ones are noise, not real trips.
+    .filter((j: Job) => j.last_assigned_plan_id == null || j.job_status_id === 5)
+    // Rejections are a dispatch matter, not the branch's: a rejected trip is
+    // re-created or re-routed by the team, and surfacing it here only prompts
+    // calls about a trip the branch cannot act on. /psc-tinh still shows them —
+    // there the branch owns the 3PL handoff and does need to know.
+    .filter((j: Job) => j.job_status_id !== 3);
+  list.sort((a, b) => {
+    const t = (j: Job) => j.stops.map((s) => s.activity_completed_ts ?? s.activity_arrived_ts ?? s.activity_started_ts).filter(Boolean).sort().at(-1) ?? "";
+    return t(b).localeCompare(t(a));
+  });
+  return list;
+}
+
+/** This device's last list for a branch: today's only, one per branch. */
+interface LastList { date: string; at: number; jobs: Job[]; notes: Record<number, StopNotes>; eta: Record<string, number>; noDriver: string[] }
+const lastListKey = (code: string) => `qr-last-list:${code}`;
+function saveLastList(code: string, v: LastList) {
+  try { localStorage.setItem(lastListKey(code), JSON.stringify(v)); } catch { /* full or off: the next open just waits */ }
+}
+function readLastList(code: string, date: string): LastList | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(lastListKey(code)) ?? "null") as LastList | null;
+    return v && v.date === date && Array.isArray(v.jobs) && typeof v.at === "number" ? { ...v, notes: v.notes ?? {}, eta: v.eta ?? {}, noDriver: v.noDriver ?? [] } : null;
+  } catch { return null; }
+}
 
 function todayVN(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
@@ -834,10 +865,13 @@ function useNow(everyMs: number): number {
 
 /** When the driver should reach the branch, from where they last were. Standing at a stop
  *  they have not finished: at least the legs still to ride from now. */
-function waitEta(w: PscWait, now: number): number | null {
+function waitEta(w: PscWait, now: number, requestedMs = NaN): number | null {
   if (!w.from || w.mins == null) return null;
-  const at = vnTsMs(w.from.ts);
-  if (Number.isNaN(at)) return null;
+  const fromMs = vnTsMs(w.from.ts);
+  if (Number.isNaN(fromMs)) return null;
+  // A driver who finished their last stop at 14:00 and was given this trip at 17:03 did
+  // not set off at 14:00: counting from then read "Chậm hơn dự kiến" on an idle driver.
+  const at = Number.isNaN(requestedMs) ? fromMs : Math.max(fromMs, requestedMs);
   const planned = at + w.mins * 60_000;
   return w.from.left ? planned : Math.max(planned, now + Math.max(0, w.mins - WAIT_STOP_MINS) * 60_000);
 }
@@ -848,7 +882,7 @@ function waitEta(w: PscWait, now: number): number | null {
  * that stands between the driver and the branch. Read from the day the engine already
  * publishes; the countdown moves on the phone's own clock.
  */
-function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
+function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: number; requested?: string | null }) {
   const now = useNow(30_000);
   if (wait.here) {
     return (
@@ -857,9 +891,10 @@ function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
       </p>
     );
   }
-  const eta = waitEta(wait, now);
+  const requestedMs = requested ? vnTsMs(`${todayVN()} ${requested}:00`) : NaN;
+  const eta = waitEta(wait, now, requestedMs);
   const from = wait.from;
-  const fromMs = vnTsMs(from?.ts);
+  const fromMs = Math.max(vnTsMs(from?.ts), Number.isNaN(requestedMs) ? -Infinity : requestedMs);
   const left = eta == null ? null : Math.round((eta - now) / 60_000);
   const late = left != null && left < -10;
   const pct = eta == null || Number.isNaN(fromMs) || eta <= fromMs ? 0
@@ -891,28 +926,38 @@ function WaitTrack({ wait, loadedAt }: { wait: PscWait; loadedAt: number }) {
         </>
       )}
 
-      {/* The route between the driver and the branch, in order. */}
-      <ol className="mt-3 space-y-1.5 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu">
+      {/* The route between the driver and the branch, IN ORDER (user, 2026-12-12): plain
+          dots joined by a line, the stops ahead numbered, and only two times — where the
+          driver was seen, and the ETA at the branch. No per-stop times, no icons. */}
+      <ol className="relative mt-3 text-[12px]" aria-label="Lộ trình của Giao Nhận Mẫu, theo thứ tự">
+        <span aria-hidden className="absolute left-[9px] top-2.5 bottom-2.5 w-0.5 bg-blue-200" />
         {from && (
-          <li className="flex items-start gap-2 text-slate-600">
-            <Check aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-green-600" />
-            <span className="min-w-0">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b> · {fmtTs(from.ts)}</span>
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-600">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
+            </span>
+            <span className="min-w-0 flex-1">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></span>
+            <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
         )}
         {wait.ahead.map((n, i) => (
-          <li key={`${n}-${i}`} className="flex items-start gap-2 text-slate-600">
-            <span aria-hidden className="mt-[3px] h-2.5 w-2.5 shrink-0 rounded-full border-2 border-slate-400 bg-white ml-0.5" />
-            <span className="min-w-0 truncate">{placeLabel(n)}</span>
+          <li key={`${n}-${i}`} className="relative flex items-center gap-2.5 pb-2.5 text-slate-700">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-slate-400 bg-white text-[10px] font-bold text-slate-600">{i + 1}</span>
+            <span className="min-w-0 flex-1 break-words">{placeLabel(n)}</span>
           </li>
         ))}
         {more > 0 && (
-          <li className="flex items-start gap-2 text-slate-500">
-            <Route aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />+{more} điểm khác
+          <li className="relative flex items-center gap-2.5 pb-2.5 text-slate-500">
+            <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
+              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+            </span>
+            +{more} điểm khác
           </li>
         )}
-        <li className="flex items-start gap-2 font-bold text-blue-800">
-          <MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
-          Chi nhánh của bạn{wait.aheadCount > 0 ? ` · sau ${wait.aheadCount} điểm` : " · điểm kế tiếp"}
+        <li className="relative flex items-center gap-2.5 font-bold text-blue-800">
+          <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[10px] font-bold text-white">{wait.aheadCount + 1}</span>
+          <span className="min-w-0 flex-1">Chi nhánh của bạn</span>
+          {eta != null && <span className="shrink-0 tabular-nums">~{vnClock(eta)}</span>}
         </li>
       </ol>
       {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
@@ -1004,7 +1049,7 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
           <Stepper job={job} state={state} />
         )}
 
-        {state === 1 && !threePl && job.wait && <WaitTrack wait={job.wait} loadedAt={loadedAt} />}
+        {state === 1 && !threePl && job.wait && <WaitTrack wait={job.wait} loadedAt={loadedAt} requested={requestedAt(job)} />}
 
         <NoteBlock notes={notes} />
       </button>
@@ -1047,6 +1092,40 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
   );
 }
 
+/**
+ * A trip booked seconds ago is on screen before any published route carries it, so the
+ * full WaitTrack cannot be drawn yet. What the booking response CAN say is where the
+ * driver last was and whether anything else is still on their route (PSC, 2026-12-11).
+ */
+function LastStop({ last }: { last: DriverLast }) {
+  const at = last.at;
+  return (
+    <ul className="mt-2.5 space-y-1.5 rounded-xl bg-blue-50/70 border border-blue-100 p-3 text-[12px] text-slate-600" aria-label="Vị trí gần nhất của Giao Nhận Mẫu">
+      <li className="flex items-start gap-2">
+        {at ? (
+          at.left ? (
+            <><Check aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-green-600" />
+              <span className="min-w-0">Điểm cuối đã xong: <b className="font-semibold text-slate-800">{placeLabel(at.name)}</b> · {fmtTs(at.ts)}</span></>
+          ) : (
+            <><MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-blue-700" />
+              <span className="min-w-0">Đang ở <b className="font-semibold text-slate-800">{placeLabel(at.name)}</b> từ {fmtTs(at.ts)}</span></>
+          )
+        ) : (
+          <><Hourglass aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-blue-700" />
+            <span>Giao Nhận Mẫu chưa chạy điểm nào hôm nay</span></>
+        )}
+      </li>
+      <li className="flex items-start gap-2 font-bold text-blue-800">
+        {last.pending > 0 ? (
+          <><Route aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />Còn {last.pending} điểm khác trên lộ trình</>
+        ) : (
+          <><MapPin aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />Không còn chuyến khác · chi nhánh là điểm kế tiếp</>
+        )}
+      </li>
+    </ul>
+  );
+}
+
 function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendVia3pl, onChangeDriver }: {
   req: PendingReq;
   noDriver?: boolean;
@@ -1077,7 +1156,10 @@ function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendV
         </span>
       </div>
       {req.driver_name ? (
-        <DriverRow name={driverText(req.driver_name)} onChange={() => onChangeDriver(change)} />
+        <>
+          <DriverRow name={driverText(req.driver_name)} onChange={() => onChangeDriver(change)} />
+          {req.driver_last && <LastStop last={req.driver_last} />}
+        </>
       ) : noDriver ? (
         <NoDriverBlock onGrab={() => onSendVia3pl(target)} />
       ) : (
@@ -1245,6 +1327,8 @@ export default function QrPage() {
   // When the feed last reached the server, so a refresh can be skipped while the answer
   // is guaranteed unchanged. A ref, not state: reading it must not re-render the feed.
   const lastLoadRef = useRef(0);
+  // The date the list on screen was last FETCHED for (not restored from the device).
+  const freshDateRef = useRef("");
 
   // Never asks for fresh=1. Every read this page makes is happy with the day the assign
   // cycle publishes each time it runs — and the moments that genuinely need to reflect a
@@ -1283,20 +1367,12 @@ export default function QrPage() {
           return next;
         });
       }
-      const list: Job[] = raw
-        .filter((j: Job) => (j.stops ?? []).length > 1)
-        // Plan slots regenerate daily; the unfinished ones are noise, not real trips.
-        .filter((j: Job) => j.last_assigned_plan_id == null || j.job_status_id === 5)
-        // Rejections are a dispatch matter, not the branch's: a rejected trip is
-        // re-created or re-routed by the team, and surfacing it here only prompts
-        // calls about a trip the branch cannot act on. /psc-tinh still shows them —
-        // there the branch owns the 3PL handoff and does need to know.
-        .filter((j: Job) => j.job_status_id !== 3);
-      list.sort((a, b) => {
-        const t = (j: Job) => j.stops.map((s) => s.activity_completed_ts ?? s.activity_arrived_ts ?? s.activity_started_ts).filter(Boolean).sort().at(-1) ?? "";
-        return t(b).localeCompare(t(a));
-      });
+      const list = tripsToShow(raw);
+      freshDateRef.current = date;
       setJobs(list);
+      if (date === todayVN()) saveLastList(code, {
+        date, at: Date.now(), jobs: list, notes: data.notes ?? {}, eta: data.eta ?? {}, noDriver: data.noDriverRoutes ?? [],
+      });
       // Saved notes come with the list. Only trips whose notes are missing or stale are
       // asked for after — never blocking the list, which must not wait on Cartrack. (A
       // reply without `notes` is the REST fallback: ask for every trip, as before.)
@@ -1318,6 +1394,21 @@ export default function QrPage() {
   }, [date, code, ownIds, pendingKey]);
 
   const noDriverFor = (pickup?: string, dropoff?: string) => noDriverRoutes.has(`${pickup}|${dropoff}`);
+
+  // Opened from Zalo, the page shows this device's last list for today at once — its
+  // "Tải lúc" time is the old one — while the fresh one loads. Nothing is asked for
+  // it; the fresh answer replaces it whole. Never shown once a fresh list for this
+  // date has arrived, nor for another day.
+  useEffect(() => {
+    if (date !== todayVN() || freshDateRef.current === date) return;
+    const last = readLastList(code, date);
+    if (!last) return;
+    setJobs(last.jobs.filter((j) => !cancelledRef.current.has(Number(j.job_id))));
+    setNotes(last.notes);
+    setEtaMins(last.eta);
+    setNoDriverRoutes(new Set(last.noDriver));
+    setLoadedAt(last.at);
+  }, [code, date]);
 
   // On open, and whenever the date or the branch's bookings change.
   useEffect(() => { loadJobs(); }, [loadJobs]);
@@ -1366,7 +1457,7 @@ export default function QrPage() {
           persistPending([
             // driver_name rides in on the booking response — the trip was created with its
             // driver already on it, so there is nothing to wait for and nothing to poll.
-            { job_id: Number(data.job_id), reference: data.reference, created_ts: nowHm(), date: todayVN(), driver_name: data.driver_name ?? undefined },
+            { job_id: Number(data.job_id), reference: data.reference, created_ts: nowHm(), date: todayVN(), driver_name: data.driver_name ?? undefined, driver_last: data.driver_last ?? null },
             ...pending,
           ]);
         }
@@ -1488,7 +1579,7 @@ export default function QrPage() {
       // reload below cannot correct it. Patch it here or the branch sees the old name.
       const jobId = changeTarget.job_id;
       const newName = data.driver_name ?? name;
-      setPending((ps) => ps.map((x) => (x.job_id === jobId ? { ...x, driver_name: newName } : x)));
+      setPending((ps) => ps.map((x) => (x.job_id === jobId ? { ...x, driver_name: newName, driver_last: data.driver_last ?? null } : x)));
       showToast("Đã giao chuyến cho " + newName + ".", true);
       // The feed is the authority on who holds a trip. Reload rather than patch the row
       // locally: this name is the one the branch will go and physically hand a box to.

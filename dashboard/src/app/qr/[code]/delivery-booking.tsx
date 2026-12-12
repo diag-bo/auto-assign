@@ -2,21 +2,24 @@
 
 /**
  * "Giao Kết Quả / Vật Tư": the PSC picks clients, says per client whether it is
- * results or supplies, adds a note and photos/files, and gets one trip each, PSC →
+ * results or supplies, adds a note and at least one photo/file (required, user
+ * 2026-12-11), and gets one trip each, PSC →
  * client, waiting for the dispatcher (/api/psc-delivery). Photos are shrunk here
  * exactly as in "Cập nhật công". Below it, what this PSC booked on the page's day and
  * where each is now (Booked).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Loader2, Package, Paperclip, Plus, RefreshCw, Search, Send, X } from "lucide-react";
+import { Camera, Check, Loader2, Package, Paperclip, Plus, RefreshCw, Search, Send, X } from "lucide-react";
 import { shrink } from "@/components/correction-form";
 import { MAX_PROOF_BYTES, MAX_PROOF_FILES } from "@/lib/pay-corrections";
 import { placeLabel } from "@/lib/place-label";
+import { PasteImageBox, clipboardFiles } from "@/components/paste-image-box";
 
-/** How long a booking with photos may take before it is sent again without them. */
+/** How long a booking with photos may take before it is sent again without them
+ *  (`photo_fallback`, the one photo-less booking the server accepts). */
 const PHOTO_WAIT_MS = 15_000;
 
-const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
+export const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 3 / 4);
 
 /**
  * A photo redrawn smaller and smaller until it fits `budget` bytes. Decoded with
@@ -24,7 +27,7 @@ const bytesOf = (dataUrl: string) => Math.floor((dataUrl.length - dataUrl.indexO
  * cannot, which then went up full size — and with `shrink` (the <img> path) after.
  * A PDF, or a photo neither can draw, comes back as it is.
  */
-async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
+export async function fit(file: File, budget: number): Promise<{ name: string; dataUrl: string }> {
   if (!file.type.startsWith("image/") || typeof createImageBitmap !== "function") return shrink(file);
   let bmp: ImageBitmap;
   try { bmp = await createImageBitmap(file); } catch { return shrink(file); }
@@ -177,7 +180,12 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
     return () => { clearTimeout(t); ac.abort(); };
   }, [q, pickup, modeQs]);
 
+  // Clients with no photo yet: the send button waits for them.
+  const missing = rows.filter((r) => !r.files.length).length;
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  // Pasted (Ctrl+V anywhere in the client's card, or the "Dán ảnh" box) or picked.
+  const addFiles = (i: number, files: File[]) =>
+    setRows((rs) => rs.map((r, k) => (k === i ? { ...r, files: [...r.files, ...files].slice(0, MAX_PROOF_FILES) } : r)));
   const add = (c: Customer) => {
     if (!rows.some((r) => r.c.customer_id === c.customer_id)) setRows([...rows, { c, kind: "KQ", note: "", files: [] }]);
     setQ(""); setHits([]);
@@ -207,6 +215,12 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           files: (await Promise.all(r.files.map((f) => fit(f, budget).catch(() => null))))
             .filter((f): f is { name: string; dataUrl: string } => !!f && bytesOf(f.dataUrl) <= budget),
         })));
+        // A photo is required: a client whose every file was left off goes nowhere.
+        const bare = snapshot.filter((_, i) => !deliveries[i].files.length);
+        if (bare.length) {
+          why = `Ảnh / tệp quá lớn, không gửi được: ${bare.map((r) => placeLabel(r.c.customer_name)).join(", ")}. Chụp ảnh lại hoặc chọn tệp nhỏ hơn.`;
+          throw new Error(why);
+        }
         const post = (body: unknown, signal?: AbortSignal) => fetch("/api/psc-delivery", {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
         });
@@ -222,7 +236,7 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           clearTimeout(t);
         }
         if (!res) {
-          res = await post({ pickup, deliveries: deliveries.map((d) => ({ ...d, files: [] })), ...mode });
+          res = await post({ pickup, deliveries: deliveries.map((d) => ({ ...d, files: [] })), photo_fallback: true, ...mode });
           if (photos && res.status === 409) res = new Response("{}", { status: 202 });
         }
         if (!res.ok) {
@@ -292,7 +306,8 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
       {q.trim().length >= 3 && !searching && hits.length === 0 && <p className="text-xs text-slate-500">{sales ? "Không tìm thấy khách hàng của bạn nhận KQ/VT từ chi nhánh này." : admin ? "Không tìm thấy khách hàng nhận KQ/VT từ chi nhánh này." : "Không tìm thấy khách hàng giao mẫu về chi nhánh này."}</p>}
 
       {rows.map((r, i) => (
-        <div key={r.c.customer_id} className="border border-slate-200 rounded-xl p-3 space-y-2">
+        <div key={r.c.customer_id} className="border border-slate-200 rounded-xl p-3 space-y-2"
+          onPaste={(e) => { const f = clipboardFiles(e.clipboardData, true); if (f.length) { e.preventDefault(); addFiles(i, f); } }}>
           <div className="flex items-start gap-2">
             <div className="flex-1 min-w-0">
               <div className="text-sm font-bold text-slate-800">{r.c.customer_name}</div>
@@ -318,24 +333,32 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
             </div>
           ))}
           {r.files.length < MAX_PROOF_FILES && (
-            <label className="flex items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold text-blue-700 border border-dashed border-blue-300 rounded-lg cursor-pointer">
-              <Paperclip aria-hidden className="w-3.5 h-3.5" /> Chụp / chọn ảnh hoặc tệp
-              <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
-                onChange={(e) => { set(i, { files: [...r.files, ...Array.from(e.target.files ?? [])].slice(0, MAX_PROOF_FILES) }); e.target.value = ""; }} />
-            </label>
+            <div className="flex gap-2">
+              <label className={`flex flex-1 items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold border border-dashed rounded-lg cursor-pointer ${r.files.length ? "text-blue-700 border-blue-300" : "text-red-700 border-red-400 bg-red-50"}`}>
+                <Camera aria-hidden className="w-3.5 h-3.5" /> {r.files.length ? "Thêm ảnh hoặc tệp" : "Chụp ảnh kết quả / vật tư (bắt buộc)"}
+                <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
+                  onChange={(e) => { addFiles(i, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+              </label>
+              <PasteImageBox pdf onFiles={(f) => addFiles(i, f)} className="min-h-[44px] rounded-lg px-3 text-xs font-semibold" />
+            </div>
           )}
         </div>
       ))}
       {rows.some((r) => r.files.length) && <p className="text-[11px] text-slate-500">Ảnh được gửi cho tài xế bằng đường dẫn công khai — không gửi giấy tờ cá nhân.</p>}
 
       {error && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">{error}</p>}
-      {rows.length > 0 && (
-        <button onClick={submit}
+      {rows.length > 0 && (<>
+        {missing > 0 && (
+          <p className="text-xs font-medium text-red-700 flex items-center gap-1.5">
+            <Camera aria-hidden className="w-3.5 h-3.5 shrink-0" />Còn {missing} khách hàng chưa có ảnh
+          </p>
+        )}
+        <button onClick={submit} disabled={missing > 0}
           className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60">
           <Send aria-hidden className="w-4 h-4" />
           Gửi {rows.length} chuyến
         </button>
-      )}
+      </>)}
       </>)}
     </div>
     {list}

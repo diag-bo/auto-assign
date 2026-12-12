@@ -3,6 +3,8 @@ import { assignJob, getJobDetailsFast, type Env } from "@/lib/cartrack";
 import { isCompletedOrRejectedStop } from "@/lib/job-filters";
 import { driverChoices, loadChoiceInputs, type PickerResult } from "@/lib/psc-driver-choices";
 import { pushRunLog } from "@/lib/smart-log-kv";
+import { storedDriversJobs } from "@/lib/day-snapshot";
+import { driverLast } from "@/lib/psc-wait";
 import { parseVnTimestamp, vnDate, vnTimestamp } from "@/lib/time";
 import type { Stop } from "@/lib/types";
 
@@ -137,7 +139,11 @@ export async function POST(req: NextRequest) {
       msg: `[QR] Chi nhánh đổi Giao Nhận Mẫu: Job ${jobId} → ${pick.name} | ${out.job.data.reference_number ?? ""}`,
     }]).catch(() => {});
 
-    return NextResponse.json({ success: true, job_id: jobId, driver_id: driverId, driver_name: pick.name });
+    // Where the new driver last was (see the booking route): stored day only, no rebuild.
+    const last = await storedDriversJobs(vnDate(), env, [driverId])
+      .then((m) => (m ? driverLast(m.get(driverId)) : null)).catch(() => null);
+
+    return NextResponse.json({ success: true, job_id: jobId, driver_id: driverId, driver_name: pick.name, driver_last: last });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }

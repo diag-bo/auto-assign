@@ -15,8 +15,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { masterDriverNames } from "@/lib/master-store";
-import { summarize, MINS_PER_KM, type TatRollupRow } from "@/lib/tat";
+import { summarize, MINS_PER_KM, LEG_BUFFER_MINS, type TatRollupRow } from "@/lib/tat";
 import { vnDate } from "@/lib/time";
+import { proxyKind } from "@/lib/proxy-drivers";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -77,10 +78,11 @@ export async function GET(req: NextRequest) {
   const { from, to } = monthRange(month);
 
   try {
-    const rows = await selectAllPages<DailyRow>(
+    // Proxy accounts (Grab 3PL, queue, …) are not people: out of the list and the totals.
+    const rows = (await selectAllPages<DailyRow>(
       "v_tat_daily",
       `select=*&trip_date=gte.${from}&trip_date=lte.${to}&order=trip_date.asc`,
-    );
+    )).filter((r) => proxyKind(r.driver_name, r.driver_id) == null);
 
     const byDriver = new Map<string, { name: string | null; days: DailyRow[] }>();
     for (const r of rows) {
@@ -118,6 +120,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       month, from, to,
       mins_per_km: MINS_PER_KM,
+      buffer_mins: LEG_BUFFER_MINS,
       driver_count: drivers.length,
       totals: summarize(rows),
       drivers,

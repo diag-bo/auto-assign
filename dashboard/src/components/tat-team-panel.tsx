@@ -36,6 +36,7 @@ interface TeamReport {
   from: string;
   to: string;
   mins_per_km: number;
+  buffer_mins?: number;
   driver_count: number;
   totals: Omit<DriverRow, "driver_id" | "driver_name" | "days_worked">;
   drivers: DriverRow[];
@@ -236,7 +237,7 @@ function TatMonthPanel() {
               describing a rule that no longer exists — the worst kind of stale text,
               because a supervisor would have read it and believed it. */}
           Mục tiêu mỗi chặng = số km làm tròn lên × {data.mins_per_km} phút, hoặc thời gian
-          bản đồ ước tính nếu cao hơn. Chặng đi từ D001 ra chi nhánh vẫn tính km nhưng không
+          bản đồ ước tính nếu cao hơn, cộng thêm {data.buffer_mins ?? 10} phút. Chặng đi từ D001 ra chi nhánh vẫn tính km nhưng không
           chấm giờ. Xếp hạng theo tỉ lệ đúng giờ, rồi theo số chặng.
         </p>
       )}

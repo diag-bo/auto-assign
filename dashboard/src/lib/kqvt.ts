@@ -12,8 +12,8 @@
  *      "Giao KQ/VT …". For a smart client the engine puts that pickup on the holder
  *      first (rankWithHolderFirst); a fixed client's driver is the holder anyway.
  *
- * Waiting longer than WAIT_ALERT_MS — not collected, or collected with no visit to
- * hang the hand-over on — puts a KQVT_WAITING row in "Cần xử lý".
+ * Waiting longer than WAIT_ALERT_MS without being collected puts a KQVT_WAITING row in
+ * "Cần xử lý". Once a driver holds the items it does not (2026-12-11, raisesWaitRow).
  *
  * State is one small Redis hash, keyed by the collect job. The engine reads it once a
  * cycle and does nothing else when it is empty.
@@ -109,9 +109,19 @@ export async function isNear(psc: { lat: number; lon: number }, client: { lat: n
   return road ? road.distance_km < NEAR_KM : true;
 }
 
-/** The direct job's state: cancelled/deleted → drop; delivery stop done → done. */
+/** Cartrack's "Rejected / Failed" job status. A rejected job never runs again (the
+ *  stale-trip cleanup and a driver's refusal both end there), so it ends an item
+ *  exactly as a cancel does — before 2026-12-11 only 7 did, and a rejected collect
+ *  job sat in "Cần xử lý" as "chưa được lấy" for good. */
+const JOB_REJECTED = 3;
+const JOB_CANCELLED = 7;
+const STOP_REJECTED = 5;
+const ended = (job: CollectState | null | undefined) =>
+  job?.job_status_id === JOB_CANCELLED || job?.job_status_id === JOB_REJECTED;
+
+/** The direct job's state: cancelled/rejected/deleted → drop; delivery stop done → done. */
 export function directVerdict(job: CollectState | "gone" | null | undefined): "drop" | "done" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "drop";
+  if (job === "gone" || ended(job)) return "drop";
   if (job?.job_status_id === 5 || job?.stops?.some((s) => s.stop_type_id === 2 && s.stop_status_id === 4)) return "done";
   return "wait";
 }
@@ -223,10 +233,13 @@ export function rideFor(e: KqvtEntry, jobs: Job[], ok: (j: Job) => boolean): Job
   ) ?? null;
 }
 
-/** The carrying return trip: drop-off at the hop done → arrived; cancelled/deleted → lost. */
+/** The carrying return trip: drop-off at the hop done → arrived; cancelled/rejected/
+ *  deleted, or its drop-off at the hop rejected → lost (the item waits for another ride). */
 export function legVerdict(job: CollectState | "gone" | null | undefined, hop: string): "arrived" | "lost" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "lost";
-  if (job?.stops?.some((s) => s.stop_type_id === 2 && s.customer_id === hop && s.stop_status_id === 4)) return "arrived";
+  if (job === "gone" || ended(job)) return "lost";
+  const drop = job?.stops?.find((s) => s.stop_type_id === 2 && s.customer_id === hop);
+  if (drop?.stop_status_id === 4) return "arrived";
+  if (drop?.stop_status_id === STOP_REJECTED) return "lost";
   return "wait";
 }
 
@@ -403,6 +416,43 @@ export function bookedStatus(bid: string, ending: Ending | null, entries: KqvtEn
 /** The collect to-do / hand-over to-do text for one booking. */
 export const collectTodo = (item: KqvtItem, client: string) =>
   `${item.text} cho ${client}${item.note ? ` — ${item.note}` : ""}`.slice(0, 250);
+/**
+ * The collect stop's note: just the photo links, numbered "1/ …", "2/ …" (user,
+ * 2026-12-11 — what is being sent and for whom is already on each to-do). `after` =
+ * the note already on the stop, so links added to an open job carry on its numbering.
+ */
+export function photoNote(links: string[], after = ""): string {
+  const taken = (after.match(/^(\d+\/ |Ảnh \d+: )/gm) ?? []).length;
+  return links.map((u, i) => `${taken + i + 1}/ ${u}`).join("\n");
+}
+/** A stop's note with `links` added under what is already there. */
+export const withPhotoLinks = (note: string | null | undefined, links: string[]) =>
+  [note, photoNote(links, note ?? "")].filter(Boolean).join("\n");
+
+/**
+ * The Cartrack create payload of a collect job (createCollectJob), pure so the shape
+ * sent to Cartrack is pinned offline (scripts/kqvt.test.mts). An empty note is left
+ * OFF the stop rather than sent as "" — the same as every other job we create.
+ */
+export function collectPayload(
+  e: Pick<KqvtEntry, "psc" | "origin" | "client_name" | "items"> & { client_id?: string }, extraNote: string, direct: boolean, hhmm: string,
+) {
+  const note = [photoNote(e.items.flatMap((i) => i.links)), extraNote].filter(Boolean).join("\n");
+  return {
+    job_type_id: direct ? 1 : 3,
+    schedule_type_id: 1,
+    reference_number: `${pscName(e.origin ?? e.psc)}→${e.client_name.slice(0, 60)}_${hhmm}`,
+    labels: [PSC_DELIVERY_LABEL],
+    stops: [{
+      stop_type_id: direct ? 1 : 3, customer_id: e.psc, duration: 5,
+      ...(note ? { note } : {}),
+      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: collectTodo(i, e.client_name), is_required: true })),
+    }, ...(direct ? [{
+      stop_type_id: 2, customer_id: e.client_id, duration: 5,
+      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: deliverTodo(i), is_required: true })),
+    }] : [])],
+  };
+}
 export const handoverTodo = (e: KqvtEntry) =>
   `Giao ${itemsText(e.items)} (từ ${e.psc_name})`.slice(0, 250);
 
@@ -422,21 +472,7 @@ export async function createCollectJob(
   direct = false,
 ): Promise<{ jobId: number; driverId: string | null; status: number; body: unknown }> {
   const { hours, minutes } = vnHoursMinutes();
-  const links = e.items.flatMap((i) => i.links);
-  const payload = {
-    job_type_id: direct ? 1 : 3,
-    schedule_type_id: 1,
-    reference_number: `${pscName(e.origin ?? e.psc)}→${e.client_name.slice(0, 60)}_${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
-    labels: [PSC_DELIVERY_LABEL],
-    stops: [{
-      stop_type_id: direct ? 1 : 3, customer_id: e.psc, duration: 5,
-      note: [...e.items.map((i) => collectTodo(i, e.client_name)), extraNote, ...links.map((u, i) => `Ảnh ${i + 1}: ${u}`)].filter(Boolean).join("\n"),
-      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: collectTodo(i, e.client_name), is_required: true })),
-    }, ...(direct ? [{
-      stop_type_id: 2, customer_id: e.client_id, duration: 5,
-      todos: e.items.map((i) => ({ todo_type_id: PHOTO, description: deliverTodo(i), is_required: true })),
-    }] : [])],
-  };
+  const payload = collectPayload(e, extraNote, direct, `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`);
   let res = await createJob(who ? { ...payload, delivery_driver_id: who.driverId } : payload, env);
   let driverId = who?.driverId ?? null;
   if (!res.ok && who && res.status >= 400 && res.status < 500) { res = await createJob(payload, env); driverId = null; }
@@ -455,11 +491,17 @@ const driverName = (j: Job) => `${j.driver?.first_name ?? ""} ${j.driver?.last_n
 
 type CollectState = Pick<Job, "job_status_id" | "delivery_driver_id" | "stops">;
 
-/** What the collect job's state means for its waiting item: gone/cancelled → drop it,
- *  stop done by a driver → collected, anything else (including "could not tell") → wait. */
-export function collectVerdict(job: CollectState | "gone" | null | undefined): "drop" | "collected" | "wait" {
-  if (job === "gone" || job?.job_status_id === 7) return "drop";
-  if (job?.delivery_driver_id && job.stops?.[0]?.stop_status_id === 4) return "collected";
+/** What the collect job's state means for its waiting item: gone/cancelled/rejected (or
+ *  its PSC stop rejected) → drop it; stop done by a real driver → collected; the job
+ *  completed with nobody real on it (an admin "Completed manually" while it was parked on
+ *  the proxy) → closed, the dispatcher dealt with it; anything else (including "could not
+ *  tell") → wait. Before 2026-12-11 the last two read as "wait" — or the proxy as the
+ *  holder — and the item stayed in "Cần xử lý" for good. */
+export function collectVerdict(job: CollectState | "gone" | null | undefined): "drop" | "closed" | "collected" | "wait" {
+  if (job === "gone" || ended(job) || job?.stops?.[0]?.stop_status_id === STOP_REJECTED) return "drop";
+  const real = !!job?.delivery_driver_id && job.delivery_driver_id !== PROXY_DRIVER_ID;
+  if (real && job?.stops?.[0]?.stop_status_id === 4) return "collected";
+  if (job?.job_status_id === 5) return "closed";
   return "wait";
 }
 
@@ -596,11 +638,12 @@ export function nearest<T extends { deliveryDriverId: string; latitude?: number 
 
 /**
  * Add photo to-dos to stops of a live job (customer → descriptions), keeping every
- * existing to-do; `noteLine` goes on the first. Refuses (returns why) unless every
+ * existing to-do; `links` go on the first stop's note, numbered on from the links already
+ * there (photoNote). Refuses (returns why) unless every
  * stop touched is still "Chờ lấy". Read back: the API answers 200 on writes it discards.
  */
 export async function appendStopTodos(
-  jobId: number, adds: Record<string, string[]>, env: Env, noteLine?: string,
+  jobId: number, adds: Record<string, string[]>, env: Env, links: string[] = [],
 ): Promise<"ok" | "started" | "missing" | "failed"> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const job: any = (await getJobDetails(jobId, env))?.data;
@@ -615,7 +658,7 @@ export async function appendStopTodos(
     if (i < 0) return { stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id };
     return {
       stop_id: s.stop_id, stop_type_id: s.stop_type_id, customer_id: s.customer_id,
-      ...(noteLine && i === 0 ? { note: [s.note, noteLine].filter(Boolean).join("\n") } : {}),
+      ...(links.length && i === 0 ? { note: withPhotoLinks(s.note, links) } : {}),
       todos: [
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         ...(s.todos ?? []).map((t: any) => ({ stop_todo_id: t.stop_todo_id, todo_type_id: t.todo_type_id, description: t.description, is_required: t.is_required !== false })),
@@ -744,6 +787,12 @@ export const parkCollect = (jobId: number, env: Env) => assignJob(PROXY_DRIVER_I
 export function waitingTooLong(e: KqvtEntry, now: number): boolean {
   return now - (e.collected_ms ?? e.created_ms) > WAIT_ALERT_MS;
 }
+
+/** Whether a waiting item gets its 24h row in "Cần xử lý". Not once a driver HOLDS it:
+ *  the collect job is completed, and the user (2026-12-11) wants completed jobs out of
+ *  the list. The hand-over still rides the holder's next pickup at the client, and /qr
+ *  still shows "<tài xế> đã lấy, sẽ giao kèm khi tới khách". */
+export const raisesWaitRow = (e: KqvtEntry, now: number) => !e.holder && waitingTooLong(e, now);
 
 /** Smart ranking with the driver holding this client's items moved to the front;
  *  the rest keep their order, so an unavailable holder still falls through. */
@@ -882,6 +931,12 @@ export async function kqvtCycle(
       }
       const verdict = e.direct ? "wait" : collectVerdict(collect);
       if (verdict === "drop") { await dropPending(e.job_id); await closeItems(e, { state: "huy", job: e.job_id }); continue; }
+      if (verdict === "closed") {
+        await dropPending(e.job_id);
+        await closeItems(e, { state: "xong", job: e.job_id });
+        log(`Job ${e.job_id} - KQ/VT: chuyến lấy đã hoàn thành thủ công, bỏ khỏi danh sách chờ | ${e.psc_name} → ${e.client_name}`, "INFO");
+        continue;
+      }
       // A collect job parked (or nobody's — rolled over, or booked before every one was
       // parked): give it to the driver of the client's pickup once they are at the PSC,
       // else park it again. Left alone once a real driver holds it.
@@ -945,14 +1000,12 @@ export async function kqvtCycle(
       holders.set(e.client_id, e.holder);
       byClient.set(e.client_id, [...(byClient.get(e.client_id) ?? []), e]);
     }
-    if (waitingTooLong(e, now)) {
+    if (raisesWaitRow(e, now)) {
       failed.push({
         job_id: e.job_id,
         customer: `${e.psc_name} → ${e.client_name}`,
         reason: "KQVT_WAITING",
-        detail: e.holder
-          ? `${person(e.holder_name, "Tài xế")} đang giữ ${itemsText(e.items)}, chưa có chuyến lấy mẫu tại khách để giao kèm`
-          : e.job_id < 0
+        detail: e.job_id < 0
             ? e.leg_job
               ? `${itemsText(e.items)} đang trên chuyến về ${e.leg_job} tới ${pscName(e.hops![0])}`
               : e.hops?.length

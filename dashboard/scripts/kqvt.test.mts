@@ -5,9 +5,11 @@
  * in a smart ranking, and who collects for a smart client.
  */
 import assert from "node:assert/strict";
-import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
+import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, raisesWaitRow, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
+import { collectPayload, photoNote, withPhotoLinks } from "../src/lib/kqvt";
+import { parseBooking } from "../src/lib/kqvt-request";
 import { returnRideable } from "../src/lib/return-trips";
-import { orderWithStopsNext } from "../src/lib/cartrack";
+import { orderWithStopsNext, PROXY_DRIVER_ID } from "../src/lib/cartrack";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
 import { PSC_DELIVERY_LABEL, PSC_RETURN_LABEL } from "../src/lib/job-filters";
 import type { Job, Mapping } from "../src/lib/types";
@@ -37,6 +39,9 @@ assert.equal(handoverTarget({ ...entry, holder: undefined }, [job(15, "H", 1)]),
 // 24h counts from collection once collected, from booking before.
 assert.equal(waitingTooLong({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 assert.equal(waitingTooLong({ ...entry, created_ms: 0, collected_ms: 10 }, WAIT_ALERT_MS + 1), false);
+// Held by a driver (collect job completed) → no 24h row, however long (user, 2026-12-11).
+assert.equal(raisesWaitRow({ ...entry, holder: "H", created_ms: 0, collected_ms: 0 }, WAIT_ALERT_MS * 3), false);
+assert.equal(raisesWaitRow({ ...entry, holder: undefined, created_ms: 0 }, WAIT_ALERT_MS + 1), true);
 
 // Holder first, the rest in their order; absent or already first → same array back.
 const ranked = ["A", "B", "H", "C"];
@@ -65,6 +70,14 @@ assert.equal(collectVerdict(one(4, "H", 2)), "wait");
 assert.equal(collectVerdict(one(2, null, 1)), "wait");
 assert.equal(collectVerdict(null), "wait");
 assert.equal(collectVerdict(undefined), "wait");
+// Rejected ends an item like a cancel — the job status (3) or the PSC stop (5) — and a
+// job completed with nobody real on it (admin "Completed manually" while parked on the
+// proxy) is closed, never "held by the proxy" (2026-12-11: closed jobs stayed in Cần xử lý).
+assert.equal(collectVerdict(one(3, "H", 1)), "drop");
+assert.equal(collectVerdict(one(4, "H", 5)), "drop");
+assert.equal(collectVerdict(one(5, null, 4)), "closed");
+assert.equal(collectVerdict(one(5, PROXY_DRIVER_ID, 4)), "closed");
+assert.equal(collectVerdict(one(4, PROXY_DRIVER_ID, 4)), "wait");
 
 // Repeats counted, order kept.
 const it = (text: string) => ({ text, note: "", links: [] });
@@ -108,6 +121,8 @@ assert.equal(legVerdict(ret(6, D001, D007, 4), D007), "wait");
 assert.equal(legVerdict(ret(7, D001, D007, 1, { job_status_id: 7 }), D007), "lost");
 assert.equal(legVerdict("gone", D007), "lost");
 assert.equal(legVerdict(null, D007), "wait");
+assert.equal(legVerdict(ret(8, D001, D007, 1, { job_status_id: 3 }), D007), "lost");
+assert.equal(legVerdict({ job_status_id: 4, delivery_driver_id: "R", stops: [{ stop_type_id: 2, customer_id: D007, stop_status_id: 5 }] } as unknown as Job, D007), "lost");
 
 // Not the end-of-shift ride: due off within 30 min, or off shift, → no ride.
 const at = (h: number, m: number) => new Date(Date.UTC(2026, 9, 25, h - 7, m));
@@ -144,6 +159,7 @@ assert.equal(directVerdict(two(4, 4, 4)), "done");
 assert.equal(directVerdict(two(5, 4, 4)), "done");
 assert.equal(directVerdict(two(7, 1, 1)), "drop");
 assert.equal(directVerdict("gone"), "drop");
+assert.equal(directVerdict(two(3, 1, 1)), "drop");
 assert.equal(directVerdict(null), "wait");
 assert.equal(deliverTodo({ text: "📄 Kết quả", note: "gửi chị Lan", links: [] }), "Giao 📄 Kết quả — gửi chị Lan");
 assert.match(bookedStatus("b1", null, [tagged({ job_id: 5, direct: true, collector: "A", collector_name: "An" })]).status, /Giao trực tiếp — An, chưa lấy/);
@@ -261,5 +277,75 @@ assert.equal(await isNear({ lat: 10.775, lon: 106.673 }, null), false);
   assert.equal(orderWithStopsNext(r([1, 4], [3, 1]), [9]), null); // not on the route
   assert.deepEqual(orderWithStopsNext(r([1, 4], [2, 4], [9, 1]), [9]), null); // nothing else left
   assert.deepEqual(orderWithStopsNext(r([3, 1], [1, 4], [9, 1]), [9]), [9, 3, 1]);
+}
+
+// ── Photo required + simple note (2026-12-11) ─────────────────────────────────
+{
+  const L = (n: number) => `https://fleetweb-vn.cartrack.com/files/${n}.jpg`;
+  // The note is the links alone, "1/ …", numbered on from what the stop already has.
+  assert.equal(photoNote([]), "");
+  assert.equal(photoNote([L(1)]), `1/ ${L(1)}`);
+  assert.equal(photoNote([L(1), L(2), L(3)]), `1/ ${L(1)}\n2/ ${L(2)}\n3/ ${L(3)}`);
+  assert.equal(photoNote([L(3)], `1/ ${L(1)}\n2/ ${L(2)}`), `3/ ${L(3)}`);
+  // A job booked before the change carries "Ảnh N: …" lines — still counted.
+  assert.equal(photoNote([L(9)], `📄 Kết quả cho X\nẢnh 1: ${L(1)}`), `2/ ${L(9)}`);
+  // A note line that merely contains a number is not a link line.
+  assert.equal(photoNote([L(9)], "Chuyển từ D030 theo chuyến về\nLấy 2/3 hộp"), `1/ ${L(9)}`);
+  assert.equal(withPhotoLinks(null, [L(1)]), `1/ ${L(1)}`);
+  assert.equal(withPhotoLinks(`1/ ${L(1)}`, [L(2)]), `1/ ${L(1)}\n2/ ${L(2)}`);
+  assert.equal(withPhotoLinks("ĐÃ HUỶ: Giao 📄 Kết quả", [L(5)]), `ĐÃ HUỶ: Giao 📄 Kết quả\n1/ ${L(5)}`);
+
+  const psc = PSC_ROUTES[0].pickup;
+  const item = (n: number, note = "") => ({ text: "📄 Kết quả", note, links: Array.from({ length: n }, (_, i) => L(i + 1)) });
+  const base = { psc, client_name: "PK Mai Hoàng Anh", client_id: "C1", items: [item(2, "gấp")] };
+
+  // One-stop collect job: the note is just the links; the item stays on the to-do.
+  const one = collectPayload(base, "", false, "15:10");
+  assert.equal(one.job_type_id, 3);
+  assert.equal(one.stops.length, 1);
+  assert.equal(one.stops[0].stop_type_id, 3);
+  assert.equal(one.stops[0].note, `1/ ${L(1)}\n2/ ${L(2)}`);
+  assert.deepEqual(one.stops[0].todos, [{ todo_type_id: 2, description: "📄 Kết quả cho PK Mai Hoàng Anh — gấp", is_required: true }]);
+  assert.deepEqual(one.labels, [PSC_DELIVERY_LABEL]);
+  assert.match(one.reference_number, /→PK Mai Hoàng Anh_15:10$/);
+
+  // Direct job (near client): pickup at the PSC + drop-off at the client, no note there.
+  const direct = collectPayload(base, "", true, "15:10");
+  assert.equal(direct.job_type_id, 1);
+  assert.deepEqual(direct.stops.map((s) => s.stop_type_id), [1, 2]);
+  assert.equal(direct.stops[1].customer_id, "C1");
+  assert.equal("note" in direct.stops[1], false);
+  assert.equal(direct.stops[1].todos[0].is_required, true);
+
+  // Two items on one job: links numbered straight through, one to-do each.
+  const two = collectPayload({ ...base, items: [item(2), item(1)] }, "", false, "15:10");
+  assert.equal(two.stops[0].note, `1/ ${L(1)}\n2/ ${L(2)}\n3/ ${L(1)}`);
+  assert.equal(two.stops[0].todos.length, 2);
+
+  // Moved on by a return ride: the routing line follows the links.
+  const moved = collectPayload(base, "Chuyển từ D030 theo chuyến về", false, "15:10");
+  assert.equal(moved.stops[0].note, `1/ ${L(1)}\n2/ ${L(2)}\nChuyển từ D030 theo chuyến về`);
+
+  // No photo (slow-line fallback or a failed upload): NO note key, never note: "".
+  const bare = collectPayload({ ...base, items: [item(0)] }, "", false, "15:10");
+  assert.equal("note" in bare.stops[0], false);
+  assert.equal(bare.stops[0].todos.length, 1);
+
+  // Request rules: a photo per client, except the form's own slow-line resend.
+  const img = { name: "a.jpg", dataUrl: "data:image/jpeg;base64,/9j/4AAQ" };
+  const pdf = { name: "kq.pdf", dataUrl: "data:application/pdf;base64,JVBERi0x" };
+  const ok = (r: unknown) => assert.ok(Array.isArray(r), String(r));
+  ok(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img] }] }, false));
+  ok(parseBooking({ deliveries: [{ customer_id: "C1", kind: "VT", files: [pdf] }] }, false));
+  ok(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KV", files: [img, pdf, img] }] }, false));
+  assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [] }] }, false), "Mỗi khách hàng cần ít nhất một ảnh kết quả / vật tư.");
+  assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ" }] }, false), "Mỗi khách hàng cần ít nhất một ảnh kết quả / vật tư.");
+  // One client with, one without → the whole booking is refused.
+  assert.equal(typeof parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img] }, { customer_id: "C2", kind: "VT", files: [] }] }, false), "string");
+  ok(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [] }, { customer_id: "C2", kind: "VT", files: [] }] }, true));
+  // The old limits still hold.
+  assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img, img, img, img] }] }, false), "Tối đa 3 ảnh mỗi khách hàng.");
+  assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [{ name: "x.exe", dataUrl: "data:application/x-msdownload;base64,AA" }] }] }, false), "Chỉ nhận ảnh hoặc PDF.");
+  assert.equal(parseBooking({ deliveries: [] }, false), "Chọn ít nhất một khách hàng.");
 }
 console.log("kqvt: ok");

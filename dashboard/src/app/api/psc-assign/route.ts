@@ -4,7 +4,8 @@ import { driverDisplayName, stripDriverCode } from "@/lib/job-detail";
 import { vnDate, vnHoursMinutes, vnMinutesSinceMidnight, vnTimestamp } from "@/lib/time";
 import { isBlockingPickupStop, isFarWindowPickup, isStopStarted, pscPairKey, PICKUP_PHOTO_TODO, DROPOFF_PHOTO_TODO } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, markPscPair, unmarkPscPair, lookupPscPair, type PscDupHit } from "@/lib/smart-log-kv";
-import { slimJob } from "@/lib/day-snapshot";
+import { slimJob, storedDriversJobs } from "@/lib/day-snapshot";
+import { driverLast } from "@/lib/psc-wait";
 import { livePairDuplicate, shortCode } from "@/lib/psc-dup";
 import type { Stop } from "@/lib/types";
 import { loadConfig } from "@/lib/config";
@@ -366,10 +367,19 @@ export async function POST(req: NextRequest) {
     // index a new job instantly, so a second request in that gap would search, not see
     // this job, and create a twin. The lock covers that window; it self-expires, and the
     // cancel/3PL handlers release it early so a cleared trip can be re-requested at once.
+    // Where that driver last was, for the same card (PSC, 2026-12-11: "see the last
+    // finished stop"). The STORED day only — two Redis reads, never a rebuild or a
+    // Cartrack call — and a miss just leaves the card as it was.
+    const last = newJobId && assignTo
+      ? await storedDriversJobs(today, env, [assignTo.driverId])
+        .then((m) => (m ? driverLast(m.get(assignTo!.driverId)) : null)).catch(() => null)
+      : null;
+
     return NextResponse.json({
       success: true,
       reference: refLabel,
       job_id: newJobId,
+      driver_last: last,
       // The branch's card reads this directly. Their screen shows a trip made seconds
       // ago from their own device, which the published day will not carry for minutes,
       // so the response is the only place this name can come from in time.

@@ -275,6 +275,19 @@ export default function PscTinhPage({ pscCode }: { pscCode?: string }) {
   // doesn't re-query Cartrack for an answer that cannot have changed. A ref, not state:
   // reading it must not re-render the list.
   const lastLoadRef = useRef(0);
+  // Opened from Zalo, the page shows this device's last list for today at once (marked
+  // with its time) while the fresh one loads; the fresh answer replaces it whole.
+  const freshRef = useRef(false);
+  const [restoredAt, setRestoredAt] = useState(0);
+  useEffect(() => {
+    if (!code || freshRef.current) return;
+    try {
+      const v = JSON.parse(localStorage.getItem(`psc-tinh-last:${code}`) ?? "null") as { date: string; at: number; orders: Order[] } | null;
+      if (v?.date !== vnDate() || !Array.isArray(v.orders) || typeof v.at !== "number") return;
+      setOrders(v.orders);
+      setRestoredAt(v.at);
+    } catch {}
+  }, [code]);
 
   const loadOrders = useCallback(async () => {
     if (!code) return;
@@ -288,9 +301,14 @@ export default function PscTinhPage({ pscCode }: { pscCode?: string }) {
         if (!res.ok) throw new Error(data.error ?? "Lỗi tải yêu cầu");
         return (data.orders ?? []) as Order[];
       }));
-      setOrders(days.flat());
+      const list = days.flat();
+      freshRef.current = true;
+      setOrders(list);
+      setRestoredAt(0);
+      try { localStorage.setItem(`psc-tinh-last:${code}`, JSON.stringify({ date: today, at: Date.now(), orders: list })); } catch {}
     } catch {
       setOrders([]);
+      setRestoredAt(0);
     } finally {
       setOrdersLoading(false);
     }
@@ -676,6 +694,12 @@ export default function PscTinhPage({ pscCode }: { pscCode?: string }) {
               </div>
             );
           })}
+          {restoredAt > 0 && ordersLoading && (
+            <p role="status" className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 pt-2">
+              <Loader2 aria-hidden className="w-3 h-3 animate-spin" />
+              Danh sách lúc {new Date(restoredAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" })} · đang cập nhật…
+            </p>
+          )}
           {ordersLoading && !orders.length && (
             <p className="flex items-center justify-center gap-2 text-sm text-slate-500 py-7">
               <Loader2 aria-hidden className="w-4 h-4 animate-spin" />Đang tải…

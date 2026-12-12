@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -10,45 +11,64 @@ import { Button } from "@/components/ui/button";
 import { serviceHeartbeat } from "./stats-sidebar";
 import { useHoldHint } from "./hold-hint";
 import { ActivityLog } from "./activity-log";
-import { ScheduleListPanel } from "./schedule-list-panel";
 import { type HeldJob } from "./note-review-panel";
 import { JobAdminPanel, type JobAdminRequest } from "./job-admin-panel";
-import { BatchLookupPanel } from "./batch-lookup-panel";
-import { BatchTripsPanel } from "./batch-trips-panel";
-import { DistanceTab } from "./distance-tab";
 import { FailedJobsPanel, type ScheduleErrorRow } from "./failed-jobs-panel";
 import type { StuckBatch } from "@/lib/batch-arrival";
 import { LeaveStatusPanel } from "./leave-status-panel";
 import { ConfigTodoPanel } from "./config-todo-panel";
 import { SheetAlarmBanner } from "./sheet-alarm-banner";
-import { TatTeamPanel } from "./tat-team-panel";
-import { IdleTeamPanel } from "./idle-team-panel";
-import { ShiftGrid } from "./shift-grid";
-import { FtPlanPanel } from "./ft-plan-panel";
-import { SundayRosterPanel } from "./sunday-roster-panel";
-import { SalesTool } from "./sales-tool";
-import { DriverListPanel } from "./driver-list-panel";
-import { PayTeamPanel } from "./pay-team-panel";
-import { OvertimeReviewPanel } from "./overtime-review-panel";
-import { GasAllowancePanel } from "./gas-allowance-panel";
-import { RideHailPanel } from "./ride-hail-panel";
-import { HolidayPanel } from "./holiday-panel";
-import { ParkingReviewPanel } from "./parking-review-panel";
-import { LocationsPanel, TplMappingsPanel } from "./locations-panel";
-import { ClientBotsPanel } from "./client-bots-panel";
 import { toast } from "sonner";
 import type { LogEntry, PickupWarning, FailedJob, ConfigDriver, SheetAlarm, UnfinishedConfigRow, CoverageGap, BranchRule } from "@/lib/types";
 import type { DeploymentBeat } from "@/lib/smart-log-kv";
 import type { ShiftOverlap } from "@/lib/types";
 import { overlapKey } from "@/lib/config-shift";
-import { ConfigBrowserPanel } from "./config-browser-panel";
-import { PickupSetupPanel } from "./pickup-setup-panel";
+import { initialPollMemory, nextPoll, type PollStatus } from "@/lib/poll-schedule";
 import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave-config";
 import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
 type RightTab = "attention" | "live" | "batch" | "batchtrips" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
+
+/** One tab's content: not mounted until first opened, then kept (hidden) while
+ *  another tab is shown, so coming back is instant and fetches nothing again. None
+ *  of the panels poll on a timer, so a hidden one costs no requests. A panel that
+ *  ever adds a timer must pause it while hidden (`hidden` ancestors are display:none). */
+function KeepTab({ id, active, visited, children }: { id: RightTab; active: RightTab; visited: ReadonlySet<RightTab>; children: ReactNode }) {
+  if (!visited.has(id)) return null;
+  return <div className={id === active ? "contents" : "hidden"}>{children}</div>;
+}
+
+/** Shown in a tab while its code downloads (first open only). */
+function PanelLoading() {
+  return <p role="status" className="p-3 text-sm text-slate-500">Đang tải…</p>;
+}
+
+// Tabs other than "Cần xử lý" (the landing tab) download their code on first open,
+// so the first visit to the dashboard loads one tab's worth of script, not ~25.
+const BatchLookupPanel = dynamic(() => import("./batch-lookup-panel").then((m) => m.BatchLookupPanel), { loading: PanelLoading });
+const BatchTripsPanel = dynamic(() => import("./batch-trips-panel").then((m) => m.BatchTripsPanel), { loading: PanelLoading });
+const DistanceTab = dynamic(() => import("./distance-tab").then((m) => m.DistanceTab), { loading: PanelLoading });
+const TatTeamPanel = dynamic(() => import("./tat-team-panel").then((m) => m.TatTeamPanel), { loading: PanelLoading });
+const IdleTeamPanel = dynamic(() => import("./idle-team-panel").then((m) => m.IdleTeamPanel), { loading: PanelLoading });
+const ShiftGrid = dynamic(() => import("./shift-grid").then((m) => m.ShiftGrid), { loading: PanelLoading });
+const FtPlanPanel = dynamic(() => import("./ft-plan-panel").then((m) => m.FtPlanPanel), { loading: PanelLoading });
+const SundayRosterPanel = dynamic(() => import("./sunday-roster-panel").then((m) => m.SundayRosterPanel), { loading: PanelLoading });
+const SalesTool = dynamic(() => import("./sales-tool").then((m) => m.SalesTool), { loading: PanelLoading });
+const DriverListPanel = dynamic(() => import("./driver-list-panel").then((m) => m.DriverListPanel), { loading: PanelLoading });
+const PayTeamPanel = dynamic(() => import("./pay-team-panel").then((m) => m.PayTeamPanel), { loading: PanelLoading });
+const OvertimeReviewPanel = dynamic(() => import("./overtime-review-panel").then((m) => m.OvertimeReviewPanel), { loading: PanelLoading });
+const GasAllowancePanel = dynamic(() => import("./gas-allowance-panel").then((m) => m.GasAllowancePanel), { loading: PanelLoading });
+const RideHailPanel = dynamic(() => import("./ride-hail-panel").then((m) => m.RideHailPanel), { loading: PanelLoading });
+const HolidayPanel = dynamic(() => import("./holiday-panel").then((m) => m.HolidayPanel), { loading: PanelLoading });
+const ParkingReviewPanel = dynamic(() => import("./parking-review-panel").then((m) => m.ParkingReviewPanel), { loading: PanelLoading });
+const ClientBotsPanel = dynamic(() => import("./client-bots-panel").then((m) => m.ClientBotsPanel), { loading: PanelLoading });
+const ConfigBrowserPanel = dynamic(() => import("./config-browser-panel").then((m) => m.ConfigBrowserPanel), { loading: PanelLoading });
+const PickupSetupPanel = dynamic(() => import("./pickup-setup-panel").then((m) => m.PickupSetupPanel), { loading: PanelLoading });
+const ScheduleListPanel = dynamic(() => import("./schedule-list-panel").then((m) => m.ScheduleListPanel), { loading: PanelLoading });
+const LocationsPanel = dynamic(() => import("./locations-panel").then((m) => m.LocationsPanel), { loading: PanelLoading });
+const TplMappingsPanel = dynamic(() => import("./locations-panel").then((m) => m.TplMappingsPanel), { loading: PanelLoading });
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -143,6 +163,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const [drivers, setDrivers] = useState<ConfigDriver[]>([]);
   const env: Env = "prod";
   const [rightTab, setRightTab] = useState<RightTab>("attention");
+  // Tabs opened at least once stay mounted (KeepTab). Updated during render, not in
+  // an effect, so a first open shows its panel in the same frame.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<RightTab>>(() => new Set<RightTab>(["attention"]));
+  if (!visitedTabs.has(rightTab)) setVisitedTabs(new Set(visitedTabs).add(rightTab));
   const [scheduleErrors, setScheduleErrors] = useState<ScheduleErrorRow[]>([]);
   const [retryingSchedule, setRetryingSchedule] = useState(false);
   const [leave, setLeave] = useState<{
@@ -237,8 +261,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         for (const [id, exp] of dismissed) if (exp <= now) dismissed.delete(id);
         setFailed((data.failed as FailedJob[]).filter((j) => !dismissed.has(j.job_id)));
       }
+      return data as PollStatus & { now?: number };
     } catch {
       /* transient network error — keep last known state */
+      return null;
     }
   }, []);
 
@@ -444,9 +470,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     }
   }, [env, loadScheduleErrors]);
 
-  // Load config once, then poll status every 30s — but only while the tab is
-  // visible. A backgrounded tab pauses (and resumes + refreshes on return), so
-  // it stops firing pointless invocations when nobody's looking.
+  // Load config once, then poll status just after each engine cycle should have
+  // finished (lib/poll-schedule.ts: once per ~3-min beat, not every 90 s) — and only
+  // while the tab is visible. A backgrounded tab pauses (and resumes + refreshes on
+  // return), so it stops firing pointless invocations when nobody's looking.
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json())
@@ -470,18 +497,31 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       })
       .catch(() => {});
 
-    let id: ReturnType<typeof setInterval> | null = null;
-    const start = () => { if (!id) id = setInterval(syncStatus, 90_000); };
-    const stop = () => { if (id) { clearInterval(id); id = null; } };
+    // One chain of timeouts. `gen` retires a chain when the tab hides or a new one
+    // starts on return, so a poll already in flight cannot start a second chain.
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let gen = 0;
+    let memory = initialPollMemory();
+    const stop = () => { gen++; if (timer) { clearTimeout(timer); timer = null; } };
+    const poll = async () => {
+      const mine = ++gen;
+      timer = null;
+      const data = await syncStatus();
+      if (mine !== gen || document.hidden) return;
+      // Server time: the heartbeat stamps are the server's, a phone's clock may not be.
+      const now = typeof data?.now === "number" ? data.now : Date.now();
+      const next = nextPoll(memory, data, now);
+      memory = next.memory;
+      timer = setTimeout(poll, next.delay);
+    };
     const onVisibility = () => {
       if (document.hidden) stop();
       // Refetch leave on resume too: a tab left open past midnight would
       // otherwise keep yesterday's roster under the "Hôm nay" header.
-      else { syncStatus(); loadLeaveStatus(); start(); }
+      else { stop(); poll(); loadLeaveStatus(); }
     };
 
-    syncStatus();
-    start();
+    poll();
     document.addEventListener("visibilitychange", onVisibility);
     return () => { stop(); document.removeEventListener("visibilitychange", onVisibility); };
   }, [syncStatus, loadScheduleErrors, loadLeaveStatus]);
@@ -908,6 +948,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             <button aria-pressed={rightTab === "batchtrips"} onClick={() => setRightTab("batchtrips")} className={tabBtn(rightTab === "batchtrips")}>
               <Boxes aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Batch → chuyến
             </button>
+            {/* Its own page (phone-sized, one job at a time), same sign-in as this dashboard. */}
+            <a href="/picture" target="_blank" rel="noopener" title="Chấm Đạt / Không đạt ảnh giao nhận của chuyến đã xong hôm nay" className={tabBtn(false)}>
+              <Images aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Duyệt ảnh
+            </a>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
             <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}><Route aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách</button>
@@ -975,167 +1019,192 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
           {/* Tab content. On mobile the page flows + scrolls (definite heights so
               each panel's ScrollArea renders); on lg it's a fixed flex-fill. */}
           <div className="lg:flex-1 lg:min-h-0">
-            {rightTab === "attention" ? (
-              // Two columns on a wide screen: the list on the left, the Điều chỉnh
-              // job panel beside it (the list is capped at max-w-5xl, so this
-              // used to be empty space). On a phone the panel stacks below.
-              <div className="flex flex-col gap-1.5 lg:flex-row lg:h-full">
-                <div className="flex flex-col gap-1.5 h-[72vh] lg:h-full lg:min-w-0 lg:flex-1">
-                  {/* Above the job list on purpose: a refused tab means the engine
-                      is running on an older copy of the config than the sheet
-                      shows, which changes how you read everything below it. */}
-                  <SheetAlarmBanner alarms={sheetAlarms} />
-                  {/* Cần xử lý tab — note tasks + unassignable + late + schedule errors */}
-                  <div className="flex-1 min-h-0">
-                    <FailedJobsPanel
-                      held={held}
-                      env={env}
-                      onNoteRefresh={syncStatus}
-                      onNoteAssigned={(jobId) => {
-                        dismissedHeldRef.current.set(jobId, Date.now() + HELD_DISMISS_MS);
-                        setHeld((prev) => prev.filter((j) => j.job_id !== jobId));
-                        // After the background-write window, re-check the server so a
-                        // failed job (which the server puts back) reappears promptly.
-                        setTimeout(() => syncStatus(), HELD_DISMISS_MS + 500);
-                      }}
-                      onNoteManualAssign={handleHeldManualAssign}
-                      failed={failed}
-                      warnings={warnings}
-                      warningsAt={warningsAt}
-                      batchArrivals={batchArrivals}
-                      scheduleErrors={scheduleErrors}
+            {/* Every tab opened once stays mounted (hidden while another is shown), so
+                going back to it is instant and does not fetch again; each panel keeps
+                its own refresh. A tab never opened is never mounted, and its code is
+                only downloaded on first open (the dynamic() imports at the top). */}
+            <KeepTab id="attention" active={rightTab} visited={visitedTabs}>
+                {/* Two columns on a wide screen: the list on the left, the Điều chỉnh
+                    job panel beside it (the list is capped at max-w-5xl, so this
+                    used to be empty space). On a phone the panel stacks below. */}
+                <div className="flex flex-col gap-1.5 lg:flex-row lg:h-full">
+                  <div className="flex flex-col gap-1.5 h-[72vh] lg:h-full lg:min-w-0 lg:flex-1">
+                    {/* Above the job list on purpose: a refused tab means the engine
+                        is running on an older copy of the config than the sheet
+                        shows, which changes how you read everything below it. */}
+                    <SheetAlarmBanner alarms={sheetAlarms} />
+                    {/* Cần xử lý tab — note tasks + unassignable + late + schedule errors */}
+                    <div className="flex-1 min-h-0">
+                      <FailedJobsPanel
+                        held={held}
+                        env={env}
+                        onNoteRefresh={syncStatus}
+                        onNoteAssigned={(jobId) => {
+                          dismissedHeldRef.current.set(jobId, Date.now() + HELD_DISMISS_MS);
+                          setHeld((prev) => prev.filter((j) => j.job_id !== jobId));
+                          // After the background-write window, re-check the server so a
+                          // failed job (which the server puts back) reappears promptly.
+                          setTimeout(() => syncStatus(), HELD_DISMISS_MS + 500);
+                        }}
+                        onNoteManualAssign={handleHeldManualAssign}
+                        failed={failed}
+                        warnings={warnings}
+                        warningsAt={warningsAt}
+                        batchArrivals={batchArrivals}
+                        scheduleErrors={scheduleErrors}
+                        drivers={drivers}
+                        onAssign={handleManualAssign}
+                        onConfigSaved={(jobId) => {
+                          // Hide the row until a cycle has run on the new config: the
+                          // snapshot is stale until then. Still failing → it comes back.
+                          dismissedFailedRef.current.set(jobId, Date.now() + FAILED_DISMISS_MS);
+                          setFailed((prev) => prev.filter((j) => j.job_id !== jobId));
+                          setConfigRefreshKey(k => k + 1);
+                          void handleRefresh();
+                        }}
+                        onScheduleFailed={handleScheduleFailed}
+                        leaveToday={leave.today}
+                        leaveTomorrow={leave.tomorrow}
+                        onLeaveRefresh={async () => { await loadLeaveStatus(true); }}
+                        onRetrySchedule={retrySchedule}
+                        retryingSchedule={retryingSchedule}
+                        onOpenJob={openInAdmin}
+                      />
+                    </div>
+                    {/* Leave status — reference, below the actionable list; collapsed
+                        to counts by default but flags uncovered drivers in amber. */}
+                    <LeaveStatusPanel
+                      today={leave.today}
+                      tomorrow={leave.tomorrow}
+                      invalid={leave.invalid}
+                      spanning={leave.spanning}
+                      suppressed={leave.suppressed}
+                      suppressedUnreadable={leave.suppressedUnreadable}
+                      error={leave.error}
                       drivers={drivers}
-                      onAssign={handleManualAssign}
-                      onConfigSaved={(jobId) => {
-                        // Hide the row until a cycle has run on the new config: the
-                        // snapshot is stale until then. Still failing → it comes back.
-                        dismissedFailedRef.current.set(jobId, Date.now() + FAILED_DISMISS_MS);
-                        setFailed((prev) => prev.filter((j) => j.job_id !== jobId));
-                        setConfigRefreshKey(k => k + 1);
-                        void handleRefresh();
-                      }}
-                      onScheduleFailed={handleScheduleFailed}
-                      leaveToday={leave.today}
-                      leaveTomorrow={leave.tomorrow}
-                      onLeaveRefresh={async () => { await loadLeaveStatus(true); }}
-                      onRetrySchedule={retrySchedule}
-                      retryingSchedule={retryingSchedule}
-                      onOpenJob={openInAdmin}
+                      onRefresh={async () => { await loadLeaveStatus(true); }}
+                      refreshKey={leaveRefreshKey}
                     />
                   </div>
-
-                  {/* Leave status — reference, below the actionable list; collapsed
-                      to counts by default but flags uncovered drivers in amber. */}
-                  <LeaveStatusPanel
-                    today={leave.today}
-                    tomorrow={leave.tomorrow}
-                    invalid={leave.invalid}
-                    spanning={leave.spanning}
-                    suppressed={leave.suppressed}
-                    suppressedUnreadable={leave.suppressedUnreadable}
-                    error={leave.error}
+                  {/* Job admin (complete / geofence bypass / change dropoff) —
+                      the tool you reach for when fixing a row in the list. It
+                      fetches nothing until someone searches or presses
+                      "Điều chỉnh" on a row, so living on the landing tab costs no
+                      requests. */}
+                  <div className="lg:h-full lg:w-[26rem] lg:shrink-0">
+                    <JobAdminPanel env={env} drivers={drivers} openRequest={adminRequest} />
+                  </div>
+                </div>
+            </KeepTab>
+            <KeepTab id="batch" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <BatchLookupPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="batchtrips" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <BatchTripsPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="config" active={rightTab} visited={visitedTabs}>
+                {/* Mounted on first open, so the ~1,700-row fetch happens when
+                    someone asks for it and not before. */}
+                <div className="h-[72vh] lg:h-full overflow-y-auto flex flex-col gap-2">
+                  {/* ETA review first but collapsed (it fetches on first open),
+                      then the to-dos, then the table they are edits to.
+                      A column, so the table takes whatever height the two panels
+                      above leave: it has its own scroller with a sticky header,
+                      and a fixed 28rem box inside an outer scroller was two
+                      scrollbars for one list. The min-height keeps it usable
+                      when the to-do list is open, at the cost of an outer
+                      scroll only then. */}
+                  <PickupSetupPanel />
+                  <ConfigBrowserPanel drivers={drivers} refreshKey={configRefreshKey} beforeTable={renderProfile => <ConfigTodoPanel
+                    gaps={visibleGaps}
+                    overlaps={visibleOverlaps}
+                    unfinished={visibleUnfinished}
+                    branchRules={branchRules}
                     drivers={drivers}
-                    onRefresh={async () => { await loadLeaveStatus(true); }}
-                    refreshKey={leaveRefreshKey}
-                  />
+                    parsedAt={parsedAt}
+                    onSaved={(key?: string) => { if (key) markDone(key); setConfigRefreshKey(value => value + 1); void handleRefresh(); }}
+                    renderProfile={renderProfile}
+                  />} />
                 </div>
-                {/* Job admin (complete / geofence bypass / change dropoff) —
-                    the tool you reach for when fixing a row in the list. It
-                    fetches nothing until someone searches or presses
-                    "Điều chỉnh" on a row, so living on the landing tab costs no
-                    requests. */}
-                <div className="lg:h-full lg:w-[26rem] lg:shrink-0">
-                  <JobAdminPanel env={env} drivers={drivers} openRequest={adminRequest} />
+            </KeepTab>
+            <KeepTab id="live" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <ActivityLog logs={logs} />
                 </div>
-              </div>
-            ) : rightTab === "batch" ? (
-              <div className="h-[72vh] lg:h-full">
-                <BatchLookupPanel />
-              </div>
-            ) : rightTab === "batchtrips" ? (
-              <div className="h-[72vh] lg:h-full">
-                <BatchTripsPanel />
-              </div>
-            ) : rightTab === "config" ? (
-              /* Mounted only while the tab is open, so the ~1,700-row fetch
-                 happens when someone asks for it and not before. */
-              <div className="h-[72vh] lg:h-full overflow-y-auto flex flex-col gap-2">
-                {/* ETA review first but collapsed (it fetches on first open),
-                    then the to-dos, then the table they are edits to.
-                    A column, so the table takes whatever height the two panels
-                    above leave: it has its own scroller with a sticky header,
-                    and a fixed 28rem box inside an outer scroller was two
-                    scrollbars for one list. The min-height keeps it usable
-                    when the to-do list is open, at the cost of an outer
-                    scroll only then. */}
-                <PickupSetupPanel />
-                <ConfigBrowserPanel drivers={drivers} refreshKey={configRefreshKey} beforeTable={renderProfile => <ConfigTodoPanel
-                  gaps={visibleGaps}
-                  overlaps={visibleOverlaps}
-                  unfinished={visibleUnfinished}
-                  branchRules={branchRules}
-                  drivers={drivers}
-                  parsedAt={parsedAt}
-                  onSaved={(key?: string) => { if (key) markDone(key); setConfigRefreshKey(value => value + 1); void handleRefresh(); }}
-                  renderProfile={renderProfile}
-                />} />
-              </div>
-            ) : rightTab === "live" ? (
-              <div className="h-[72vh] lg:h-full">
-                <ActivityLog logs={logs} />
-              </div>
-            ) : rightTab === "schedule" ? (
-              <div className="h-[72vh] lg:h-full">
-                <ScheduleListPanel env={env} drivers={drivers} />
-              </div>
-            ) : rightTab === "tat" ? (
-              <div className="h-[72vh] lg:h-full">
-                <TatTeamPanel />
-              </div>
-            ) : rightTab === "idle" ? (
-              <div className="h-[72vh] lg:h-full">
-                <IdleTeamPanel />
-              </div>
-            ) : rightTab === "shifts" ? (
-              <div className="h-[72vh] min-h-0 lg:h-full"><ShiftGrid /></div>
-            ) : rightTab === "ftplan" ? (
-              <div className="h-[72vh] min-h-0 lg:h-full"><FtPlanPanel /></div>
-            ) : rightTab === "sunday" ? (
-              <div className="h-[72vh] lg:h-full"><SundayRosterPanel drivers={drivers} /></div>
-            ) : rightTab === "pay" ? (
-              /* Mounted only while the tab is open, like the config browser: a
-                 month of punches across the fleet is not something to fetch on
-                 every dashboard load for the days nobody opens it. */
-              <div className="h-[72vh] lg:h-full">
-                <PayTeamPanel />
-              </div>
-            ) : rightTab === "overtime" ? (
-              <div className="h-[72vh] lg:h-full"><OvertimeReviewPanel /></div>
-            ) : rightTab === "gas" ? (
-              <div className="h-[72vh] lg:h-full"><GasAllowancePanel /></div>
-            ) : rightTab === "ridehail" ? (
-              <div className="h-[72vh] lg:h-full"><RideHailPanel /></div>
-            ) : rightTab === "parking" ? (
-              <div className="h-[72vh] lg:h-full"><ParkingReviewPanel /></div>
-            ) : rightTab === "holidays" ? (
-              <div className="h-[72vh] lg:h-full"><HolidayPanel /></div>
-            ) : rightTab === "drivers" ? (
-              <div className="h-[72vh] lg:h-full"><DriverListPanel /></div>
-            ) : rightTab === "newcustomer" ? (
-              <div className="h-[72vh] lg:h-full overflow-y-auto"><SalesTool /></div>
-            ) : rightTab === "tpl" ? (
-              <div className="h-[72vh] lg:h-full"><TplMappingsPanel /></div>
-            ) : rightTab === "bots" ? (
-              <div className="h-[72vh] lg:h-full"><ClientBotsPanel /></div>
-            ) : rightTab === "locations" ? (
-              <div className="h-[72vh] lg:h-full overflow-y-auto">
-                <LocationsPanel />
-              </div>
-            ) : (
-              <div className="h-[72vh] lg:h-full">
-                <DistanceTab env={env} />
-              </div>
-            )}
+            </KeepTab>
+            <KeepTab id="schedule" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <ScheduleListPanel env={env} drivers={drivers} />
+                </div>
+            </KeepTab>
+            <KeepTab id="tat" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <TatTeamPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="idle" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <IdleTeamPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="shifts" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] min-h-0 lg:h-full"><ShiftGrid /></div>
+            </KeepTab>
+            <KeepTab id="ftplan" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] min-h-0 lg:h-full"><FtPlanPanel /></div>
+            </KeepTab>
+            <KeepTab id="sunday" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><SundayRosterPanel drivers={drivers} /></div>
+            </KeepTab>
+            <KeepTab id="pay" active={rightTab} visited={visitedTabs}>
+                {/* Mounted on first open, like the config browser: a month of
+                    punches across the fleet is not something to fetch on every
+                    dashboard load for the days nobody opens it. */}
+                <div className="h-[72vh] lg:h-full">
+                  <PayTeamPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="overtime" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><OvertimeReviewPanel /></div>
+            </KeepTab>
+            <KeepTab id="gas" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><GasAllowancePanel /></div>
+            </KeepTab>
+            <KeepTab id="ridehail" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><RideHailPanel /></div>
+            </KeepTab>
+            <KeepTab id="parking" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><ParkingReviewPanel /></div>
+            </KeepTab>
+            <KeepTab id="holidays" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><HolidayPanel /></div>
+            </KeepTab>
+            <KeepTab id="drivers" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><DriverListPanel /></div>
+            </KeepTab>
+            <KeepTab id="newcustomer" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full overflow-y-auto"><SalesTool /></div>
+            </KeepTab>
+            <KeepTab id="tpl" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><TplMappingsPanel /></div>
+            </KeepTab>
+            <KeepTab id="bots" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><ClientBotsPanel /></div>
+            </KeepTab>
+            <KeepTab id="locations" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full overflow-y-auto">
+                  <LocationsPanel />
+                </div>
+            </KeepTab>
+            <KeepTab id="distance" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full">
+                  <DistanceTab env={env} />
+                </div>
+            </KeepTab>
           </div>
         </div>
       </div>

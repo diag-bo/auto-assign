@@ -6,12 +6,12 @@ import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { NV_COOKIE, verifySession } from "@/lib/driver-session";
 import { CHAM_CONG_PREFIX } from "@/lib/job-filters";
 import { acquireCreateLock, releaseCreateLock, getChamCongIds, setChamCongIds, addChamCongId } from "@/lib/smart-log-kv";
-import { vnDate } from "@/lib/time";
+import { vnDate, vnTimestamp } from "@/lib/time";
 import { isFreshFix, parseLiveTs, pickPlace, placeCoords, positionOf, type LatLng, type Place } from "@/lib/cham-cong-geo";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { nextPunch, sameNext, shiftBlock, type NextPunch, type PunchTask } from "@/lib/cham-cong-state";
 import { sbInsert, sbSelect } from "@/lib/supabase-rest";
-import { insertTimekeeperData, misaCheckTime, misaOpenConfigured } from "@/lib/misa-open";
+import { insertTimekeeperData, misaCheckTime, misaOpenConfigured, MISA_PUSH } from "@/lib/misa-open";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { checkInSources, coverPlaceIds } from "@/lib/cham-cong-places";
 import { staffCode } from "@/lib/display-names";
@@ -40,14 +40,6 @@ import { BO_RUNNERS } from "@/lib/pay";
 const PILOT_DRIVERS = new Set([
   "8094d712-0f78-11f0-b96d-506b8d982279", // prod test driver
   "75d09538-c1ab-4aae-a547-bf61070ba06a", // F - C Nguyễn Thành Long (2026-12-07)
-]);
-
-// Taps that also go to MISA Chấm công as a raw check-in (insert-timekeeper-data),
-// driver id → Mã nhân viên in AMIS. PILOT: a hand-kept list so only the test
-// accounts reach anyone's MISA timesheet. Off while MISA_OPEN_* is unset.
-// ponytail: going live = read roster.employee_code (or staffCode) for everyone.
-const MISA_PUSH = new Map<string, string>([
-  ["75d09538-c1ab-4aae-a547-bf61070ba06a", "DC102229"], // F - C Nguyễn Thành Long
 ]);
 
 /** One punch → MISA, after the driver already has their answer. Logged either way
@@ -352,8 +344,20 @@ export async function POST(req: NextRequest) {
   }
   const at = new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" });
   const what = next.type === "check-in" ? "vào ca" : "ra ca";
+  // The page's next state, worked out from what this tap already read plus the punch it
+  // just made — so the page does not read Cartrack again after the confirmation. Only
+  // for a completed punch; otherwise the page asks (GET) as before.
+  let afterTap: { next: NextPunch; tasks: ReturnType<typeof shape> } | null = null;
+  if (done.ok) {
+    const stamp = vnTimestamp(new Date());
+    const updated = next.action === "complete"
+      ? tasks.map((t) => (t.job_id === jobId ? { ...t, done: true, at: stamp } : t))
+      : [...tasks, { job_id: jobId, type: next.type, done: true, at: stamp, place: verdict.place.name, customer_id: verdict.place.customer_id }];
+    afterTap = { next: punchFor(updated, new Date(), windows, today), tasks: shape(updated) };
+  }
   return reply({
     ok: true,
+    ...(afterTap ? { after: afterTap } : {}),
     completed: done.ok,
     job_id: jobId,
     type: next.type,

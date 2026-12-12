@@ -73,11 +73,27 @@ export function verifyUserToken(kind: string, token: string | undefined | null):
 
 export const salesUser = (req: NextRequest) => verifySalesSession(req.cookies.get(SALES_COOKIE)?.value);
 
-/** "\n👤 Name (email)" for an admin-group notice. Never blank: with no sales login the
- *  request came from the dashboard's own copy of the form, which has none. */
+/** The điều phối dashboard's sign-in cookie. Named here, not in admin-session.ts (which
+ *  re-exports it), so the byline below can read it without a circular import. */
+export const ADMIN_COOKIE = "admin_session";
+
+/** Who sent this request: the /sales sign-in, else the điều phối dashboard's (its copy
+ *  of the form sends no sales cookie, but every dashboard visit carries admin_session,
+ *  a Labcenter delivery-admin login). Both are signed, so neither can be typed in. */
+export function requestUser(req: NextRequest): (SalesUser & { via: "sales" | "dashboard" }) | null {
+  const s = salesUser(req);
+  if (s) return { ...s, via: "sales" };
+  const a = verifyUserToken("admin", req.cookies.get(ADMIN_COOKIE)?.value);
+  return a ? { ...a, via: "dashboard" } : null;
+}
+
+/** "\n👤 Name (email)" for an admin-group notice, naming the dashboard admin when it came
+ *  from the dashboard's copy of the form. Never blank. */
 export function salesByline(req: NextRequest): string {
-  const u = salesUser(req);
-  return `\n👤 ${u ? (u.name ? `${u.name} (${u.email})` : u.email) : "Dashboard Logistics (không đăng nhập Sales)"}`;
+  const u = requestUser(req);
+  if (!u) return "\n👤 Không rõ ai gửi (không đăng nhập)";
+  const who = u.name ? `${u.name} (${u.email})` : u.email;
+  return `\n👤 ${who}${u.via === "dashboard" ? " · Dashboard điều phối" : ""}`;
 }
 
 /** Master client rows (one per Cartrack customer) matching a PostgREST filter that

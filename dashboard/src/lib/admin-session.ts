@@ -6,9 +6,9 @@
  * the login form.
  */
 import type { NextRequest } from "next/server";
-import { SALES_COOKIE_MAX_AGE, signUserToken, verifyUserToken, type SalesUser } from "./sales-session";
+import { ADMIN_COOKIE, SALES_COOKIE_MAX_AGE, signUserToken, verifyUserToken, type SalesUser } from "./sales-session";
 
-export const ADMIN_COOKIE = "admin_session";
+export { ADMIN_COOKIE };
 export const ADMIN_ROLE = "delivery-admin";
 
 export const ADMIN_COOKIE_OPTS = {

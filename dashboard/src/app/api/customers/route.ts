@@ -3,7 +3,7 @@ import { BASE_URL, getHeaders, type Env } from "@/lib/cartrack";
 import { DELIVERY_BASE, getAdminToken, labcenterFetch, listLocationsByClientCode } from "@/lib/labcenter";
 import { haversineKm } from "@/lib/distance";
 import { notifyAdminGroup } from "@/lib/zalo";
-import { salesByline, salesUser } from "@/lib/sales-session";
+import { requestUser, salesByline } from "@/lib/sales-session";
 import { cleanWeekHours, summarizeWeekHours } from "@/lib/location-hours";
 import { sbUpsert } from "@/lib/supabase-rest";
 import { farAlert, farNotice, holdFarClient, isTooFar, plainForZalo, type FarFrom } from "@/lib/far-client";
@@ -266,7 +266,7 @@ export async function POST(req: NextRequest) {
             client_code: code,
             hours: cleanedHours.hours,
             updated_at: new Date().toISOString(),
-            updated_by: salesUser(req)?.email ?? null,
+            updated_by: requestUser(req)?.email ?? null,
           }], "lc_location_id");
           hoursSaved = true;
         } catch (e) { console.error("New client hours:", e); }

@@ -134,6 +134,7 @@ interface TatReport {
   ok: boolean;
   driver_name: string;
   mins_per_km: number;
+  buffer_mins?: number;
   updated_at: string | null;
   refreshing: boolean;
   degraded?: string;
@@ -2383,7 +2384,8 @@ export default function ChamCongPage() {
                       <div className="rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 space-y-1">
                         <p className="text-[11px] text-gray-600">
                           <span className="font-semibold">Cách tính mục tiêu:</span> mỗi km được tính{" "}
-                          {tatReport.mins_per_km} phút, làm tròn lên. Ví dụ 7,2 km → 8 km → {8 * tatReport.mins_per_km} phút.
+                          {tatReport.mins_per_km} phút, làm tròn lên, rồi cộng thêm {tatReport.buffer_mins ?? 10} phút.
+                          Ví dụ 7,2 km → 8 km → {8 * tatReport.mins_per_km} + {tatReport.buffer_mins ?? 10} = {8 * tatReport.mins_per_km + (tatReport.buffer_mins ?? 10)} phút.
                         </p>
                         <p className="text-[11px] text-gray-500">
                           Thời gian được tính từ lúc bạn xong điểm này đến lúc tới điểm kế tiếp.
