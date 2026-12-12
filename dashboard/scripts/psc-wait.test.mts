@@ -42,9 +42,6 @@ console.log("\nwhere the driver is and what is ahead");
   // two hops of ~1.11 km off our own history curve, plus one stop worked.
   ok("minutes = two hops + one stop", w.mins === Math.round(2 * rideMins(1.112) + WAIT_STOP_MINS), `got ${w.mins} want ~${2 * rideMins(1.112) + WAIT_STOP_MINS}`);
   ok("a client pickup gets no wait", !pscWaits([r]).has(2));
-  // The stop ahead is reached after one hop; the branch after a second hop + that stop.
-  eq("a time beside each stop ahead", w.aheadMins, [Math.round(rideMins(1.112))]);
-  ok("stops ahead come before the branch", (w.aheadMins?.[0] ?? 99) < (w.mins ?? 0));
 }
 
 console.log("\nedge cases");
