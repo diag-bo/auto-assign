@@ -5,10 +5,12 @@ import { toast } from "sonner";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
+import { RegBadge } from "@/components/pharmacy-reg-badge";
 import { finalPrice, PackField, packPending, PerBoxField, TierCard, vnd } from "@/components/pharmacy-price-calc";
 import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharmacy-drugs";
 import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
+import { normalizeRegNo } from "@/lib/pharmacy-decree163";
 import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
   costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
@@ -318,7 +320,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
         let done = "", error = "";
         try {
           const res = await getJson<{ product: { code: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
-            code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: r.reg_no.trim(),
+            code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: normalizeRegNo(r.reg_no) || r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
             manufacturer: r.company, country: r.country, prescription: r.rx,
             catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) },
@@ -507,7 +509,11 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                   </td>
                   <td className="px-0.5 py-0.5">{field("box_cost", { inputMode: "numeric", className: `${cell} text-right tabular-nums`, value: r.box_cost ? Number(r.box_cost).toLocaleString("vi-VN") : "" })}</td>
                   <td className="px-0.5 py-0.5">{field("vat", { inputMode: "decimal", className: `${cell} text-right` })}</td>
-                  <td className="px-0.5 py-0.5">{field("reg_no")}</td>
+                  <td className="px-0.5 py-0.5">
+                    {/* one spelling however the invoice wrote it, and what the number says (lib/pharmacy-decree163.ts) */}
+                    {field("reg_no", { onBlur: (e) => { const n = normalizeRegNo(e.target.value); if (n && n !== r.reg_no) edit(i, { reg_no: n }); } })}
+                    <RegBadge value={r.reg_no} rx={r.rx} />
+                  </td>
                   <td className="px-0.5 py-0.5 text-center">
                     <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${num}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
                   </td>
