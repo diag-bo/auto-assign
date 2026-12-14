@@ -3,7 +3,7 @@ import { getDrivers, getJobsByStatusAndDate, getCustomerById, getTimelineRoutes,
 import { vnDate, vnMinutesSinceMidnight } from "@/lib/time";
 import { haversineKm } from "@/lib/distance";
 import { roadDistancesFromPoint, roadDistancesToPoint } from "@/lib/distance-cache";
-import { selectReferenceStop, computeStopStats, ROUTE_STATE_PRIORITY, enRouteGpsBand, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, type RefLabel, type RefStop } from "@/lib/smart-rank";
+import { selectReferenceStop, computeStopStats, ROUTE_STATE_PRIORITY, enRouteGpsBand, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, smartRideMins, owedMinsBeforeAnchor, ROAD_PER_STRAIGHT_KM, type RefLabel, type RefStop } from "@/lib/smart-rank";
 import { isChamCong } from "@/lib/job-filters";
 
 const TOP_N        = 3;
@@ -339,9 +339,18 @@ export async function POST(req: NextRequest) {
           detourHaversineKm = Math.round(best * 10) / 10;
         }
 
+        // Same score as the engine (scoreSmartCandidates): minutes from our own
+        // ride history over road km, plus what an en-route driver still owes.
+        const roadKm = detourRouting?.distance_km
+          ?? (detourHaversineKm ?? d.haversine_km) * ROAD_PER_STRAIGHT_KM;
+        const anchorToPickupKm = ref ? haversineKm(ref.lat, ref.lon, s.pickup_lat, s.pickup_lon) : 0;
+        const fixToRefKm = ref ? haversineKm(d.lat, d.lon, ref.lat, ref.lon) : null;
+        const scoreMins = Math.round(smartRideMins(roadKm) + owedMinsBeforeAnchor(ref?.label ?? null, fixToRefKm, anchorToPickupKm));
+
         return {
           driver_id:           d.driver_id,
           driver_name:         d.driver_name,
+          score_mins:          scoreMins,
           haversine_km:        d.haversine_km,
           status_id:           d.status_id,
           last_login_ts:       d.last_login_ts,
@@ -359,13 +368,11 @@ export async function POST(req: NextRequest) {
           _idleBand:           idleBand(ref?.tiebreakTs ?? null, nowMin),
         };
       })
-      // Re-rank: distance ASC → route-state priority DESC → en-route GPS band ASC
+      // Re-rank: score minutes ASC → route-state priority DESC → en-route GPS band ASC
       //   → idle band DESC (idle longer first) → jobs_done ASC (within band) → tiebreak
       //   ts ASC. Mirrors rankingComparator; tiebreak ts semantics live in selectReferenceStop.
       .sort((a, b) => {
-        const aDist = a.detour_distance_km ?? a.detour_haversine_km ?? a.haversine_km;
-        const bDist = b.detour_distance_km ?? b.detour_haversine_km ?? b.haversine_km;
-        if (aDist !== bDist) return aDist - bDist;
+        if (a.score_mins !== b.score_mins) return a.score_mins - b.score_mins;
         if (a._priority !== b._priority) return b._priority - a._priority;
         const band = enRouteGpsBand(
           { label: a.detour_label, gpsKm: a.haversine_km },

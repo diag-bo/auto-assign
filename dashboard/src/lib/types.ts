@@ -239,6 +239,9 @@ export interface Driver {
   driver_status_id: number;
   start_location_customer_id?: string | null;
   shift_time_start?: string | null;
+  /** When the fix in latitude/longitude was taken (RPC live list only; absent from
+   *  REST, where the fix's age is unknown). See hasFreshFix in smart-rank.ts. */
+  position_ts?: string | null;
 }
 
 // --- delivery_timeline_route_list (JSONRPC) ---

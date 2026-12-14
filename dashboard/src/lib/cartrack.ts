@@ -189,6 +189,7 @@ export async function getActiveDriversFast(env: Env = "prod"): Promise<Driver[] 
     driver_status_id: d.onBreakSinceTs ? DRIVER_STATUS_ON_BREAK : 4,
     start_location_customer_id: d.startLocationCustomer?.customerId ?? null,
     shift_time_start: restTz(d.shiftTimeStart),
+    position_ts: d.positionUpdatedTs ?? null,
   }));
 }
 
