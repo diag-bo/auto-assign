@@ -2,12 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
+import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Link2, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
 import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, stockWarnings, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
-import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
+import type { OpenOrder, UnlinkedSku } from "@/app/api/pharmacy/restock/route";
 
 // /pharmacy → "Đặt hàng" (#dat-hang, the first tab, 2026-12-11): what to order, by vendor.
 // The draft starts EMPTY (user, 2026-12-11): drugs are put on it with "Thêm thuốc
@@ -21,7 +21,7 @@ import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
 
 interface Vendor { id: number; code: string | null; name: string }
 interface Data {
-  lines: RestockLine[]; missing: MissingDrug[]; vendors: Vendor[]; orders: OpenOrder[];
+  lines: RestockLine[]; missing: MissingDrug[]; vendors: Vendor[]; orders: OpenOrder[]; unlinked?: UnlinkedSku[];
   rx_until: string | null; stock_day: string | null; stock_synced_at: string | null;
   rx_from: string | null; rx_days: number;
 }
@@ -125,15 +125,34 @@ export function PharmacyRestock() {
   const matches = useMemo(() => {
     const f = fold(q.trim());
     if (!data || f.length < 2) return [];
-    const out: { line: RestockLine; code: string; name: string; on_hand: number; packaging: string; there: boolean }[] = [];
+    const out: { line: RestockLine | null; unlinked?: UnlinkedSku; code: string; name: string; on_hand: number; packaging: string; there: boolean }[] = [];
     for (const l of data.lines) {
       for (const s of l.skus) {
         if (!fold(`${s.name} ${s.code} ${l.drug}`).includes(f)) continue;
         out.push({ line: l, code: s.code, name: s.name, on_hand: s.on_hand, packaging: s.packaging, there: onDraft(l) && eff(l).sku?.code === s.code });
       }
     }
+    // KiotViet products on no drug yet: linked to Danh mục when picked.
+    for (const u of data.unlinked ?? []) {
+      if (!fold(`${u.name} ${u.code} ${u.active_element}`).includes(f)) continue;
+      out.push({ line: null, unlinked: u, code: u.code, name: u.name, on_hand: u.on_hand, packaging: u.packaging, there: false });
+    }
     return out.slice(0, 12);
   }, [data, q, onDraft, eff]);
+
+  const linkAndAdd = async (u: UnlinkedSku) => {
+    setBusy(`l:${u.kiotviet_id}`);
+    try {
+      const r = await api<{ drug_id: number; added: boolean }>("/api/pharmacy/restock", json("POST", { kiotviet_id: u.kiotviet_id }));
+      const fresh = await api<Data>("/api/pharmacy/restock");
+      setData(fresh);
+      const l = fresh.lines.find((x) => x.drug_id === r.drug_id);
+      if (!l) throw new Error(`Đã gắn ${u.code} nhưng chưa thấy trong danh sách, bấm Tải lại`);
+      toast.success(`Đã gắn ${u.code} vào danh mục${r.added ? " (thuốc mới)" : ""}`);
+      addLine(l, u.code);
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(""); }
+  };
 
   const addLine = (l: RestockLine, code: string) => {
     setAdded((a) => (a.includes(l.drug_id) ? a : [...a, l.drug_id]));
@@ -339,21 +358,38 @@ export function PharmacyRestock() {
         <label className="relative block">
           <Plus aria-hidden="true" className="pointer-events-none absolute left-2 top-2 size-4 text-sky-700" />
           <input className={`${input} w-full pl-8`} value={q} onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Escape") setQ(""); if (e.key === "Enter" && matches[0]) { e.preventDefault(); addLine(matches[0].line, matches[0].code); } }}
+            onKeyDown={(e) => { if (e.key === "Escape") setQ(""); if (e.key === "Enter" && matches[0]) { e.preventDefault(); const m = matches[0]; if (m.line) addLine(m.line, m.code); else if (m.unlinked) void linkAndAdd(m.unlinked); } }}
             placeholder="Thêm thuốc cần đặt: tên, mã KiotViet hoặc hoạt chất…" aria-label="Thêm thuốc cần đặt" role="combobox" aria-expanded={matches.length > 0} aria-controls="restock-add-list" />
         </label>
         {q.trim().length >= 2 && (
           <ul id="restock-add-list" role="listbox" className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg">
             {matches.length === 0 && <li className="px-3 py-2 text-slate-500"><Search aria-hidden="true" className="mr-1 inline size-4" />Không có sản phẩm KiotViet khớp. Thuốc chưa có trên KiotViet: thêm ở tab Thuốc mới.</li>}
             {matches.map((m) => {
-              const v = data.vendors.find((x) => x.id === m.line.vendor_id);
+              if (!m.line && m.unlinked) {
+                const u = m.unlinked;
+                return (
+                  <li key={m.code} role="option" aria-selected={false}>
+                    <button type="button" disabled={busy === `l:${u.kiotviet_id}`} className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none disabled:opacity-60" onClick={() => void linkAndAdd(u)}
+                      title="Sản phẩm KiotViet chưa gắn thuốc trong Danh mục: bấm để gắn (theo hoạt chất + hàm lượng KiotViet) rồi thêm vào phiếu">
+                      {busy === `l:${u.kiotviet_id}` ? <Loader2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" /> : <Link2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700" />}
+                      <span className="min-w-0">
+                        <span className="font-medium">{u.name}</span> <span className="text-xs text-slate-500">{u.code}</span>
+                        <span className="block text-xs text-slate-500">{[u.active_element, u.content].filter(Boolean).join(" ") || "—"}{u.packaging ? ` · ${u.packaging}` : ""} · tồn {num(u.on_hand)} · <span className="text-amber-800">chưa gắn danh mục, bấm để gắn</span></span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              }
+              if (!m.line) return null;
+              const line = m.line;
+              const v = data.vendors.find((x) => x.id === line.vendor_id);
               return (
                 <li key={m.code} role="option" aria-selected={false}>
-                  <button type="button" className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none" onClick={() => addLine(m.line, m.code)}>
+                  <button type="button" className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none" onClick={() => addLine(line, m.code)}>
                     {m.there ? <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emerald-600" /> : <Plus aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-sky-700" />}
                     <span className="min-w-0">
                       <span className="font-medium">{m.name}</span> <span className="text-xs text-slate-500">{m.code}</span>
-                      <span className="block text-xs text-slate-500">{m.line.drug}{m.packaging ? ` · ${m.packaging}` : ""} · tồn {num(m.on_hand)}{v ? ` · ${v.name}` : ""}{m.there ? " · đã có trong phiếu" : ""}</span>
+                      <span className="block text-xs text-slate-500">{line.drug}{m.packaging ? ` · ${m.packaging}` : ""} · tồn {num(m.on_hand)}{v ? ` · ${v.name}` : ""}{m.there ? " · đã có trong phiếu" : ""}</span>
                     </span>
                   </button>
                 </li>
