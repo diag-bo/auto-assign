@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
-import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
+import { finalPrice, PackField, packPending, PerBoxField, TierCard, vnd } from "@/components/pharmacy-price-calc";
 import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharmacy-drugs";
 import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
@@ -422,7 +422,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               ))}
               <th className="min-w-20 cursor-help px-1 py-1.5 font-medium" title="Tên bác sĩ đã kê mà chưa gắn thuốc: tick tên thuốc này đáp ứng, sẽ gắn khi tạo"><Head icon={Stethoscope}>Tên kê đơn</Head></th>
               <th className="min-w-24 cursor-help px-1 py-1.5 text-right font-medium" title="Tự tính: giá mua 1 hộp ÷ số đv / hộp ÷ (1 + VAT) — cột giá mua trong file ERP"><Head icon={Calculator} right>Giá mua 1 đv trước VAT</Head></th>
-              <th className="min-w-24 cursor-help px-1 py-1.5 text-right font-medium" title="Tự tính: giá tối đa cho khách, 1 đơn vị, theo Nghị định 163/2025">Giá bán 1 đv</th>
+              <th className="min-w-24 px-1 py-1.5 text-right font-medium"><span className="inline-flex items-center justify-end gap-0.5">Giá bán 1 đv <TierCard markup={null} /></span></th>
               <th className="min-w-40 px-1 py-1.5 font-medium">Tình trạng</th>
               <th className="px-1 py-1.5"><span className="sr-only">Xoá</span></th>
             </tr>
@@ -455,7 +455,8 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               const num = shownAs[i];
               const off = busy || Boolean(r._done);
               const unitCost = costInclVat(r);
-              const price = finalPrice(String(unitCost || ""), null)?.price;
+              const priced = finalPrice(String(unitCost || ""), null);
+              const price = priced?.price;
               const autoPerBox = perBox({ ...r, per_box: "" });
               const pending = packPending(packAll(r), r.packaging);
               const p = problems[i];
@@ -515,7 +516,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                       onChange={(v) => edit(i, { rx_names: v })} />
                   </td>
                   <td className="px-1 text-right tabular-nums text-slate-600" title={unitCost > 0 ? `Gồm VAT: ${vnd(unitCost)} / ${r.unit || "đv"}` : undefined}>{unitCost > 0 ? vnd(costExVat(r)) : ""}</td>
-                  <td className="px-1 text-right font-semibold tabular-nums">{price ? vnd(price) : ""}</td>
+                  <td className="px-1 text-right font-semibold tabular-nums">{priced && price ? <TierCard markup={priced.markup} cost={unitCost}>{vnd(price)}</TierCard> : ""}</td>
                   <td className="px-1">
                     {r._done ? <Status icon={CircleCheck} tone="text-emerald-800">Đã tạo {r._done}</Status>
                       : r._error ? <Status icon={CircleX} tone="text-red-800">{r._error}</Status>
@@ -635,7 +636,8 @@ function PastRows({ rows, vendors }: { rows: ImportRow[]; vendors: Vendor[] }) {
         <tbody className="divide-y divide-slate-100">
           {rows.map((r, i) => {
             const box = Number(r.box_cost.replace(/\D/g, ""));
-            const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
+            const unit = costInclVat(r);
+            const priced = finalPrice(String(unit || ""), null);
             return (
               <tr key={i} className="align-top">
                 <td className="px-1 tabular-nums text-slate-500">{i + 1}</td>
@@ -644,7 +646,7 @@ function PastRows({ rows, vendors }: { rows: ImportRow[]; vendors: Vendor[] }) {
                 <td className="px-1">{r.active}</td>
                 <td className="px-1">{r.packaging}{perBox(r) ? <span className="text-slate-500"> ({perBox(r)} đv)</span> : null}</td>
                 <td className="px-1 text-right tabular-nums">{box ? vnd(box) : ""}</td>
-                <td className="px-1 text-right tabular-nums">{price ? vnd(price) : ""}</td>
+                <td className="px-1 text-right tabular-nums">{priced ? <TierCard markup={priced.markup} cost={unit}>{vnd(priced.price)}</TierCard> : ""}</td>
                 <td className="px-1">{vendorOf(r.vendor_id)}</td>
                 <td className="px-1">{r.reg_no}</td>
               </tr>
