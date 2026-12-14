@@ -10,6 +10,8 @@
 
 /** One weekday: a window, or null = day off. */
 import * as XLSX from "xlsx";
+import { foldName } from "./driver-cell";
+import { employmentOf } from "./driver-label";
 
 export type FtDay = { start: string; end: string } | null;
 /** One version of a person's week. days[0..6] = Sunday..Saturday (getUTCDay). */
@@ -39,6 +41,43 @@ export type FtFinding = {
  * reads one from the Cartrack name (rekeyPlans in ft-plan-store.ts).
  */
 export const hasMisaCode = (code: string) => /^DC\d+$/.test(code);
+
+/** "F - P - DCBU Nguyễn Quý Bình" → "Nguyễn Quý Bình". */
+export const personName = (label: string) => label.replace(/^.*?\b(DC|PT)[A-Z0-9]*\s+/, "").trim() || label;
+
+/**
+ * Which MISA staff code belongs to a full-time driver who has none yet. Matched by
+ * name (accents folded) against the people MISA's sync returned, among codes NO
+ * driver holds. Exactly one candidate → `links` (the caller writes it). Two or
+ * more → `ambiguous`, left to a person: Vietnamese names repeat. None → nothing,
+ * the person is not in MISA yet.
+ */
+export function matchMisaCodes(
+  drivers: { driver_id: string; name: string; employee_code: string; active: boolean }[],
+  misa: { employee_code: string; full_name: string }[],
+) {
+  const held = new Set(drivers.map((d) => d.employee_code));
+  const free = new Map<string, Set<string>>(); // folded name → codes
+  for (const r of misa) {
+    if (!hasMisaCode(r.employee_code) || held.has(r.employee_code)) continue;
+    const k = foldName(r.full_name.trim());
+    free.set(k, (free.get(k) ?? new Set()).add(r.employee_code));
+  }
+  const links: { driver_id: string; name: string; code: string }[] = [];
+  const ambiguous: { driver_id: string; name: string; candidates: string[] }[] = [];
+  const want = drivers.filter((d) => d.active && !hasMisaCode(d.employee_code) && employmentOf(d.name) === "full-time");
+  const wanted = new Map<string, number>();
+  for (const d of want) { const k = foldName(personName(d.name)); wanted.set(k, (wanted.get(k) ?? 0) + 1); }
+  for (const d of want) {
+    const k = foldName(personName(d.name));
+    const codes = [...(free.get(k) ?? [])].sort();
+    if (!codes.length) continue;
+    // Two drivers of the same name asking for one code is as unclear as two codes.
+    if (codes.length === 1 && wanted.get(k) === 1) links.push({ driver_id: d.driver_id, name: personName(d.name), code: codes[0] });
+    else ambiguous.push({ driver_id: d.driver_id, name: personName(d.name), candidates: codes });
+  }
+  return { links, ambiguous };
+}
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const WEEKDAY_SHORT = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
@@ -215,7 +254,7 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
 export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
   missing: "MISA thiếu ca", extra: "MISA có ca, lịch năm nghỉ", hours: "Khác giờ",
   not_in_plan: "Có ca trong MISA, chưa có trong lịch năm", not_in_misa: "Không có ca trong MISA",
-  no_code: "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Thêm mã vào tên Cartrack; lịch tự nối khi có mã",
+  no_code: "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau tự gán mã theo tên (hoặc ghi mã vào tên Cartrack)",
 };
 
 /** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a
