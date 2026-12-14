@@ -5,6 +5,8 @@
 
 import type { TimelineStop } from "./types";
 import { isFarWindowPickup } from "./job-filters";
+import { GPS_MAX_AGE_MS } from "./far-assign";
+import { parseVnTimestamp } from "./time";
 
 export type RefLabel =
   | "Arrived"
@@ -365,3 +367,85 @@ export function withoutFullDrivers<T>(
   const open = pool.filter((x) => !isFull(x));
   return open.length > 0 ? { pool: open, full, allFull: false } : { pool, full, allFull: true };
 }
+
+/**
+ * Minutes to RIDE a road distance, from OUR OWN history: the median departed →
+ * arrived of ~25,000 legs in tat_legs over the 30 days to 2026-12-14, by the leg's
+ * road km. Points: [road km, minutes]; straight lines between them, the last slope
+ * past the end.
+ *
+ * Why not the map providers' minutes. Each road pair is answered by VietMap or
+ * Goong — whichever was asked first — and cached for good, and the two speed
+ * models disagree up to 3×: on 2026-12-14 D001 → DYM held 6 min from D001's own pin
+ * and 17 min from a driver's fix 15 m away, CARDIO → DYM held 12 min for 5.8 km,
+ * and our 80 real D001 → DYM rides took 23 min. Ranked on those minutes, a driver
+ * 5.8 km away beat one 4 km away (jobs 34567956 / 34567957). The km agree across
+ * providers; the minutes do not. A monotone curve over km keeps "nearer by road"
+ * winning, and gives the re-check's "5 min sooner" a stable scale.
+ */
+export const SMART_RIDE_CURVE: [number, number][] = [
+  [0, 1], [0.65, 4.3], [1.7, 7.9], [3.36, 14.3], [5.06, 21.6], [10.56, 36.2], [16.2, 45.4],
+];
+
+export function smartRideMins(roadKm: number): number {
+  const c = SMART_RIDE_CURVE;
+  if (roadKm <= c[0][0]) return c[0][1];
+  for (let i = 1; i < c.length; i++) {
+    const [x1, y1] = c[i];
+    if (roadKm <= x1) {
+      const [x0, y0] = c[i - 1];
+      return y0 + ((roadKm - x0) / (x1 - x0)) * (y1 - y0);
+    }
+  }
+  const [xa, ya] = c[c.length - 2], [xb, yb] = c[c.length - 1];
+  return yb + (roadKm - xb) * ((yb - ya) / (xb - xa));
+}
+
+/** Road km per straight-line km in the same history (median 1.2–1.37 by band). Used
+ *  where only a straight line is known, so no billed lookup is spent on it. */
+export const ROAD_PER_STRAIGHT_KM = 1.25;
+
+/** A stop's own time, arrived → left (history median 1.3 min). */
+export const SMART_STOP_MINS = 2;
+
+/**
+ * Minutes a driver still owes BEFORE leaving their anchor, which the ride from the
+ * anchor does not see. An "En Route" driver is anchored on the stop they are riding
+ * to, so the rest of that ride (straight line from their live fix, as road km) and
+ * the stop itself come first; an "Arrived" driver still has the stop to finish. On
+ * 2026-12-14 a driver still riding to CARDIO was scored as if standing there.
+ * No fix → the stop alone: we do not know how far they still are.
+ * Zero for every other label, and when the driver is riding to the pickup itself.
+ */
+export function owedMinsBeforeAnchor(
+  label: RefLabel | null,
+  fixToAnchorKm: number | null,
+  anchorToPickupKm: number,
+): number {
+  if (anchorToPickupKm < 0.05) return 0;               // the anchor IS the pickup
+  if (label === "Arrived") return SMART_STOP_MINS;
+  if (label !== "En Route") return 0;
+  if (fixToAnchorKm == null) return SMART_STOP_MINS;
+  return smartRideMins(fixToAnchorKm * ROAD_PER_STRAIGHT_KM) + SMART_STOP_MINS;
+}
+
+/**
+ * True when the driver's latitude/longitude says where they ARE: taken in the last
+ * GPS_MAX_AGE_MS (30 min). On 2026-12-14 two drivers ranked from "live GPS" were
+ * ranked from a fix two days old. A stale fix is still kept as the LAST resort
+ * anchor (after the last stop and start_location), never as the first.
+ * `position_ts` undefined = the REST list, which carries no age: trusted, as before.
+ */
+export function hasFreshFix(
+  d: { latitude: number | null; longitude: number | null; position_ts?: string | null },
+  nowMs = Date.now(),
+): boolean {
+  if (d.latitude == null || d.longitude == null) return false;
+  if (d.position_ts === undefined) return true;
+  if (!d.position_ts) return false;
+  const at = parseVnTimestamp(d.position_ts).getTime();
+  return Number.isFinite(at) && nowMs - at <= GPS_MAX_AGE_MS;
+}
+
+/** Name shown in the log where the only anchor left is a fix older than 30 min. */
+export const OLD_GPS_NAME = "GPS cũ";

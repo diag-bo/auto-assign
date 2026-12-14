@@ -40,7 +40,7 @@ import { kqvtCycle, rankWithHolderFirst, type KqvtCycle } from "./kqvt";
 import { sendoutSplitCycle, isSplitOriginal, SENDOUT_LEG_LABEL } from "./sendout-split";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
-import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, type RefStop, type RefLabel } from "./smart-rank";
+import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, hasFreshFix, OLD_GPS_NAME, smartRideMins, owedMinsBeforeAnchor, ROAD_PER_STRAIGHT_KM, type RefStop, type RefLabel } from "./smart-rank";
 import { loadLeaveEntries, isDriverOnLeave, resolveSubstitute, type LeaveEntry } from "./leave-config";
 import { publishNoDriverRoutes } from "./psc-no-driver";
 import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-driver";
@@ -853,11 +853,6 @@ async function rejectJobAsDuplicate(jobId: number, env: Env): Promise<boolean> {
 
 type DriverRouteInfo = { ref: RefStop | null; label: RefLabel | null; workload: number; lastCompletedTs: string | null; jobsDone: number };
 
-// HCMC urban average-speed proxy for turning a straight-line haversine distance
-// into an estimated travel time (minutes). Used ONLY as the SMART_RANK_BY_DURATION
-// fallback when Goong returns no eta for a point, so the sort never mixes km with
-// mins. ~20 km/h ⇒ 3 min/km.
-const STRAIGHT_KM_TO_MIN = 3;
 
 // Pure reducer: timeline routes → per-driver smart-rank info. Shared by the cycle
 // (which already fetched these routes for s4/s5) and by
@@ -1920,9 +1915,9 @@ async function prepareSmart(
   for (const d of allGpsDrivers) {
     const sl = effStartLoc(d);
     if (!sl) continue;
-    // Only drivers without a GPS fix: with one, both the Phase 1 coords and
+    // Only drivers without a FRESH fix: with one, both the Phase 1 coords and
     // the reference anchor come from the fix, not from start_location.
-    if (d.latitude == null || d.longitude == null) startLocIdsNeeded.add(sl);
+    if (!hasFreshFix(d)) startLocIdsNeeded.add(sl);
   }
   const startLocCoords = new Map<string, { lat: number; lon: number; name: string | null }>();
   const nowMs = Date.now();
@@ -1957,26 +1952,31 @@ async function prepareSmart(
     const ref = info?.ref ?? null;
     if (!isUnreachedAnchor(ref)) return info;
 
-    // Best available truth, in order: the live GPS fix → the last stop we know
-    // they stood on → start_location (no route at all). A driver with none of
-    // these keeps their planned anchor; there is nothing better to say.
+    // Best available truth, in order: a fix from the last 30 min → the last stop
+    // we know they stood on → start_location → an OLDER fix (on 2026-12-14 two
+    // drivers were ranked from a "live GPS" two days old). A driver with none of
+    // these keeps their planned anchor; there is nothing better to say. The
+    // route-state label stays the route's own (Start Location only with no route).
     let nextRef: RefStop | null = null;
-    if (d.latitude != null && d.longitude != null) {
-      nextRef = liveGpsRef(ref, d.latitude, d.longitude, d.shift_time_start ?? null);
-    } else if (ref) {
-      nextRef = lastRealPositionRef(ref);
-    } else {
+    if (hasFreshFix(d)) {
+      nextRef = liveGpsRef(ref, d.latitude!, d.longitude!, d.shift_time_start ?? null);
+    }
+    if (!nextRef && ref) nextRef = lastRealPositionRef(ref);
+    if (!nextRef) {
       const sl = effStartLoc(d);
       const coords = sl ? startLocCoords.get(sl) : undefined;
       if (coords) {
         nextRef = {
           lat: coords.lat,
           lon: coords.lon,
-          label: "Start Location",
+          label: ref?.label ?? "Start Location",
           customerName: coords.name,
-          tiebreakTs: d.shift_time_start ?? null,
+          tiebreakTs: ref?.tiebreakTs ?? d.shift_time_start ?? null,
         };
       }
+    }
+    if (!nextRef && d.latitude != null && d.longitude != null) {
+      nextRef = { ...liveGpsRef(ref, d.latitude, d.longitude, d.shift_time_start ?? null), customerName: OLD_GPS_NAME };
     }
     if (!nextRef) return info;
 
@@ -1993,14 +1993,16 @@ async function prepareSmart(
     if (info) smartRouteData[d.delivery_driver_id] = info;
   }
 
-  // Phase 1 effective coords: GPS if available, else start_location fallback
+  // Phase 1 effective coords: a fresh fix, else start_location, else an old fix.
   for (const d of allGpsDrivers) {
-    if (d.latitude != null && d.longitude != null) {
+    const sl = effStartLoc(d);
+    const coords = sl ? startLocCoords.get(sl) : undefined;
+    if (hasFreshFix(d)) {
+      phase1Coords.set(d.delivery_driver_id, { lat: d.latitude!, lon: d.longitude! });
+    } else if (coords) {
+      phase1Coords.set(d.delivery_driver_id, { lat: coords.lat, lon: coords.lon });
+    } else if (d.latitude != null && d.longitude != null) {
       phase1Coords.set(d.delivery_driver_id, { lat: d.latitude, lon: d.longitude });
-    } else {
-      const sl = effStartLoc(d);
-      const coords = sl ? startLocCoords.get(sl) : undefined;
-      if (coords) phase1Coords.set(d.delivery_driver_id, { lat: coords.lat, lon: coords.lon });
     }
   }
 
@@ -2130,40 +2132,42 @@ function smartRankInputs(
     })
     .sort((a, b) => a.hkm - b.hkm);
 
-  // Goong re-rank: reference stop → pickup. Every candidate's reference
+  // Road distance: reference stop → pickup. Every candidate's reference
   // points (primary ref; for "Next Stop" also the last completed stop —
   // driver may still be there; min of both wins) resolve in ONE pass per
   // job: self-pairs are 0 km for free, repeats and known pairs come from
   // the Redis cache, and only the misses ride a single multi-origin
-  // matrix request — instead of up to two 1×1 Goong round trips per
-  // candidate. Nulls still fall back to haversine per point.
+  // matrix request. Nulls fall back to haversine per point.
   return preRanked.map(({ d, hkm }) => {
     const info = routeData[d.delivery_driver_id];
     const ref = info?.ref ?? null;
     const refPts: { lat: number; lon: number }[] = ref ? [{ lat: ref.lat, lon: ref.lon }] : [];
     if (ref && ref.altLat != null && ref.altLon != null) refPts.push({ lat: ref.altLat, lon: ref.altLon });
-    return { d, hkm, info, ref, refPts };
+    // How far an en-route driver still is from the stop they are anchored on —
+    // straight line from a fresh fix, free (owedMinsBeforeAnchor).
+    const fixToRefKm = ref && hasFreshFix(d) ? haversineKm(d.latitude!, d.longitude!, ref.lat, ref.lon) : null;
+    return { d, hkm, info, ref, refPts, fixToRefKm };
   });
 }
 
 // The smart ranking itself: each candidate scored from their reference point(s)
 // with the road distances already resolved (`flatRoads`, aligned with every
 // candidate's refPts in order), sorted best first.
+//
+// The score is MINUTES, all from our own ride history (smartRideMins): the road km
+// from the anchor to the pickup, plus what an en-route driver still owes before
+// leaving that anchor (owedMinsBeforeAnchor). The map providers' own minutes are
+// NOT used — see SMART_RIDE_CURVE for why (2026-12-14). The curve is monotone, so
+// between two drivers owing nothing the nearer by road always wins, as in km mode;
+// whole minutes, so a near-tie falls through to route state (idle beats busy).
 function scoreSmartCandidates(
   prepped: ReturnType<typeof smartRankInputs>,
   flatRoads: ({ distance_km: number; eta_mins: number | null } | null)[],
   pickupPt: { lat: number; lon: number },
 ) {
-  // Rank by travel TIME (Goong eta_mins) instead of road distance when
-  // SMART_RANK_BY_DURATION=1. Duration reflects HCMC traffic/road speed, so the
-  // driver who *arrives soonest* wins — not merely the one fewest km away. eta_mins
-  // is already returned + cached alongside distance_km, so this costs no extra Goong
-  // call. The comparator is unit-agnostic (it just compares sortDist); gpsKm stays
-  // in km for the en-route GPS tiebreak band.
-  const rankByDuration = process.env.SMART_RANK_BY_DURATION === "1";
   let ptCursor = 0;
   const nowMin = vnMinutesSinceMidnight();
-  const withGoong = prepped.map(({ d, hkm, info, ref, refPts }) => {
+  const withGoong = prepped.map(({ d, hkm, info, ref, refPts, fixToRefKm }) => {
     const workload = info?.workload ?? 0;
     const tiebreakTs = ref?.tiebreakTs ?? null;
     const priority = ref ? ROUTE_STATE_PRIORITY[ref.label] : 0;
@@ -2172,44 +2176,32 @@ function scoreSmartCandidates(
     const jobsDone = info?.jobsDone ?? 0;
     const name = `${d.first_name} ${d.last_name}`.trim();
     if (!ref) {
-      // No route reference → only the live-GPS haversine is available. In duration
-      // mode convert it to estimated minutes so it ranks on the same scale.
-      const sortDist = rankByDuration ? Math.round(hkm * STRAIGHT_KM_TO_MIN) : hkm;
-      const distLabel = rankByDuration
-        ? `~${Math.round(hkm * STRAIGHT_KM_TO_MIN)}min GPS est (load ${workload})`
-        : `${hkm}km GPS (load ${workload})`;
-      const etaMin = Math.round(hkm * STRAIGHT_KM_TO_MIN);
-      return { d, sortDist, etaMin, priority, label: null, gpsKm: hkm, idleBand: idleBand(tiebreakTs, nowMin), workload, tiebreakTs, jobsDone, name, distLabel };
+      // No route reference → only the straight line from the phase-1 point.
+      const sortDist = Math.round(smartRideMins(hkm * ROAD_PER_STRAIGHT_KM));
+      const distLabel = `${hkm}km GPS ≈ ${sortDist}min (load ${workload})`;
+      return { d, sortDist, etaMin: sortDist, priority, label: null, gpsKm: hkm, idleBand: idleBand(tiebreakTs, nowMin), workload, tiebreakTs, jobsDone, name, distLabel };
     }
     const entries = refPts.map(() => flatRoads[ptCursor++] ?? null);
     const roads = entries.map((e) => e?.distance_km ?? null);
-    const mins  = entries.map((e) => e?.eta_mins ?? null);
     const straights = refPts.map(
       (p) => Math.round(haversineKm(p.lat, p.lon, pickupPt.lat, pickupPt.lon) * 10) / 10
     );
-    // Per-point effective cost in the ranking unit (mins or km): Goong value first,
-    // haversine-derived fallback second. bestIdx = closest reference point.
-    const effPerPoint = refPts.map((_, i) =>
-      rankByDuration
-        ? (mins[i] ?? Math.round(straights[i] * STRAIGHT_KM_TO_MIN))
-        : (roads[i] ?? straights[i])
-    );
-    const bestIdx = effPerPoint.reduce((bi, e, i) => (e < effPerPoint[bi] ? i : bi), 0);
-    const roadKm = roads[bestIdx];
-    const roadMin = mins[bestIdx];
-    const refHkm = straights[bestIdx];
-    const sortDist = effPerPoint[bestIdx];
+    // Road km per reference point; a point the providers could not answer is its
+    // straight line as road km. bestIdx = the nearer point.
+    const kmPerPoint = refPts.map((_, i) => roads[i] ?? straights[i] * ROAD_PER_STRAIGHT_KM);
+    const bestIdx = kmPerPoint.reduce((bi, k, i) => (k < kmPerPoint[bi] ? i : bi), 0);
+    const rideMin = smartRideMins(kmPerPoint[bestIdx]);
+    // Only the primary anchor can be a stop still being ridden to; the alt point
+    // ("via prev") is a stop already completed.
+    const owed = bestIdx === 0 ? owedMinsBeforeAnchor(ref.label, fixToRefKm, straights[0]) : 0;
+    const sortDist = Math.round(rideMin + owed);
     const refName  = ref.customerName ? `@${ref.customerName} ` : "";
     const minTag   = refPts.length > 1 ? (bestIdx === 1 ? "via prev " : "via next ") : "";
-    const distLabel = rankByDuration
-      ? (roadMin != null
-          ? `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${roadMin}min road (${roadKm}km) (load ${workload})`
-          : `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ~${Math.round(refHkm * STRAIGHT_KM_TO_MIN)}min est (${refHkm}km straight) (load ${workload})`)
-      : (roadKm != null
-          ? `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${roadKm}km road (load ${workload})`
-          : `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${refHkm}km straight (load ${workload})`);
-    const etaMin = roadMin ?? Math.round(refHkm * STRAIGHT_KM_TO_MIN);
-    return { d, sortDist, etaMin, priority, label: ref.label, gpsKm: hkm, idleBand: idleBand(tiebreakTs, nowMin), workload, tiebreakTs, jobsDone, name, distLabel };
+    const kmTag    = roads[bestIdx] != null ? `${roads[bestIdx]}km road` : `${straights[bestIdx]}km straight`;
+    const owedTag  = owed > 0
+      ? ` + ${Math.round(owed)}min ${ref.label === "Arrived" ? "xong điểm hiện tại" : "tới & xong điểm đang đi"}` : "";
+    const distLabel = `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${kmTag} ≈ ${Math.round(rideMin)}min${owedTag} = ${sortDist}min (load ${workload})`;
+    return { d, sortDist, etaMin: sortDist, priority, label: ref.label, gpsKm: hkm, idleBand: idleBand(tiebreakTs, nowMin), workload, tiebreakTs, jobsDone, name, distLabel };
   });
   withGoong.sort(rankingComparator);
   return withGoong;

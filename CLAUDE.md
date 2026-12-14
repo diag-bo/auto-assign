@@ -680,6 +680,18 @@ These are the things most likely to burn a future agent working on this codebase
     shift's `revision` / `synced_at` now mean "last changed by the sync".
     `scripts/pay-period.test.mjs`, `dashboard/scripts/driver-shifts.test.sql`.
 
+14. **Smart ranking scores MINUTES from our own rides, never the map providers'.**
+    `scoreSmartCandidates` = `smartRideMins(road km anchor → pickup)` (curve from
+    tat_legs, `SMART_RIDE_CURVE`) + `owedMinsBeforeAnchor` (an "En Route" driver still
+    rides to the stop they are anchored on, straight line from a fresh fix × 1.25, plus
+    2 min for the stop; "Arrived" owes the stop). Provider `eta_mins` disagree up to 3×
+    between VietMap and Goong and are cached forever: on 2026-12-14 CARDIO → DYM sat in
+    the cache at 12 min (fresh Goong: 23) and a driver still riding to CARDIO beat two
+    drivers at D001. `SMART_RANK_BY_DURATION` is no longer read. A GPS fix counts as live
+    only if under 30 min old (`hasFreshFix`, `position_ts` from the RPC list); an older
+    one is the last-resort anchor after the last stop and start_location.
+    `scripts/smart-score.test.mts`.
+
 See `docs/business-rules.md` for deeper detail, `docs/cartrack-api.md` for API reference,
 `docs/driver-tat.md` for the TAT module, and `docs/driver-pay.md` for part-time pay.
 
