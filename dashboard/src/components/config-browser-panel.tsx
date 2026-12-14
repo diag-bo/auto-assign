@@ -410,7 +410,7 @@ function ReplaceDriverPanel({
   fromOptions: readonly string[];
   /** handoff = a full-time driver's rules went to another full-time driver: the
    *  parent offers to move the Lịch ca năm week too. */
-  onDone: (handoff?: { from: string; to: string; toId: string }) => void;
+  onDone: (handoff?: { from: string; to: string; toId: string; fromId?: string }) => void;
   onClose: () => void;
 }) {
   const [from, setFrom] = useState("");
@@ -479,7 +479,7 @@ function ReplaceDriverPanel({
       } else {
         toast.error(`Không thay được dòng nào. ${skipped[0]?.pickup}: ${skipped[0]?.reason}`);
       }
-      onDone(done > 0 && toId && isFtHandoff(from, to) ? { from, to, toId } : undefined);
+      onDone(done > 0 && toId && isFtHandoff(from, to) ? { from, to, toId, fromId } : undefined);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -719,7 +719,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
   const pinProfile = () => setProfileHover(p => p ? { ...p, pinned: true } : p);
   const [replacing, setReplacing] = useState(false);
   /** After an FT→FT "Thay tài xế": offer to move the Lịch ca năm week too. */
-  const [shiftHandoff, setShiftHandoff] = useState<{ from: string; to: string; toId: string } | null>(null);
+  const [shiftHandoff, setShiftHandoff] = useState<{ from: string; to: string; toId: string; fromId?: string } | null>(null);
   const loadedRef = useRef<string | null>(null);
   const filterId = useId();
 
@@ -1208,7 +1208,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
           />
         )}
         {shiftHandoff && (
-          <ShiftHandoffPrompt fromLabel={shiftHandoff.from} toLabel={shiftHandoff.to} toDriverId={shiftHandoff.toId} onClose={() => setShiftHandoff(null)} />
+          <ShiftHandoffPrompt fromLabel={shiftHandoff.from} toLabel={shiftHandoff.to} fromDriverId={shiftHandoff.fromId || undefined} toDriverId={shiftHandoff.toId} onClose={() => setShiftHandoff(null)} />
         )}
 
         {selectedRows.length > 0 && (

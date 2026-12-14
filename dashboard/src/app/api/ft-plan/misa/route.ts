@@ -22,8 +22,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
-import { comparePlan, monthBounds, misaWorkbook } from "@/lib/ft-plan";
-import { holidayDates, loadPlans } from "@/lib/ft-plan-store";
+import { clearedCodes, comparePlan, monthBounds, misaWorkbook } from "@/lib/ft-plan";
+import { activeFtCodes, holidayDates, loadPlansFor } from "@/lib/ft-plan-store";
+import { shiftDrivers } from "@/lib/driver-shifts";
 import { pushMisaShiftPlan } from "@/lib/misa-native";
 import { checkApproverCode, lockApprove, unlockApprove } from "@/lib/approve-code";
 import { adminName } from "@/lib/admin-session";
@@ -48,7 +49,9 @@ const nextMonth = (m: string) => {
 
 type MonthResult = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: unknown; code: unknown; message: string }[]; imported: boolean; import_error: string | null;
-  conflicts: unknown[]; findings: unknown[] | null; skipped?: string };
+  conflicts: unknown[]; findings: unknown[] | null; skipped?: string;
+  /** Left out: planned drivers with no MISA code yet. Sent blank: ended plans being cleared. */
+  no_code: string[]; cleared: string[] };
 
 export async function POST(req: NextRequest) {
   if (!supabaseConfigured()) return fail("Supabase chưa cấu hình", 503);
@@ -63,14 +66,16 @@ export async function POST(req: NextRequest) {
   const apply = body?.apply === true;
   const skipFirst = apply && body?.skip_conflicts === true;
 
-  const [plans, holidays] = await Promise.all([loadPlans(), holidayDates()]);
+  const [drivers, holidays] = await Promise.all([shiftDrivers(), holidayDates()]);
+  const plans = await loadPlansFor(drivers);
+  const active = activeFtCodes(drivers);
   const files = months.map((month) => {
     const { from, to } = monthBounds(month);
-    const { wb, captions, rows, fileName } = misaWorkbook(plans, holidays, from, to);
-    return { month, from, to, captions, rows, fileName, bytes: new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" })) };
+    const { wb, captions, rows, noCode, fileName } = misaWorkbook(plans, holidays, from, to, clearedCodes(plans, from, active));
+    return { month, from, to, captions, rows, noCode, fileName, bytes: new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" })) };
   });
   const empty = files.find((f) => !f.rows.length);
-  if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào trong lịch năm`, 400);
+  if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào${empty.noCode.length ? " có mã MISA" : ""} trong lịch năm`, 400);
 
   if (apply) {
     const code = await checkApproverCode(String(body?.code ?? "").trim());
@@ -82,8 +87,9 @@ export async function POST(req: NextRequest) {
   const results: MonthResult[] = [];
   try {
     for (const [i, f] of files.entries()) {
+      const extra = { no_code: f.noCode, cleared: f.rows.filter((r) => r.cleared).map((r) => r.name) };
       const notSent = (why: string): MonthResult => ({ month: f.month, drivers: f.rows.length, total: null, valid: null, invalid: null,
-        errors: [], imported: false, import_error: null, conflicts: [], findings: null, skipped: why });
+        errors: [], imported: false, import_error: null, conflicts: [], findings: null, skipped: why, ...extra });
       // A push stops at the first month MISA did not take: the person decides on it before the next.
       if (apply && results.some((r) => !r.imported)) { results.push(notSent("Chưa đẩy — tháng trước chưa xong")); continue; }
       if (Date.now() - started > START_BUDGET_MS) { results.push(notSent("Chưa làm — hết thời gian, bấm lại cho tháng này")); continue; }
@@ -109,7 +115,7 @@ export async function POST(req: NextRequest) {
         .slice(0, 50).map((r) => ({ row: r.RowIndex ?? null, code: r.EmployeeCode ?? null, message: String(r.ErrorMessage ?? r.Message ?? JSON.stringify(r).slice(0, 200)) }));
       results.push({ month: f.month, drivers: f.rows.length, total: out.check?.Total ?? null, valid: out.check?.Success ?? null,
         invalid: out.check?.Error ?? null, errors, imported: out.imported, import_error: out.error ?? null,
-        conflicts: out.conflicts ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()) : null });
+        conflicts: out.conflicts ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()) : null, ...extra });
     }
     return NextResponse.json({ months: results });
   } catch (e) {

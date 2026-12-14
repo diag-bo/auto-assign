@@ -1,15 +1,43 @@
 /** Lịch ca năm: Supabase reads/writes. SERVER ONLY. Rules live in ft-plan.ts. */
-import { sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
+import { sbPatch, sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { loadHolidays } from "./holidays";
 import { shiftDrivers } from "./driver-shifts";
 import { employmentOf } from "./driver-label";
 import { UUID } from "./master-reconcile";
-import { cleanWeek, comparePlan, weekError, type FtDay, type FtFinding, type FtPlan, type MisaDay } from "./ft-plan";
+import { cleanWeek, comparePlan, hasMisaCode, weekError, type FtDay, type FtFinding, type FtPlan, type MisaDay } from "./ft-plan";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PLAN_COLS = "id,driver_id,employee_code,full_name,unit,position,labor_type,days,active_from,active_to,note,revision,updated_at,updated_by";
 
 export const loadPlans = () => sbSelectAll<FtPlan>("ft_shift_plans", `select=${PLAN_COLS}&active=eq.true`, "employee_code.asc,active_from.asc");
+type Drivers = Awaited<ReturnType<typeof shiftDrivers>>;
+/**
+ * A plan made for a driver who had no MISA code yet sits under `driver:<uuid>`.
+ * Once the master sync has read a real code off their Cartrack name, move the plan
+ * onto it, so the next change, the MISA file and the check all see one person.
+ * One PATCH, only when such a plan meets its code; otherwise nothing is written.
+ */
+export async function rekeyPlans(plans: FtPlan[], drivers: Drivers): Promise<FtPlan[]> {
+  const codeOf = new Map(drivers.filter((d) => d.active && hasMisaCode(d.employee_code)).map((d) => [d.driver_id, d.employee_code]));
+  const taken = new Set(plans.map((p) => p.employee_code));
+  const moves = new Map<string, string>();
+  for (const p of plans) {
+    const code = p.driver_id ? codeOf.get(p.driver_id) : undefined;
+    if (hasMisaCode(p.employee_code) || !code || taken.has(code)) continue;
+    moves.set(p.employee_code, code);
+  }
+  for (const [old, code] of moves) {
+    try { await sbPatch("ft_shift_plans", `employee_code=eq.${encodeURIComponent(old)}&active=eq.true`, { employee_code: code }); }
+    catch (e) { console.error(`[ft-plan] rekey ${old} → ${code} failed:`, e); moves.delete(old); }
+  }
+  return moves.size ? plans.map((p) => (moves.has(p.employee_code) ? { ...p, employee_code: moves.get(p.employee_code)! } : p)) : plans;
+}
+/** Plans with placeholder codes re-keyed (rekeyPlans). */
+export const loadPlansFor = async (drivers: Drivers) => rekeyPlans(await loadPlans(), drivers);
+/** Codes of active full-time drivers. */
+export const activeFtCodes = (drivers: Drivers) =>
+  new Set(drivers.filter((d) => d.active && employmentOf(d.name) === "full-time").map((d) => d.employee_code));
+
 export const holidayDates = async () => new Set((await loadHolidays(true)).map((h) => h.holiday_date));
 
 /** [id, revision] of a person's active versions — what ft_plan_write checks. */
@@ -74,13 +102,14 @@ export async function checkRange(): Promise<{ from: string; to: string }> {
 /** Plan vs what MISA returned, over the sync's pay periods. Supabase only. */
 export async function comparePlanWithMisa(): Promise<{ from: string; to: string; findings: FtFinding[] }> {
   const { from, to } = await checkRange();
-  const [plans, holidays, drivers, misa] = await Promise.all([
+  const [rawPlans, holidays, drivers, misa] = await Promise.all([
     loadPlans(), holidayDates(), shiftDrivers(),
     sbSelectAll<MisaDay>("driver_shifts",
       `select=employee_code,full_name,shift_date,slot,day_type,start_time,end_time&source=eq.MISA&employee_code=like.DC*&shift_date=gte.${from}&shift_date=lte.${to}`,
       "employee_code.asc,shift_date.asc,slot.asc"),
   ]);
-  const ftCodes = new Set(drivers.filter((d) => d.active && employmentOf(d.name) === "full-time").map((d) => d.employee_code));
+  const plans = await rekeyPlans(rawPlans, drivers);
+  const ftCodes = activeFtCodes(drivers);
   return { from, to, findings: comparePlan(plans, misa, holidays, from, to, ftCodes) };
 }
 

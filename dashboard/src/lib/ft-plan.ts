@@ -24,10 +24,21 @@ export type MisaDay = { employee_code: string; full_name: string; shift_date: st
 export type FtFinding = {
   employee_code: string; full_name: string;
   /** missing = plan has a shift, MISA none; extra = MISA has one, plan none;
-   *  hours = both, different times; not_in_plan / not_in_misa = the whole person. */
-  kind: "missing" | "extra" | "hours" | "not_in_plan" | "not_in_misa";
+   *  hours = both, different times; not_in_plan / not_in_misa = the whole person;
+   *  no_code = planned under a driver with no MISA staff code yet (hasMisaCode). */
+  kind: "missing" | "extra" | "hours" | "not_in_plan" | "not_in_misa" | "no_code";
   date: string | null; plan: string; misa: string;
 };
+
+/**
+ * A staff code MISA knows ("DC101676"). A driver whose Cartrack name carries no
+ * numbered code yet — a new hire named "F - P - DCBU …" — is planned under
+ * `driver:<uuid>` (shiftDrivers' fallback). MISA's import knows nobody by that, so
+ * such a row is never sent (it failed the whole month's check: Y Quý → Nguyễn Quý
+ * Bình, 2026-12-14); the plan is re-keyed onto the real code once the master sync
+ * reads one from the Cartrack name (rekeyPlans in ft-plan-store.ts).
+ */
+export const hasMisaCode = (code: string) => /^DC\d+$/.test(code);
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const WEEKDAY_SHORT = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
@@ -70,6 +81,45 @@ export function plannedDay(versions: FtPlan[], date: string, holidays: Set<strin
   const p = planOn(versions, date);
   if (!p) return undefined; // no plan at all
   return holidays.has(date) ? null : p.days[dow(date)] ?? null;
+}
+
+/** The last day of a person's plan when every version has ended, else null. */
+export function planEnd(versions: FtPlan[]): string | null {
+  let end: string | null = null;
+  for (const v of versions) {
+    if (!v.active_to) return null;
+    if (!end || v.active_to > end) end = v.active_to;
+  }
+  return end;
+}
+/** plannedDay, except that after a plan has ENDED (Giao ca, Ngừng) the day is "no
+ *  shift" rather than "no plan": a shift MISA still holds then is a difference. */
+function dayAfterEnd(versions: FtPlan[], date: string, holidays: Set<string>, end: string | null): FtDay | undefined {
+  const d = plannedDay(versions, date, holidays);
+  return d === undefined && end && date > end ? null : d;
+}
+
+/**
+ * People whose plan ENDED and whose MISA shifts may still stand after it: the end
+ * was recorded (or falls) within 7 months of `from` — a push reaches at most 6
+ * months ahead, so nothing older can still be sitting in MISA from us — and they
+ * are still an active driver (`activeCodes`; someone who left is closed in MISA,
+ * and a row for them could make MISA refuse the whole month). They go to MISA as
+ * blank rows, which CLEARS those days.
+ */
+export function clearedCodes(plans: FtPlan[], from: string, activeCodes: Set<string>): Set<string> {
+  const byPerson = new Map<string, FtPlan[]>();
+  for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
+  const d = new Date(`${from}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 7);
+  const since = d.toISOString().slice(0, 10);
+  const out = new Set<string>();
+  for (const [code, versions] of byPerson) {
+    const end = planEnd(versions);
+    if (!end || end >= from || !hasMisaCode(code) || !activeCodes.has(code)) continue;
+    const recorded = versions.map((v) => (v.updated_at ?? "").slice(0, 10)).reduce((a, b) => (b > a ? b : a), end);
+    if (recorded >= since) out.add(code);
+  }
+  return out;
 }
 
 export const fmtDay = (d: FtDay | undefined) => (d ? `${d.start}–${d.end}` : d === null ? "Nghỉ" : "—");
@@ -134,11 +184,17 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
   const out: FtFinding[] = [];
   for (const [code, versions] of byPerson) {
     const name = versions[versions.length - 1].full_name;
+    if (!hasMisaCode(code)) {
+      if ([...eachDay(from, to)].some((d) => plannedDay(versions, d, holidays) !== undefined))
+        out.push({ employee_code: code, full_name: name, kind: "no_code", date: null, plan: "", misa: "" });
+      continue;
+    }
+    const end = planEnd(versions);
     let planned = false, seen = false;
     for (const date of eachDay(from, to)) {
-      const want = plannedDay(versions, date, holidays);
+      const want = dayAfterEnd(versions, date, holidays, end);
       if (want === undefined) continue;
-      planned = true;
+      if (!end || date <= end) planned = true;
       const got = misaDay.get(`${code}|${date}`);
       if (got) seen = true;
       if (holidays.has(date) || got?.day_type === "holiday") continue;
@@ -159,22 +215,30 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
 export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
   missing: "MISA thiếu ca", extra: "MISA có ca, lịch năm nghỉ", hours: "Khác giờ",
   not_in_plan: "Có ca trong MISA, chưa có trong lịch năm", not_in_misa: "Không có ca trong MISA",
+  no_code: "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Thêm mã vào tên Cartrack; lịch tự nối khi có mã",
 };
 
 /** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a
- *  plan on any of those days, ordered by staff code; holidays blank. */
-export function misaExportRows(plans: FtPlan[], from: string, to: string, holidays: Set<string>) {
+ *  plan on any of those days, ordered by staff code; holidays blank. A person in
+ *  `clear` (clearedCodes) gets a row too, blank after their plan ended. A person
+ *  with no MISA code is left out and named in `noCode`. */
+export function misaExportRows(plans: FtPlan[], from: string, to: string, holidays: Set<string>, clear: Set<string> = new Set()) {
   const byPerson = new Map<string, FtPlan[]>();
   for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
   const dates = [...eachDay(from, to)];
-  const rows: { code: string; name: string; unit: string; position: string; labor_type: string; cells: string[] }[] = [];
+  const rows: { code: string; name: string; unit: string; position: string; labor_type: string; cells: string[]; cleared: boolean }[] = [];
+  const noCode: string[] = [];
   for (const [code, versions] of byPerson) {
-    const days = dates.map((d) => plannedDay(versions, d, holidays));
+    const cleared = clear.has(code);
+    const end = cleared ? planEnd(versions) : null;
+    const days = dates.map((d) => dayAfterEnd(versions, d, holidays, end));
     if (days.every((d) => d === undefined)) continue;
+    if (!hasMisaCode(code)) { noCode.push(versions[versions.length - 1].full_name); continue; }
     const latest = [...versions].sort((a, b) => a.active_from.localeCompare(b.active_from)).filter((v) => v.active_from <= to).pop() ?? versions[0];
-    rows.push({ code, name: latest.full_name, unit: latest.unit, position: latest.position, labor_type: latest.labor_type, cells: days.map(misaCode) });
+    rows.push({ code, name: latest.full_name, unit: latest.unit, position: latest.position, labor_type: latest.labor_type, cells: days.map(misaCode),
+      cleared: cleared && !days.some(Boolean) });
   }
-  return { dates, rows: rows.sort((a, b) => a.code.localeCompare(b.code)) };
+  return { dates, rows: rows.sort((a, b) => a.code.localeCompare(b.code)), noCode: noCode.sort((a, b) => a.localeCompare(b, "vi")) };
 }
 
 export const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
@@ -184,8 +248,8 @@ export const monthBounds = (month: string) => ({ from: `${month}-01`,
 /** MISA's "Bảng phân ca tổng hợp" for [from, to], laid out like the file MISA
  *  exports: header on row 5, staff code in column B, dates from column G. The
  *  MISA push (/api/ft-plan/misa) maps exactly these positions. */
-export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: string, to: string) {
-  const { dates, rows } = misaExportRows(plans, from, to, holidays);
+export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: string, to: string, clear: Set<string> = new Set()) {
+  const { dates, rows, noCode } = misaExportRows(plans, from, to, holidays, clear);
   const captions = dates.map(dmy);
   const head = ["STT", "Mã nhân viên", "Họ và tên", "Đơn vị công tác", "Vị trí công việc", "Tính chất lao động", ...captions];
   const aoa = [[], ["BẢNG PHÂN CA TỔNG HỢP"], [`Tất cả đơn vị - Từ ${dmy(from)} đến ${dmy(to)}`], [], head,
@@ -196,5 +260,5 @@ export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: strin
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Bảng phân ca tổng hợp");
   const f = (d: string) => `${d.slice(8, 10)}_${d.slice(5, 7)}_${d.slice(0, 4)}`;
-  return { wb, captions, rows, fileName: `Bảng phân ca tổng hợp_Tất cả đơn vị_${f(from)}-${f(to)}.xlsx` };
+  return { wb, captions, rows, noCode, fileName: `Bảng phân ca tổng hợp_Tất cả đơn vị_${f(from)}-${f(to)}.xlsx` };
 }

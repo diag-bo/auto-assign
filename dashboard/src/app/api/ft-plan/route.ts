@@ -14,18 +14,19 @@ import { loadHolidays } from "@/lib/holidays";
 import { shiftDrivers } from "@/lib/driver-shifts";
 import { employmentOf } from "@/lib/driver-label";
 import { adminName } from "@/lib/admin-session";
-import { comparePlanWithMisa, loadPlans, writePlan } from "@/lib/ft-plan-store";
+import { comparePlanWithMisa, loadPlans, rekeyPlans, writePlan } from "@/lib/ft-plan-store";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
 
 export async function GET(req: NextRequest) {
   try {
-    const [plans, drivers, holidays, check, live] = await Promise.all([
+    const [rawPlans, drivers, holidays, check, live] = await Promise.all([
       loadPlans(), shiftDrivers(), loadHolidays(true),
       sbSelect<{ checked_at: string; range_from: string; range_to: string; findings: unknown[] }>("ft_plan_check", "select=checked_at,range_from,range_to,findings&id=eq.1"),
       req.nextUrl.searchParams.get("compare") === "1" ? comparePlanWithMisa() : Promise.resolve(null),
     ]);
+    const plans = await rekeyPlans(rawPlans, drivers);
     return NextResponse.json({
       plans,
       drivers: drivers.filter((d) => d.active && employmentOf(d.name) === "full-time")

@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/ft-plan.test.mts
  */
 import assert from "node:assert/strict";
-import { comparePlan, groupByWeek, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
+import { clearedCodes, comparePlan, groupByWeek, hasMisaCode, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
 
 const w = (s: string, e: string): FtDay => ({ start: s, end: e });
 const monSat = (s: string, e: string): FtDay[] => [null, w(s, e), w(s, e), w(s, e), w(s, e), w(s, e), w(s, e)];
@@ -69,6 +69,33 @@ assert.deepEqual(kinds, [
   "DC1:extra:2027-01-03", "DC1:hours:2027-01-05", "DC1:missing:2027-01-06",
   "DC2:not_in_misa:", "DC9:not_in_plan:",
 ].sort());
+
+// A driver with no MISA code yet (a new hire, "F - P - DCBU …") is planned under
+// driver:<uuid>: never in the MISA file (it failed the whole month), named instead,
+// and reported once as no_code rather than "Không có ca trong MISA".
+const nb = { ...plan("driver:fe089052-5f1d-49cb-b16b-d76f80d24f60", monSat("07:00", "20:00"), "2026-12-15", null, 7), full_name: "Nguyễn Quý Bình" };
+assert.equal(hasMisaCode(nb.employee_code), false);
+assert.equal(hasMisaCode("DC101676"), true);
+const exNb = misaExportRows([a1, nb], "2027-01-01", "2027-01-31", hol);
+assert.deepEqual(exNb.rows.map((r) => r.code), ["DC1"]);
+assert.deepEqual(exNb.noCode, ["Nguyễn Quý Bình"]);
+assert.deepEqual(comparePlan([nb], [], hol, "2027-01-01", "2027-01-06", new Set()).map((x) => x.kind), ["no_code"]);
+
+// Giao ca: Y Quý's plan ended 14/12, recorded that day. MISA still holds his
+// pushed January → the check reports it, and January's file CLEARS him (a blank
+// row) while he is still an active driver. Someone who left is not sent.
+const yq = { ...plan("DC101676", monSat("07:00", "20:00"), "2026-12-01", "2026-12-14", 8), updated_at: "2026-12-14T09:13:15Z" };
+const cl = clearedCodes([yq], "2027-01-01", new Set(["DC101676"]));
+assert.deepEqual([...cl], ["DC101676"]);
+assert.equal(clearedCodes([yq], "2027-01-01", new Set()).size, 0);       // not active any more
+assert.equal(clearedCodes([yq], "2027-08-01", new Set(["DC101676"])).size, 0); // > 7 months on: nothing of ours left there
+const exYq = misaExportRows([yq], "2027-01-01", "2027-01-31", hol, cl);
+assert.equal(exYq.rows.length, 1);
+assert.ok(exYq.rows[0].cleared && exYq.rows[0].cells.every((c) => c === ""));
+assert.equal(misaExportRows([yq], "2027-01-01", "2027-01-31", hol).rows.length, 0); // without `clear`: as before
+const fYq = comparePlan([yq], [m("DC101676", "2026-12-15", "working", "07:00", "20:00"), m("DC101676", "2026-12-12", "working", "07:00", "20:00")],
+  hol, "2026-12-12", "2026-12-15", new Set(["DC101676"]));
+assert.deepEqual(fYq.map((x) => `${x.kind}:${x.date}`), ["extra:2026-12-15"]);
 
 // The sync's PT pattern expansion: a Ngày lễ is a holiday row, never a pattern shift.
 const { expandPtPatterns } = await import("../../misa-fetcher/lib/sheet-read.mjs");
