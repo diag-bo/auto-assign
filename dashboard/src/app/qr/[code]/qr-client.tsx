@@ -78,6 +78,8 @@ function isKqvt(job: { labels?: string[] }): boolean {
 // Shortest gap between two visibility refreshes. The day copy behind the list is
 // republished every ~3 min, so a refresh sooner than this mostly returns what is on screen.
 const MIN_REFRESH_MS = 60_000;
+/** The list's age stamp turns amber past this. */
+const LIST_STALE_MS = 5 * 60_000;
 
 // Photo gallery: how far back "arrived recently" reaches. 40 minutes by default.
 const GALLERY_WINDOWS = [
@@ -1413,18 +1415,36 @@ export default function QrPage() {
   // On open, and whenever the date or the branch's bookings change.
   useEffect(() => { loadJobs(); }, [loadJobs]);
 
-  // Refresh when the branch comes BACK to the tab, not on a timer — staff flip between
+  // Refresh when the branch comes BACK to the page, not on a timer — staff flip between
   // Zalo and this page constantly, and a timer kept every open tab polling all day.
+  // "Back" is the tab showing again (phones, tab switches) OR the window taking focus: on
+  // a branch PC the page stays visible behind other windows, so visibilitychange never
+  // fires and a list opened at 07:05 was still on screen at 12:33 (D002, 2026-12-14).
   useEffect(() => {
     if (date !== todayVN()) return;
-    const onVisible = () => {
+    const onBack = () => {
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastLoadRef.current < MIN_REFRESH_MS) return;
       loadJobs();
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => {
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+    };
   }, [date, loadJobs]);
+
+  // A local clock for the list's age stamp, so an old list turns amber while the page
+  // sits open. It moves only the clock (no request) and stops while the tab is hidden.
+  const [clockNow, setClockNow] = useState(0);
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") setClockNow(Date.now()); };
+    tick();
+    const t = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, []);
 
   /** One booking request for this branch's route — shared by "Đề Nghị Giao Mẫu" and
    *  "book and send by Grab". */
@@ -1827,7 +1847,19 @@ export default function QrPage() {
         )}
         <div className="min-w-0">
         <div className="flex items-center justify-between gap-2 mb-2">
-          <h2 className="text-[15px] font-bold text-slate-800">Chuyến của chi nhánh</h2>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold text-slate-800">Chuyến của chi nhánh</h2>
+            {/* How old the list is, always: a list that never refreshed looked current. */}
+            {isToday && loadedAt > 0 && (() => {
+              const stale = clockNow - loadedAt > LIST_STALE_MS;
+              return (
+                <p className={`mt-0.5 flex items-center gap-1 text-[11px] tabular-nums ${stale && !loading ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+                  <Clock aria-hidden className="h-3 w-3 shrink-0" />
+                  {loading ? "Đang cập nhật…" : `Danh sách lúc ${vnClock(loadedAt)}${stale ? " · bấm ⟳ để tải mới" : ""}`}
+                </p>
+              );
+            })()}
+          </div>
             <span className="flex items-center gap-2">
             {/* Reloads from the shared day copy (republished every ~3 min) — it never forces a
                 rebuild of the day, which is what made the old "Làm mới" expensive. */}

@@ -27,7 +27,7 @@
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink, Camera, ImageOff } from "lucide-react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink, Camera, ImageOff, CameraOff } from "lucide-react";
 import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
@@ -67,6 +67,8 @@ interface DayReport {
   people: Person[];
   /** Absent from a server that predates Báo kẹt xe. */
   traffic?: Traffic[];
+  /** Taps never followed by a screenshot: not reports, only counted. */
+  traffic_unsent?: number;
   error?: string;
 }
 
@@ -223,7 +225,7 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
           <th className="font-semibold px-2 py-1.5 text-right">Giờ</th>
           <th className="font-semibold px-2 py-1.5 text-right">Km</th>
           <th className="font-semibold px-2 py-1.5 text-right" title="Thời gian được chấm: từ lúc rời điểm trước (hoặc lúc chuyến kế tiếp có, nếu muộn hơn) đến lúc tới">Thực tế</th>
-          <th className="font-semibold px-2 py-1.5 text-right" title="Số cao hơn giữa quy tắc km (km làm tròn lên × 4 phút) và thời gian bản đồ ước tính, cộng thêm 10 phút">Mục tiêu</th>
+          <th className="font-semibold px-2 py-1.5 text-right" title="Số cao hơn giữa quy tắc km (km làm tròn lên × 4 phút) và thời gian bản đồ ước tính, cộng thêm 4 phút">Mục tiêu</th>
           <th className="font-semibold px-2 py-1.5 text-right">Kết quả</th>
         </tr>
       </thead>
@@ -252,7 +254,7 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
               )}
             </td>
             <td className="px-2 py-1.5 text-right text-slate-600 whitespace-nowrap"
-                title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 10'`}>
+                title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 4'`}>
               {l.benchmark_mins == null ? "—" : `${l.benchmark_mins}'`}
             </td>
             <td className="px-2 py-1.5 text-right whitespace-nowrap">
@@ -321,7 +323,7 @@ function Shot({ url, n, score }: { url: string; n: number; score?: JamScore | nu
 const pt = (lat: number | null, lon: number | null, label: string) => (lat != null && lon != null ? { lat, lon, label } : null);
 
 /** Hiệu suất → Theo ngày → "Báo kẹt xe": every report of the day against its leg. */
-function TrafficSection({ rows }: { rows: Traffic[] }) {
+function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
   const [open, setOpen] = useState<number | null>(null);
   const late = rows.filter((r) => r.leg?.on_time === false).length;
   return (
@@ -330,6 +332,11 @@ function TrafficSection({ rows }: { rows: Traffic[] }) {
         <TrafficCone className="size-3.5 text-amber-500" aria-hidden="true" />
         Báo kẹt xe
         <span className="font-normal text-slate-500">· {rows.length} lần báo{rows.length ? ` · ${late} trên chặng trễ` : ""}</span>
+        {unsent > 0 && (
+          <span className="inline-flex items-center gap-1 font-normal text-slate-400" title="Tài xế bấm Báo kẹt xe nhưng không gửi ảnh Google Maps. Không tính là lần báo.">
+            <CameraOff className="size-3.5" aria-hidden="true" />{unsent} lượt bấm không gửi ảnh
+          </span>
+        )}
       </h3>
       {rows.length === 0 ? (
         <p className="px-3 py-2 text-xs text-slate-500">Không có tài xế nào báo kẹt xe trong ngày này.</p>
@@ -673,7 +680,7 @@ export function TatDailyPanel() {
               )}
             </Section>
 
-            {data.traffic && <TrafficSection rows={data.traffic} />}
+            {data.traffic && <TrafficSection rows={data.traffic} unsent={data.traffic_unsent ?? 0} />}
 
             <Section title="Số lượng chuyến giao nhận (đã hoàn thành)">
               <thead className={head}>

@@ -22,7 +22,7 @@
  * `big` is the stand-alone page (/cham-cong/ket-xe, pinned in Zalo).
  */
 import { useEffect, useState } from "react";
-import { TrafficCone, Loader2, CheckCircle2, AlertCircle, Smartphone, Pencil, Navigation, Camera, ImagePlus, Flag, CircleDot, Circle, ShieldAlert } from "lucide-react";
+import { TrafficCone, Loader2, CheckCircle2, AlertCircle, Smartphone, Pencil, Navigation, Camera, ImagePlus, Flag, CircleDot, Circle, ShieldAlert, CameraOff } from "lucide-react";
 import { shrink } from "@/components/correction-form";
 import { MAX_PHOTOS, MAX_PHOTOS_PER_UPLOAD } from "@/lib/traffic-report";
 import { scoreJam, worstLevel, type JamScore } from "@/lib/traffic-color";
@@ -187,12 +187,18 @@ export function TrafficReportButton({ big = false, onExpired }: { big?: boolean;
 
       {result && !error && (
         <div className={`rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 ${txt} text-gray-800 space-y-2.5`}>
-          <p className="flex items-center gap-1.5 font-semibold text-amber-800">
-            <CheckCircle2 size={16} className="shrink-0" />
-            Đã ghi kẹt xe lúc {result.first_at}
-            {result.taps > 1 ? ` · ${result.taps} lần` : ""}
-            {photos > 0 ? ` · ${photos} ảnh` : ""}
-          </p>
+          {/* No screenshot yet = not a report (user, 2026-12-14): say so until one is sent. */}
+          {photos > 0 ? (
+            <p className="flex items-center gap-1.5 font-semibold text-green-800">
+              <CheckCircle2 size={16} className="shrink-0" />
+              Đã báo kẹt xe lúc {result.first_at} · {photos} ảnh
+            </p>
+          ) : (
+            <p className="flex items-start gap-1.5 font-semibold text-red-700">
+              <CameraOff size={16} className="shrink-0 mt-0.5" />
+              <span>Chưa xong: cần gửi ảnh Google Maps (bước 3). Không có ảnh thì không tính là báo kẹt xe.</span>
+            </p>
+          )}
 
           {/* The route as we read it: where they were, where they are heading, what is after. */}
           <div className="rounded-md bg-white border border-amber-100 px-2.5 py-2">

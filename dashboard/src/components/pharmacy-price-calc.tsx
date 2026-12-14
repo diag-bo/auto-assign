@@ -23,19 +23,28 @@ const grouped = (s: string) => (s ? Number(s).toLocaleString("vi-VN") : "");
 
 const field = "h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm tabular-nums outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 
-/** The Nghị định 163 tiers, on hover or focus of the ⓘ (tap pins it on a phone). */
-function TierCard({ markup }: { markup: number | null }) {
+/** The Nghị định 163 tiers, on hover or focus of the ⓘ (tap pins it on a phone).
+ *  With `children` the price itself is the trigger, and `cost` (one unit's buying
+ *  price, VAT included) adds this price's own sum above the table. */
+export function TierCard({ markup, cost, children }: { markup: number | null; cost?: number; children?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const id = useId();
   return (
     <HoverCard.Root open={open || pinned} onOpenChange={(o) => { if (!pinned) setOpen(o); }} openDelay={120} closeDelay={120}>
       <HoverCard.Trigger asChild>
-        <button type="button" aria-label="Quy tắc thặng số, Nghị định 163/2025" aria-describedby={open || pinned ? id : undefined}
-          onClick={() => setPinned((p) => !p)}
-          className="inline-flex size-6 items-center justify-center rounded-full text-slate-500 outline-none hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-sky-500/40">
-          <Info aria-hidden="true" className="size-4" />
-        </button>
+        {children ? (
+          <button type="button" aria-describedby={open || pinned ? id : undefined} onClick={() => setPinned((p) => !p)}
+            className="cursor-help rounded underline decoration-slate-400 decoration-dotted underline-offset-4 outline-none hover:decoration-slate-700 focus-visible:ring-2 focus-visible:ring-sky-500/40">
+            {children}
+          </button>
+        ) : (
+          <button type="button" aria-label="Quy tắc thặng số, Nghị định 163/2025" aria-describedby={open || pinned ? id : undefined}
+            onClick={() => setPinned((p) => !p)}
+            className="inline-flex size-6 items-center justify-center rounded-full text-slate-500 outline-none hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-sky-500/40">
+            <Info aria-hidden="true" className="size-4" />
+          </button>
+        )}
       </HoverCard.Trigger>
       <HoverCard.Portal>
         <HoverCard.Content id={id} role="tooltip" side="bottom" align="start" sideOffset={6} collisionPadding={12}
@@ -43,6 +52,11 @@ function TierCard({ markup }: { markup: number | null }) {
           className="z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-lg bg-white p-3 text-xs text-slate-700 shadow-lg shadow-slate-900/15 outline outline-1 outline-slate-200">
           <p className="font-semibold text-slate-900">Thặng số bán lẻ tối đa, Nghị định 163/2025</p>
           <p className="mt-1">Giá bán ≤ giá mua 1 đơn vị đã gồm VAT × (1 + thặng số), làm tròn đến đồng, và không cao hơn giá kê khai trên DAV.</p>
+          {cost && markup != null ? (
+            <p className="mt-2 rounded bg-sky-50 px-2 py-1 font-medium tabular-nums text-sky-900">
+              {vnd(cost)} × (1 + {pct(markup)}) = {vnd(cost * (1 + markup))}
+            </p>
+          ) : null}
           <table className="mt-2 w-full text-left tabular-nums">
             <thead className="text-slate-500"><tr><th className="py-0.5 font-medium">Giá mua đã gồm VAT</th><th className="py-0.5 text-right font-medium">Thặng số</th><th className="py-0.5 text-right font-medium">Lãi sau VAT</th></tr></thead>
             <tbody>

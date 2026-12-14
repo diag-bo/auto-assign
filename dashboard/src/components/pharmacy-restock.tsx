@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { toast } from "sonner";
-import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Link2, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
+import { Building2, CalendarClock, History, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Link2, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
 import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, stockWarnings, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
@@ -227,22 +227,30 @@ export function PharmacyRestock() {
   };
 
   const setStockOut = async (lineId: number, stockOut: boolean) => {
-    try { await api("/api/pharmacy/orders", json("PATCH", { line_id: lineId, stock_out: stockOut })); await load(); }
+    try { await api("/api/pharmacy/orders", json("PATCH", { line_id: lineId, stock_out: stockOut })); await load(); refreshPast(); }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   };
 
   const setPo = async (o: OpenOrder, po: string) => {
     if (po.trim() === (o.po_number ?? "")) return;
-    try { await api("/api/pharmacy/orders", json("PATCH", { id: o.id, po_number: po })); toast.success(`Đã lưu PO ${o.supplier}`); await load(); }
+    try { await api("/api/pharmacy/orders", json("PATCH", { id: o.id, po_number: po })); toast.success(`Đã lưu PO ${o.supplier}`); await load(); refreshPast(); }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   };
+
+  // Every closed order, any age (user, 2026-12-14): read when the section opens.
+  const [past, setPast] = useState<OpenOrder[] | "loading" | null>(null);
+  const loadPast = useCallback(async () => {
+    try { setPast((await api<{ orders: OpenOrder[] }>("/api/pharmacy/orders")).orders); }
+    catch (e) { setPast(null); toast.error(e instanceof Error ? e.message : String(e)); }
+  }, []);
+  const refreshPast = () => { if (Array.isArray(past)) void loadPast(); };
 
   const closeOrder = async (o: OpenOrder, action: "received" | "cancelled") => {
     setBusy(`c:${o.id}`);
     try {
       await api("/api/pharmacy/orders", json("PATCH", { id: o.id, action }));
       toast.success(action === "received" ? `Đã nhận đơn ${o.supplier}` : `Đã huỷ đơn ${o.supplier}`);
-      await load();
+      await load(); refreshPast();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
   };
@@ -267,7 +275,6 @@ export function PharmacyRestock() {
   const staleStock = !data.stock_day || data.stock_day < today;
   const staleRx = !data.rx_until || data.rx_until < addDays(today, -2);
   const open = data.orders.filter((o) => o.status === "ordered");
-  const received = data.orders.filter((o) => o.status === "received");
 
   return (
     <div className="space-y-4">
@@ -513,14 +520,26 @@ export function PharmacyRestock() {
         </details>
       )}
 
-      {received.length > 0 && (
-        <details className="rounded-lg border border-slate-200 bg-white">
-          <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold"><PackageCheck aria-hidden="true" className="size-4 text-emerald-600" /> Đã nhận 14 ngày qua <span className="font-normal text-slate-500">({received.length})</span></summary>
-          <ul className="divide-y divide-slate-100 border-t border-slate-200">
-            {received.map((o) => <OrderItem key={`${o.id}:${o.po_number}`} o={o} busy={false} onClose={closeOrder} onPo={setPo} onStockOut={setStockOut} />)}
-          </ul>
-        </details>
-      )}
+      <details className="rounded-lg border border-slate-200 bg-white" onToggle={(e) => { if (e.currentTarget.open && past === null) { setPast("loading"); void loadPast(); } }}>
+        <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold">
+          <History aria-hidden="true" className="size-4 text-slate-500" /> Đơn đã đặt trước đây
+          {Array.isArray(past) && <span className="font-normal text-slate-500">({past.length})</span>}
+          <Hint text="Đơn đã nhận hoặc đã huỷ, mọi ngày, mới nhất trước. Mở từng đơn để xem các dòng; Excel tải lại phiếu của ngày đó." />
+        </summary>
+        {past === "loading" && <p className="flex items-center gap-2 border-t border-slate-200 px-3 py-2 text-sm text-slate-600"><Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
+        {Array.isArray(past) && past.length === 0 && <p className="border-t border-slate-200 px-3 py-2 text-sm text-slate-600">Chưa có đơn nào đã nhận hoặc đã huỷ.</p>}
+        {Array.isArray(past) && byDay(past).map(([d, list]) => (
+          <div key={d} className="border-t border-slate-200">
+            <div className="flex items-center gap-2 px-3 pt-2 text-xs font-medium text-slate-600">
+              Phiếu {day(d)}
+              <Button size="sm" variant="outline" className="h-7" onClick={() => void downloadSheet(d).catch((e) => toast.error(String(e instanceof Error ? e.message : e)))}><Download aria-hidden="true" /> Excel</Button>
+            </div>
+            <ul className="divide-y divide-slate-100">
+              {list.map((o) => <OrderItem key={`${o.id}:${o.po_number}`} o={o} busy={false} onClose={closeOrder} onPo={setPo} onStockOut={setStockOut} />)}
+            </ul>
+          </div>
+        ))}
+      </details>
     </div>
   );
 }
@@ -539,6 +558,8 @@ function OrderItem({ o, busy, onClose, onPo, onStockOut }: { o: OpenOrder; busy:
   return (
     <li className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
       <span className="font-medium">{o.supplier}</span>
+      {o.status === "received" && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 text-xs font-medium text-emerald-800"><PackageCheck aria-hidden="true" className="size-3.5" /> Đã nhận</span>}
+      {o.status === "cancelled" && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 text-xs font-medium text-slate-700"><X aria-hidden="true" className="size-3.5" /> Đã huỷ</span>}
       <span className="text-slate-500">đặt {day(o.ordered_on)}{o.received_on ? ` · nhận ${day(o.received_on)}` : ""} · {o.lines.length} dòng{o.created_by ? ` · ${o.created_by}` : ""}</span>
       <input className={`${input} w-32`} value={po} placeholder="Số PO" aria-label={`Số PO của đơn ${o.supplier}`} title="Số PO Procurement tạo cho đơn này (cột MÃ). Lưu khi nhấn Enter hoặc rời ô."
         onChange={(e) => setPo(e.target.value)} onBlur={() => onPo(o, po)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />

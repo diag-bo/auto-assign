@@ -32,7 +32,7 @@
  *   and the walk into a clinic are inside the same number. The ceil is on whole
  *   kilometres so a driver can check the target in their head: 7 km → 28 minutes.
  *   Every graded leg then gets a flat LEG_BUFFER_MINS on top (2026-12): 7 km →
- *   28 + 10 = 38 minutes.
+ *   28 + 4 = 32 minutes.
  */
 import { roadDistancesForPairs } from "./distance-cache";
 import { newFallbackState, type QuotaSignal } from "./distance";
@@ -65,7 +65,7 @@ export const MINS_PER_KM = 4;
  *  walk in, a lift. Lives in the benchmark, not in target_mins, so target_mins
  *  stays the bare km rule (location-jobs reuses it as an ETA) while the number a
  *  leg is graded and shown against already includes it. */
-export const LEG_BUFFER_MINS = 10;
+export const LEG_BUFFER_MINS = 4;
 
 /**
  * How far past its benchmark a leg runs before it is labelled a WAIT rather than a

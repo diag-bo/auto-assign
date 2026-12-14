@@ -191,3 +191,6 @@ export const STATUS_TEXT: Record<string, string> = { ordered: "", received: "ÄÃ
 export const minExpiry = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${Number(iso.slice(0, 4)) + 1}`;
 
 export const orderFileName = (iso: string) => `Order thuoc ${sheetDate(iso)}.xlsx`;
+
+/** An order with its lines, as /api/pharmacy/restock and /api/pharmacy/orders read it. */
+export const ORDER_SELECT = "id,vendor_id,supplier,status,ordered_on,received_on,created_by,po_number,lines:pharmacy_order_lines(id,drug_id,sku_code,product,boxes,per_box,box_word,quantity,unit_cost,line_status)";
