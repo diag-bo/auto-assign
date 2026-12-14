@@ -814,6 +814,10 @@ Already done — do not redo:
   page of it on each open); /qr and /psc-tinh paint the device's last list for today
   (its time shown) while the fresh one loads; a /tap punch answers with the next step
   (`after`), so the page no longer reads Cartrack again 5 s later.
+- /qr and /psc-tinh also refresh when the WINDOW takes focus (same 60 s floor): a branch
+  PC keeps the page visible behind other windows, so visibilitychange never fired and
+  D002 showed a 07:05 list at 12:33. /qr always shows "Danh sách lúc HH:MM", amber past
+  5 min, off a local 60 s clock — still no polling request (2026-12-14).
 - Posted roster pictures now live in Cartrack, not on our site: Zalo re-fetched the
   picture on every driver view, 31 calls (8 fresh drawings) on the morning of
   2026-11-13 once the 1-day copy expired. Driver views now cost nothing (2026-11-13).
