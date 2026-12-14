@@ -2,15 +2,16 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
-import { BadgeCheck, Building2, Calculator, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Building2, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
 import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharmacy-drugs";
 import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
+import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
-  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
+  costExVat, costInclVat, emptyRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
   type ImportRow, type Vendor, VENDORS_CHANGED,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
@@ -18,12 +19,16 @@ import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 // /pharmacy, tab "Nhập thuốc mới" — a table to type or paste from Excel, one row
 // per new item. Submitting creates every row in KiotViet, one at a time, then saves
 // the batch and downloads the ERP import file (lib/pharmacy-import.ts). The table
-// is kept in this browser until submitted, so a reload loses nothing.
+// is SHARED (2026-12-14): one copy in the pharmacy database, saved a moment after
+// typing stops, read on open and when the window comes back — no polling
+// (lib/pharmacy-import-draft.ts, /api/pharmacy/import-draft). Until its migration
+// is run it falls back to this browser's own copy, as before.
 
-type Row = ImportRow & { _done?: string; _error?: string };
+type Row = DraftRow;
 interface Batch { id: number; name: string; row_count: number; created_by: string; created_at: string }
 
-const DRAFT_KEY = "pharmacy-import-draft-v1";
+const DRAFT_KEY = "pharmacy-import-draft-v1";   // the per-browser table before 2026-12-14: adopted once, then removed
+const SAVE_AFTER_MS = 1200;
 const PAUSE_MS = 1000;
 const cell = "h-8 w-full rounded border border-slate-300 bg-white px-1.5 text-xs outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30 disabled:bg-slate-50 disabled:text-slate-500";
 const VENDOR_KEY = "pharmacy-import-vendor-v1";   // one vendor per batch, 2026-12-10 (read once to migrate)
@@ -51,7 +56,9 @@ function download(name: string, csv: string) {
 }
 /** A row's vendor group: its vendor, 0 = none yet. */
 const keyOf = (r: ImportRow) => r.vendor_id ?? 0;
-const strip = ({ _done, _error, ...r }: Row): ImportRow => { void _done; void _error; return r; };
+const strip = ({ _done, _error, _id, ...r }: Row): ImportRow => { void _done; void _error; void _id; return r; };
+const blankTable = (): Row[] => withIds([emptyRow(), emptyRow(), emptyRow()]);
+type Sync = { state: "loading" | "local" | "saved" | "saving" | "error"; at?: string | null; by?: string; error?: string };
 
 /** One header row (user, 2026-12-10): the old group words live on as an icon + hover hint on the first column of each group. */
 const COLS: { key: (typeof PASTE_COLUMNS)[number]; label: string; w: string; icon?: LucideIcon; hint?: string }[] = [
@@ -68,7 +75,7 @@ const COLS: { key: (typeof PASTE_COLUMNS)[number]; label: string; w: string; ico
 ];
 
 export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { skuCodes: SkuCode[]; rxNames?: UnmappedName[]; seed?: RowSeed | null; onCreated?: () => void }) {
-  const [rows, setRows] = useState<Row[]>(() => [emptyRow(), emptyRow(), emptyRow()]);
+  const [rows, setRows] = useState<Row[]>(blankTable);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorError, setVendorError] = useState("");
   const [batches, setBatches] = useState<Batch[] | null>(null);
@@ -83,21 +90,120 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const loaded = useRef(false);
+  const [sync, setSync] = useState<Sync>({ state: "loading" });
+  // What this browser last saw on the server (the merge base) and its revision.
+  const base = useRef<Draft>({ rows: [], groups: [] });
+  const rev = useRef(0);
+  const shared = useRef(false);
+  const saving = useRef(false);
+  const latest = useRef<Draft>({ rows, groups });
+  latest.current = { rows, groups };
+  const busyRef = useRef(false);
 
-  // The table survives a reload: kept in this browser until it is submitted.
-  useEffect(() => {
+  const readLocal = (): Draft | null => {
     try {
       const saved = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Row[] | null;
       const batchVendor = Number(localStorage.getItem(VENDOR_KEY)) || null;   // a draft from the one-vendor days
-      if (Array.isArray(saved) && saved.length) setRows(saved.map((r) => ({ ...normalizeRow(r), vendor_id: r.vendor_id ?? batchVendor })));
-      localStorage.removeItem(VENDOR_KEY);
       const g = JSON.parse(localStorage.getItem(GROUPS_KEY) ?? "[]") as number[];
-      if (Array.isArray(g)) setGroups(g.filter((k) => Number.isSafeInteger(k)));
-    } catch { /* a broken draft is dropped */ }
-    loaded.current = true;
+      if (!Array.isArray(saved) || !saved.length) return null;
+      return cleanDraft({ rows: saved.map((r) => ({ ...r, vendor_id: r.vendor_id ?? batchVendor })), groups: Array.isArray(g) ? g : [] });
+    } catch { return null; }   // a broken draft is dropped
+  };
+  const dropLocal = () => { try { for (const k of [DRAFT_KEY, VENDOR_KEY, GROUPS_KEY]) localStorage.removeItem(k); } catch { /* no storage */ } };
+  const show = (d: Draft) => { setRows(d.rows.length ? withIds(d.rows) : blankTable()); setGroups(d.groups); };
+
+  // Open: the shared table, with this browser's old table joined in once.
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      const local = readLocal();
+      try {
+        const d = await getJson<StoredDraft & { missing?: boolean }>("/api/pharmacy/import-draft");
+        if (gone) return;
+        if (d.missing) {   // migration not run yet: the per-browser table, as before
+          if (local) show(local);
+          setSync({ state: "local" });
+        } else {
+          shared.current = true;
+          const server = cleanDraft(d);
+          base.current = server; rev.current = d.revision;
+          show(local ? adoptLocal(server, local) : server);
+          setSync({ state: "saved", at: d.updated_at, by: d.updated_by });
+        }
+      } catch (e) {
+        if (gone) return;
+        if (local) show(local);
+        setSync({ state: "error", error: `Không đọc được bảng chung: ${e instanceof Error ? e.message : String(e)}` });
+      }
+      loaded.current = true;
+    })();
+    return () => { gone = true; };
   }, []);
-  useEffect(() => { if (loaded.current) localStorage.setItem(DRAFT_KEY, JSON.stringify(rows)); }, [rows]);
-  useEffect(() => { if (loaded.current) localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); }, [groups]);
+
+  /** Save what is on screen if it differs from the server; on a lost race, merge and go again. */
+  const save = useCallback(async () => {
+    if (!shared.current || saving.current || busyRef.current) return;   // a submit saves once it is over
+    const mine = latest.current;
+    const ided = withIds(mine.rows);
+    if (ided !== mine.rows) { setRows(ided); return; }   // ids first; the change brings us back here
+    if (sameDraft(mine, base.current)) return;
+    saving.current = true;
+    setSync((s) => ({ ...s, state: "saving" }));
+    try {
+      const res = await fetch("/api/pharmacy/import-draft", post("", { ...mine, revision: rev.current }, "PUT"));
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) {
+        base.current = mine; rev.current = body.revision;
+        dropLocal();
+        setSync({ state: "saved", at: body.updated_at, by: body.updated_by });
+      } else if (res.status === 409 && body.draft) {
+        const theirs = cleanDraft(body.draft);
+        const merged = mergeDraft(base.current, latest.current, theirs);
+        base.current = theirs; rev.current = body.draft.revision;
+        show(merged);
+        setSync({ state: "saved", at: body.draft.updated_at, by: body.draft.updated_by });
+      } else {
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+    } catch (e) {
+      setSync({ state: "error", error: `Chưa lưu được: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      saving.current = false;
+    }
+    if (!sameDraft(latest.current, base.current)) setTimeout(() => void save(), SAVE_AFTER_MS);
+  }, []);
+
+  // A moment after the last change, save; before the migration, this browser only.
+  useEffect(() => {
+    if (!loaded.current) return;
+    if (!shared.current) {
+      if (sync.state === "local") { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(rows)); localStorage.setItem(GROUPS_KEY, JSON.stringify(groups)); } catch { /* private mode */ } }
+      return;
+    }
+    const t = setTimeout(() => void save(), SAVE_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [rows, groups, save, sync.state]);
+
+  // Coming back to the window: what others typed meanwhile (one small read, no timer).
+  const pull = useCallback(async () => {
+    if (!shared.current || saving.current || busyRef.current) return;
+    try {
+      const d = await getJson<StoredDraft & { missing?: boolean }>("/api/pharmacy/import-draft");
+      if (d.missing || d.revision === rev.current || saving.current || busyRef.current) return;
+      const theirs = cleanDraft(d);
+      const merged = mergeDraft(base.current, latest.current, theirs);
+      base.current = theirs; rev.current = d.revision;
+      show(merged);
+      setSync({ state: "saved", at: d.updated_at, by: d.updated_by });
+    } catch { /* the next save or return tries again */ }
+  }, []);
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === "visible") void pull(); };
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
+    return () => { window.removeEventListener("focus", onShow); document.removeEventListener("visibilitychange", onShow); };
+  }, [pull]);
+
   // "Nhập thuốc mới" on a prescribed name: into the first empty row, else a new one.
   useEffect(() => {
     if (!seed) return;
@@ -124,6 +230,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
 
   const live = rows.filter((r) => !isBlank(r));
   const busy = stage === "busy";
+  busyRef.current = busy;
   // A code may be used once: across KiotViet and across this table.
   const takenElsewhere = useCallback((i: number, list: Row[]) =>
     [...skuCodes.map((c) => c.code), ...list.filter((_, j) => j !== i).map((r) => r.code).filter(Boolean)], [skuCodes]);
@@ -235,7 +342,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       toast.success(`Đã tạo ${seq.length} thuốc và tải ${out.name}`, {
         description: `Danh mục: ${cat.linked} sản phẩm đã gắn thuốc (${cat.added} thuốc mới), ${cat.names} tên kê đơn đã gắn${cat.missed ? ` · ${cat.missed} chưa gắn được, xem Cần gắn thuốc` : ""}`,
       });
-      setRows([emptyRow(), emptyRow(), emptyRow()]);
+      setRows(blankTable());
       setGroups([]);
       void loadBatches();
       onCreated?.();   // the new drugs are in Danh mục now
@@ -345,7 +452,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                   {...extra} />
               );
               return (
-                <Fragment key={i}>
+                <Fragment key={r._id ?? i}>
                 <tr className={`${bg} ${dragging === i ? "opacity-40" : ""}`}>
                   <td className={`sticky left-0 z-10 w-12 min-w-12 px-0.5 ${bg}`}>
                     <span className="flex items-center gap-0.5 text-slate-600">
@@ -437,6 +544,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
           {waiting > 0 && <span className="ml-2 inline-flex items-center gap-0.5 text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> {waiting} còn thiếu</span>}
           {done > 0 && <span className="ml-2 inline-flex items-center gap-0.5 text-emerald-800"><CircleCheck aria-hidden="true" className="size-3.5" /> {done} đã tạo</span>}
         </span>
+        <SyncNote sync={sync} when={when} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {busy ? (
             <span aria-live="polite" className="flex items-center gap-2 text-xs text-slate-700"><Loader2 className="size-4 motion-safe:animate-spin" /> {progress}</span>
@@ -659,5 +767,22 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
         </form>
       )}
     </div>
+  );
+}
+
+/** Where the table is kept, beside the row count: shared and when, saving, or why not. */
+function SyncNote({ sync, when }: { sync: Sync; when: (iso: string) => string }) {
+  if (sync.state === "loading") return <span className="inline-flex items-center gap-1 text-xs text-slate-500"><Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin" /> Đang tải bảng chung…</span>;
+  if (sync.state === "saving") return <span className="inline-flex items-center gap-1 text-xs text-slate-500"><Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin" /> Đang lưu…</span>;
+  if (sync.state === "local") return (
+    <span className="inline-flex cursor-help items-center gap-1 text-xs text-amber-800" title="Chạy migration 20261214090000_pharmacy_import_draft.sql trong Supabase nhà thuốc để mọi người cùng thấy bảng này">
+      <TriangleAlert aria-hidden="true" className="size-3.5" /> Chỉ lưu trên máy này
+    </span>
+  );
+  if (sync.state === "error") return <span role="alert" className="inline-flex items-center gap-1 text-xs text-red-700"><CircleX aria-hidden="true" className="size-3.5" /> {sync.error}</span>;
+  return (
+    <span className="inline-flex cursor-help items-center gap-1 text-xs text-slate-500" title="Mọi người mở trang này đều thấy cùng một bảng. Bảng tự cập nhật khi bạn quay lại cửa sổ này.">
+      <Cloud aria-hidden="true" className="size-3.5" /> Bảng chung{sync.at ? ` · lưu ${when(sync.at)}${sync.by ? ` · ${sync.by}` : ""}` : ""}
+    </span>
   );
 }

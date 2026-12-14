@@ -20,7 +20,7 @@ const { signSalesSession, verifySalesSession } = await import("../src/lib/sales-
 const OPEN = new Set([
   // /pharmacy has no login (user, 2026-12-10)
   "/api/pharmacy/dav", "/api/pharmacy/dav-registry", "/api/pharmacy/dav-registry/refresh", "/api/pharmacy/drugs",
-  "/api/pharmacy/imports", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
+  "/api/pharmacy/imports", "/api/pharmacy/import-draft", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
   "/api/pharmacy/vendor-docs/file", "/api/pharmacy/vendors",
   "/api/pharmacy/restock", "/api/pharmacy/orders", "/api/pharmacy/orders/file",
   // own sign-in (pharmacist or delivery-admin, lib/pharmacy-session.ts)
