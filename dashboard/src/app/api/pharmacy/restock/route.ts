@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sbPatch, sbSelect, sbSelectAll } from "@/lib/supabase-rest";
 import { catalogNewSku } from "@/lib/pharmacy-catalog";
-import { missingDrugs, restockLines, vendorsFromBatches, type RestockRow } from "@/lib/pharmacy-restock";
+import { missingDrugs, ORDER_SELECT, restockLines, vendorsFromBatches, type RestockRow } from "@/lib/pharmacy-restock";
 import type { Vendor } from "@/lib/pharmacy-import";
 
 export const runtime = "nodejs";
@@ -36,7 +36,7 @@ export async function GET() {
       sbSelect<Vendor>("pharmacy_vendors", "select=id,code,name&order=name.asc"),
       sbSelect<{ rows: unknown }>("pharmacy_import_batches", "select=rows&order=created_at.asc"),
       sbSelect<OpenOrder>("pharmacy_orders",
-        "select=id,vendor_id,supplier,status,ordered_on,received_on,created_by,po_number,lines:pharmacy_order_lines(id,drug_id,sku_code,product,boxes,per_box,box_word,quantity,unit_cost,line_status)"
+        `select=${ORDER_SELECT}`
         + "&or=(status.eq.ordered,received_on.gte." + new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10) + ")&order=ordered_on.desc,id.desc&limit=100"),
       sbSelect<{ synced_at: string }>("pharmacy_skus", "select=synced_at&is_active=is.true&order=synced_at.desc&limit=1"),
       sbSelectAll<UnlinkedSku>("pharmacy_skus", "select=kiotviet_id,code,name,unit,packaging,active_element,content,on_hand&drug_id=is.null&is_active=is.true", "kiotviet_id"),
