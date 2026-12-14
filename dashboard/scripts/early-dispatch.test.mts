@@ -41,14 +41,15 @@ ok("any other label is another flow's", !isBookedAhead(job({ labels: ["📅 Lị
 
 console.log("pickup time");
 const t = earlyPickupMin(uyen, TODAY)!;
-ok(`Uyên Uyên: 05:30 + ride from D014 → ${fmtClock(t)} (06:25–06:35)`, t >= at("06:25") && t <= at("06:35"));
+ok(`Uyên Uyên: 05:00 + ride from D014 → ${fmtClock(t)} (05:55–06:05)`, t >= at("05:55") && t <= at("06:05"));
 ok("never before opening", earlyPickupMin({ nearestPscKm: 1, hours: { "1": { open: "08:00", close: "17:00" } } }, TODAY) === at("08:00"));
 ok("opening only on another day is ignored", earlyPickupMin({ nearestPscKm: 1, hours: { "2": { open: "09:00" } } }, TODAY)! < at("06:00"));
 ok("closed today → unchanged", earlyPickupMin({ nearestPscKm: 1, hours: { "1": { closed: true } } }, TODAY) === null);
 ok("nothing known → unchanged", earlyPickupMin({ nearestPscKm: null, hours: null }, TODAY) === null);
 const t6 = earlyPickupMin(uyen, TODAY, at("06:00"))!;
-ok(`first shift 06:00 → ride counted from 06:00: ${fmtClock(t6)}`, t6 === t + 30);
-ok("a shift from before the day start changes nothing", earlyPickupMin(uyen, TODAY, at("05:00")) === t);
+ok(`first shift 06:00 → ride counted from 06:00: ${fmtClock(t6)}`, t6 === t + 60);
+ok("a shift from before the day start changes nothing", earlyPickupMin(uyen, TODAY, at("04:30")) === t);
+ok("a rolled job counts its ride from 05:30", earlyPickupMin(uyen, TODAY, null, at("05:30")) === t + 30);
 ok("ride unknown, opening unknown: not before the first shift", earlyPickupMin({ nearestPscKm: null, hours: { "1": { open: "05:00" } } }, TODAY, at("07:00")) === at("07:00"));
 const p6 = earlyPlan(job({ from: "08:00", to: "08:30" }), { today: TODAY, nowMin: DAY_START_MIN, rolled: false, facts: uyen, dutyFromMin: at("06:00") });
 ok("plan with a 06:00 shift: window + rule at shift start + ride", p6.window?.from === t6 && p6.ruleAtMin === t6);
@@ -76,12 +77,12 @@ console.log("rolled");
 const rolled = (from: string, nowMin: number) => earlyPlan(
   job({ from, create_ts: "2026-12-12 23:10:00", scheduled_delivery_ts: "2026-12-14 05:32:10" }),
   { today: TODAY, nowMin, rolled: true, facts: uyen });
-const r23 = rolled("23:00", DAY_START_MIN);
-ok("yesterday 23:00 → sent now, pickup at the ride time", r23.sendNow && r23.window?.from === t && r23.ruleAtMin === t);
+const r23 = rolled("23:00", at("05:30"));
+ok("yesterday 23:00 → sent at the 05:30 pass, ride counted from 05:30", r23.sendNow && r23.window?.from === t + 30 && r23.ruleAtMin === t + 30);
 const r14 = earlyPlan(job({ from: "14:00", create_ts: "2026-12-13 10:00:00", scheduled_delivery_ts: "2026-12-14 05:32:10" }),
   { today: TODAY, nowMin: DAY_START_MIN, rolled: true, facts: null });
 ok("yesterday 14:00, facts unknown → sent now, rule on duty now", r14.sendNow && !r14.window && r14.ruleAtMin == null);
-const r6 = rolled("06:00", DAY_START_MIN);
+const r6 = rolled("06:00", at("05:30"));
 ok("already due → sent now, not re-timed", r6.sendNow && !r6.window);
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

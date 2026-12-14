@@ -47,6 +47,7 @@ import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-
 import { sbSelect } from "./supabase-rest";
 import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, type EarlyPlan, type LocationFacts } from "./early-dispatch";
 import type { WeekHours } from "./location-hours";
+import { MORNING_PASS_FROM_MIN } from "./auto-arm";
 import { noteFingerprint } from "./engine-trial";
 import { recheckMode, isRecheckable, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
 
@@ -2498,7 +2499,9 @@ export async function autoAssignCycle(
   // Claimed ONCE here and reused by the proxy sweep further down — both are "the
   // first armed cycle of the day does this", and a second gate would just be a
   // second write asking the same question. A targeted manual assign never claims it.
-  isMorningPass = !onlyJobIds && (await claimMorningPass(today, env));
+  // Not before 05:30 (MORNING_PASS_FROM_MIN): the engine arms at 05:00, but the TAT
+  // archive seals yesterday from 05:30 off the pre-rollover timeline.
+  isMorningPass = !onlyJobIds && vnMinutesSinceMidnight() >= MORNING_PASS_FROM_MIN && (await claimMorningPass(today, env));
 
   if (isMorningPass) {
     // Rides the claim above rather than buying its own: trims the run log and

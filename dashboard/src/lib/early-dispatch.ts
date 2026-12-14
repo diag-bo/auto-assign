@@ -28,8 +28,11 @@ import type { Job } from "./types";
 import type { WeekHours } from "./location-hours";
 import { smartRideMins, ROAD_PER_STRAIGHT_KM } from "./smart-rank";
 
-/** The engine's day starts here (auto-arm, 05:30). */
-export const DAY_START_MIN = 5 * 60 + 30;
+/** The engine's day starts here (auto-arm, 05:00 — user, 2026-12-14). */
+export const DAY_START_MIN = 5 * 60;
+/** Rolled jobs only exist from the morning pass (MORNING_PASS_FROM_MIN in auto-arm.ts),
+ *  so their ride is counted from then, never from a time already past. */
+export const ROLLED_START_MIN = 5 * 60 + 30;
 /** A booked-ahead slot from this time on is kept as booked. */
 export const MORNING_CUTOFF_MIN = 12 * 60;
 /** How far ahead the ordinary window gate sends a job (lib/assign.ts). */
@@ -74,7 +77,7 @@ export interface LocationFacts {
  *  DAY_START or from `dutyFromMin` (the first minute a config rule covers the
  *  location today) if later, not before opening, rounded up to 5 minutes. null when
  *  neither the ride nor the opening is known, or the location is closed today. */
-export function earlyPickupMin(facts: LocationFacts, today: string, dutyFromMin?: number | null): number | null {
+export function earlyPickupMin(facts: LocationFacts, today: string, dutyFromMin?: number | null, dayStartMin = DAY_START_MIN): number | null {
   const day = facts.hours?.[weekdayKey(today)];
   if (day?.closed) return null;
   const open = clockMin(day?.open);
@@ -82,7 +85,7 @@ export function earlyPickupMin(facts: LocationFacts, today: string, dutyFromMin?
     ? Math.ceil(smartRideMins(facts.nearestPscKm * ROAD_PER_STRAIGHT_KM))
     : null;
   if (ride == null && open == null) return null;
-  const base = Math.max(DAY_START_MIN, dutyFromMin ?? 0);
+  const base = Math.max(dayStartMin, dutyFromMin ?? 0);
   const t = Math.max(ride == null ? 0 : base + ride, open ?? 0, ride == null && dutyFromMin != null ? dutyFromMin : 0);
   return Math.ceil(t / 5) * 5;
 }
@@ -93,7 +96,7 @@ export interface EarlyPlan {
   /** The new pickup window, when it should change. */
   window?: { from: number; to: number };
   /** Choose the on-duty rule at this time (minutes since midnight) rather than now:
-   *  at 05:30 most shifts have not started, and the driver who will do a 06:30
+   *  at 05:00 most shifts have not started, and the driver who will do a 06:30
    *  pickup is the one on duty at 06:30. Morning slots only. */
   ruleAtMin?: number;
 }
@@ -122,7 +125,7 @@ export function earlyPlan(
   const early = from == null || nowMin < from - GATE_LEAD_MIN;
   if (early && !afternoon) {
     plan.sendNow = true;
-    const target = facts ? earlyPickupMin(facts, today, dutyFromMin) : null;
+    const target = facts ? earlyPickupMin(facts, today, dutyFromMin, rolled ? ROLLED_START_MIN : DAY_START_MIN) : null;
     if (target != null && target !== from) {
       const len = from != null && to != null && to > from ? to - from : DEFAULT_SLOT_MIN;
       plan.window = { from: target, to: target + len };
