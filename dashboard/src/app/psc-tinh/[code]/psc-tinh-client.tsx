@@ -362,8 +362,14 @@ export default function PscTinhPage({ pscCode }: { pscCode?: string }) {
       if (Date.now() - lastLoadRef.current < 60_000) return;
       loadOrders();
     };
+    // Window focus too: a branch PC keeps the page visible behind other windows, where
+    // visibilitychange never fires (same fix as /qr, 2026-12-14).
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
   }, [loadOrders]);
 
   if (!meta) {
