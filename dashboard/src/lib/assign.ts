@@ -15,7 +15,7 @@ import { detectAndCreateViaLegs, PSC_VIA_LABEL } from "./via-legs";
 import { cleanupStaleTrips } from "./cleanup-trips";
 import { completeArrivedReturns } from "./return-autocomplete";
 import type { MorningReads } from "./morning-reads";
-import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readDropoffSwaps, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
+import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readCarriedJobs, markRolledOver, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
 import { PSC_TABLE, isClosingWindow, closingClockMin, pickAssignedSwitches, planDropoff, resolveOpenDropoff, fmtMin, pscCode, type PscTable, type DropoffSwapRecord } from "./psc-closing";
 import { isValidDriverId, invalidateConfigCache, loadConfig } from "./config";
 import { hasInactiveStop } from "./location-status";
@@ -1813,6 +1813,9 @@ export async function rolloverUnfinishedJobs(
         const { ok, status } = await updateJobScheduledDeliveryTs(job.job_id, `${toDate} 00:00:00`, env);
         if (ok) {
           bumped.add(job.job_id);
+          // Remembered for the whole day: the cycle sends a rolled job out NOW
+          // (no parking to its window, the rule on duty now). See rolledToday.
+          await markRolledOver(job.job_id, env, toDate);
           log(`Job ${job.job_id} - ROLLED OVER to ${toDate} (chưa xử lý xong hôm qua) | ${route}`, "INFO");
         } else {
           log(`Job ${job.job_id} - Rollover to ${toDate} failed (HTTP ${status}) | ${route}`, "WARN");
@@ -2837,12 +2840,20 @@ export async function autoAssignCycle(
   // passed — that still lets a job diverted last night go back to its own PSC this
   // morning. The swap records are read only for jobs created before today, once per
   // job per instance per day, here once and never per job.
+  //
+  // The same read says which of them the morning rollover carried in from yesterday
+  // (`rolledToday`): those are already a day late, so they go out NOW — see the
+  // window gate and jobTime below.
   let dropoffCtx: DropoffCtx = { table: null, swaps: new Map(), today };
+  let rolledToday = new Set<number>();
   if (jobs.length > 0) {
     const table: PscTable = isClosingWindow() ? PSC_TABLE : new Map();
     const carried = jobs.filter((j) => !!j.create_ts && j.create_ts.slice(0, 10) < today).map((j) => j.job_id);
-    const swaps = carried.length > 0 ? await readDropoffSwaps(carried, env, today) : new Map<number, DropoffSwapRecord>();
-    dropoffCtx = { table, swaps, today };
+    const read = carried.length > 0
+      ? await readCarriedJobs(carried, env, today)
+      : { swaps: new Map<number, DropoffSwapRecord>(), rolled: new Set<number>() };
+    dropoffCtx = { table, swaps: read.swaps, today };
+    rolledToday = read.rolled;
   }
 
   const processJob = async (job: Job): Promise<void> => {
@@ -2991,9 +3002,15 @@ export async function autoAssignCycle(
     if (closedKey) activeRouteMap.set(closedKey, jobId);
 
     // ── Delivery window gate: park jobs whose window is >60 min away ─────────
+    // Not a job the rollover carried in from yesterday. Its window is YESTERDAY's
+    // appointment — the re-date keeps the clock time, so a 14:00 pickup nobody
+    // collected yesterday was parked until 13:00 TODAY, while Cartrack's "driver can
+    // start job" (set by the re-date) said 05:3x. It is already a day late: it goes
+    // to a driver now (user, 2026-12-14).
+    const rolled = rolledToday.has(jobId);
     const pickupStop = job.stops?.find((s) => s.stop_type_id === 1);
     const windowTimeFrom = pickupStop?.delivery_windows?.[0]?.time_from;
-    if (windowTimeFrom) {
+    if (windowTimeFrom && !rolled) {
       // For scheduled jobs (scheduled_delivery_ts set to a future date), use that
       // date when parsing the window time — otherwise multi-day windows are always
       // parsed against today and appear to be in the past.
@@ -3029,7 +3046,10 @@ export async function autoAssignCycle(
       // 15:40 release until 16:15 (job 34503015). Never scheduled_delivery_ts here: for
       // an ASAP-converted job that is the create time, e.g. 05:56 for a 14:30 window,
       // before any shift starts.
-      jobTime = windowTimeFrom
+      // A rolled job likewise takes the rule on duty NOW: its scheduled_delivery_ts
+      // is the rollover's own stamp (~05:30), and a branch with no rule at that
+      // hour failed it as NO DRIVER on every cycle of the day.
+      jobTime = windowTimeFrom || rolled
         ? new Date()
         : parseVnTimestamp(job.scheduled_delivery_ts || job.create_ts);
       if (isNaN(jobTime.getTime())) jobTime = new Date();
