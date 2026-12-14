@@ -99,7 +99,12 @@ export async function GET(req: NextRequest) {
     const legs = allLegs.filter(isPerson);
     const legsOf = new Map<string, DayLeg[]>();
     for (const l of legs) legsOf.set(l.driver_id, [...(legsOf.get(l.driver_id) ?? []), l]);
-    const traffic = reports.map((r) => {
+    // A report counts only once the driver sent a screenshot (user, 2026-12-14): the tap
+    // is saved first so the page can show the route, but a tap with no picture is not
+    // a report. Those are only counted, so admins can see drivers who stopped halfway.
+    const sent = reports.filter((r) => (r.photo_urls?.length ?? 0) > 0);
+    const trafficUnsent = reports.length - sent.length;
+    const traffic = sent.map((r) => {
       const l = matchLeg(r, legsOf.get(r.driver_id) ?? []);
       return { ...r, leg: l ? { seq: l.seq, on_time: l.on_time, unscored: l.unscored, tat_mins: l.tat_mins, benchmark_mins: l.benchmark_mins } : null };
     });
@@ -148,6 +153,7 @@ export async function GET(req: NextRequest) {
       attendance,
       people,
       traffic,
+      traffic_unsent: trafficUnsent,
     });
   } catch (e) {
     console.error("[tat/daily] error:", e instanceof Error ? e.message : e);
