@@ -9,21 +9,24 @@
  * Fetches only while the tab is open.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, Upload, UserMinus, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, Search, Upload, UserMinus, X } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, FINDING_TEXT, fmtDay, groupByWeek, dmy, misaWorkbook, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, clearedCodes, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, misaWorkbook, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
+import { employmentOf } from "@/lib/driver-label";
+import { foldName } from "@/lib/driver-cell";
 import { PatternTimeSelect } from "./pattern-time-select";
+import { DriverCombobox } from "./driver-combobox";
 
 type FtDriver = { driver_id: string; employee_code: string; name: string };
 type Check = { checked_at: string; range_from: string; range_to: string; findings: FtFinding[] };
 type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null;
-  conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string };
+  conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string; no_code?: string[]; cleared?: string[] };
 /** "2027-03" → "03/2027". */
 const monthLabel = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
 type MisaConflict = { code: string; blocking: boolean; employees: { code: string | null; name: string | null }[]; more: number; hours?: number; message?: string | null };
@@ -59,22 +62,32 @@ async function postPlan(body: Record<string, unknown>) {
 /**
  * "B takes A's shift from `from`": B gets A's week (and unit/position), A's week
  * ends the day before — one transaction. Shared with Config → "Thay tài xế".
- * Returns false when A has no plan in force on that date (nothing to hand over).
+ * Both people are named by driver id or plan code and resolved against a fresh
+ * load, so a driver with no MISA code yet (planned as `driver:<uuid>`) works too.
+ * Returns null when A has no plan in force on that date (nothing to hand over),
+ * else whether B can go to MISA yet.
  */
-export async function handOffShift(fromCode: string, to: { driver_id: string; employee_code: string }, from: string): Promise<boolean> {
-  const { plans } = await loadPlanData();
-  const src = planOn(plans.filter((p) => p.employee_code === fromCode), from);
-  if (!src) return false;
-  await postPlan({ employee_code: to.employee_code, driver_id: to.driver_id, from, days: src.days,
-    expected: expectedOf(plans, to.employee_code), note: `Nhận ca của ${src.full_name}`,
+export async function handOffShift(src: { code?: string; driver_id?: string }, toDriverId: string, from: string): Promise<{ misa: boolean; name: string } | null> {
+  const { plans, drivers } = await loadPlanData();
+  const to = drivers.find((d) => d.driver_id === toDriverId);
+  if (!to) throw new Error("Tài xế nhận ca không phải tài xế FT đang hoạt động");
+  const fromCode = src.code ?? plans.find((p) => p.driver_id === src.driver_id)?.employee_code
+    ?? drivers.find((d) => d.driver_id === src.driver_id)?.employee_code;
+  const cur = fromCode ? planOn(plans.filter((p) => p.employee_code === fromCode), from) : null;
+  if (!fromCode || !cur) return null;
+  if (fromCode === to.employee_code) throw new Error("Hai tài xế trùng nhau");
+  await postPlan({ employee_code: to.employee_code, driver_id: to.driver_id, from, days: cur.days,
+    expected: expectedOf(plans, to.employee_code), note: `Nhận ca của ${cur.full_name}`,
     handoff: { employee_code: fromCode, expected: expectedOf(plans, fromCode) } });
-  return true;
+  return { misa: hasMisaCode(to.employee_code), name: shortName(to.name) };
 }
+const shortName = (label: string) => label.replace(/^.*?\b(DC|PT)[A-Z0-9]*\s+/, "") || label;
+const NO_CODE_HINT = "chưa có mã nhân viên MISA (DC…), nên chưa gửi được MISA. Thêm mã vào tên Cartrack; lịch tự nối khi có mã";
 
-function downloadMisaFile(plans: FtPlan[], holidays: Set<string>, from: string, to: string) {
-  const { wb, rows, fileName } = misaWorkbook(plans, holidays, from, to);
+function downloadMisaFile(plans: FtPlan[], holidays: Set<string>, from: string, to: string, activeCodes: Set<string>) {
+  const { wb, rows, noCode, fileName } = misaWorkbook(plans, holidays, from, to, clearedCodes(plans, from, activeCodes));
   XLSX.writeFile(wb, fileName);
-  return rows.length;
+  return { rows: rows.length, noCode };
 }
 
 /** The week editor: Monday first, each day "Nghỉ" or a window. */
@@ -123,6 +136,8 @@ export function FtPlanPanel() {
   const [toMonth, setToMonth] = useState(month);
   const lastMonth = toMonth < month ? month : toMonth;
   const [showCheck, setShowCheck] = useState(false);
+  const [query, setQuery] = useState("");
+  const editorRef = useRef<HTMLElement>(null);
 
   const reload = useCallback(async (compare = false) => {
     setBusy(true); setError(null);
@@ -153,11 +168,12 @@ export function FtPlanPanel() {
       } else if (edit.mode === "end") {
         await postPlan({ employee_code: edit.code, from: addDays(edit.from, 1), days: null, expected: expectedOf(data.plans, edit.code) });
       } else {
-        const to = data.drivers.find((d) => d.driver_id === edit.to);
-        if (!to) throw new Error("Chọn tài xế nhận ca");
-        if (!(await handOffShift(edit.code, to, edit.from))) throw new Error("Tài xế này không có lịch vào ngày đó");
+        if (!edit.to) throw new Error("Chọn tài xế nhận ca");
+        const done = await handOffShift({ code: edit.code }, edit.to, edit.from);
+        if (!done) throw new Error("Tài xế này không có lịch vào ngày đó");
+        if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
       }
-      toast.success("Đã lưu lịch ca năm — nhớ xuất lại file MISA cho các tháng bị ảnh hưởng");
+      toast.success("Đã lưu lịch ca năm — nhớ đẩy lại MISA cho các tháng bị ảnh hưởng");
       setEdit(null);
       await reload();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
@@ -167,8 +183,9 @@ export function FtPlanPanel() {
   const exportMonth = () => {
     if (!data) return;
     const { from, to } = monthBounds(month);
-    const n = downloadMisaFile(data.plans, holidays, from, to);
-    toast.success(`Đã xuất ${n} tài xế cho tháng ${month.slice(5, 7)}/${month.slice(0, 4)}`);
+    const n = downloadMisaFile(data.plans, holidays, from, to, new Set(data.drivers.map((d) => d.employee_code)));
+    toast.success(`Đã xuất ${n.rows} tài xế cho tháng ${month.slice(5, 7)}/${month.slice(0, 4)}`);
+    if (n.noCode.length) toast.warning(`Không có trong file: ${n.noCode.join(", ")} — ${NO_CODE_HINT}`);
   };
 
   /** Kiểm tra (apply false) or Đẩy for months `from`…lastMonth. A resumed push (from a
@@ -201,6 +218,62 @@ export function FtPlanPanel() {
     return [...m.values()];
   }, [findings]);
   const monthHolidays = (data?.holidays ?? []).filter((h) => h.date.slice(0, 7) >= month && h.date.slice(0, 7) <= lastMonth);
+
+  /** Search: name or staff code, accents folded; a group stays if anyone in it matches. */
+  const q = foldName(query.trim());
+  const shown = useMemo(() => (q ? groups.map((g) => ({ ...g, people: g.people.filter((p) => foldName(`${p.full_name} ${p.employee_code}`).includes(q)) })).filter((g) => g.people.length) : groups), [groups, q]);
+  /** Drivers offered by a picker, labelled when MISA cannot take them yet. */
+  const pickable = (list: FtDriver[]) => list.map((d) => ({ driver_id: d.driver_id, name: hasMisaCode(d.employee_code) ? d.name : `${d.name} (chưa có mã MISA)` }));
+  const nameOf = (id: string, list: FtDriver[]) => pickable(list).find((d) => d.driver_id === id)?.name;
+
+  // The editor opens beside the button that asked for it; bring it fully into view.
+  const editKey = edit ? `${edit.mode}|${"code" in edit ? edit.code : ""}` : "";
+  useEffect(() => { if (editKey) editorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [editKey]);
+
+  const editor = edit && data && (
+    <section ref={editorRef} className="scroll-mt-2 rounded-md border border-blue-300 bg-blue-50 p-3">
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+          {edit.mode === "week" ? <><Pencil className="h-4 w-4" />Đổi ca: {edit.name}</> : edit.mode === "add" ? <><Plus className="h-4 w-4" />Thêm tài xế vào lịch năm</>
+            : edit.mode === "end" ? <><UserMinus className="h-4 w-4" />Ngừng lịch: {edit.name}</> : <><ArrowRightLeft className="h-4 w-4" />Giao ca của {edit.name} cho tài xế khác</>}
+        </h3>
+        <button className="ml-auto rounded p-1 text-blue-900 hover:bg-blue-100" aria-label="Đóng" onClick={() => setEdit(null)}><X className="h-4 w-4" /></button>
+      </div>
+      <div className="flex flex-col gap-2">
+        {edit.mode === "add" && (() => {
+          const name = nameOf(edit.driver_id, unplanned);
+          return <DriverCombobox max={1} drivers={pickable(unplanned)} names={name ? [name] : []} ariaLabel="Tài xế FT chưa có lịch" placeholder="Tìm tài xế FT chưa có lịch…"
+            onChange={(_, d) => setEdit({ ...edit, driver_id: d?.driver_id ?? "" })} />;
+        })()}
+        {edit.mode === "handoff" && (() => {
+          const list = data.drivers.filter((d) => d.employee_code !== edit.code);
+          const name = nameOf(edit.to, list);
+          const to = list.find((d) => d.driver_id === edit.to);
+          return (
+            <>
+              <DriverCombobox max={1} drivers={pickable(list)} names={name ? [name] : []} ariaLabel="Tài xế nhận ca" placeholder="Tìm tài xế nhận ca…"
+                onChange={(_, d) => setEdit({ ...edit, to: d?.driver_id ?? "" })} />
+              {to && !hasMisaCode(to.employee_code) && (
+                <p className="flex items-start gap-1.5 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-sm text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{shortName(to.name)} {NO_CODE_HINT}.
+                </p>
+              )}
+            </>
+          );
+        })()}
+        {(edit.mode === "week" || edit.mode === "add") && <WeekEditor days={edit.days} disabled={busy} onChange={(days) => setEdit({ ...edit, days })} />}
+        <label className="text-sm text-slate-700">
+          {edit.mode === "end" ? "Ngày làm cuối cùng" : "Áp dụng từ ngày"}
+          <input type="date" className={`${input} ml-2`} value={edit.from} onChange={(e) => e.target.value && setEdit({ ...edit, from: e.target.value })} />
+        </label>
+        {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Đẩy lại MISA các tháng chưa bắt đầu để xoá ca của {edit.name} sau ngày đó; tháng đang chạy sửa trực tiếp trong MISA.</p>}
+        <div className="flex gap-2">
+          <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Lưu</button>
+          <button className={btn} disabled={busy} onClick={() => setEdit(null)}>Huỷ</button>
+        </div>
+      </div>
+    </section>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
@@ -241,6 +314,10 @@ export function FtPlanPanel() {
                 {results.map((r) => (
                   <div key={r.month}>
                     <p className="font-semibold">Tháng {monthLabel(r.month)}</p>
+                    {!!r.no_code?.length && (
+                      <p className="flex items-start gap-1.5 text-amber-900"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Không gửi: {r.no_code.join(", ")} — {NO_CODE_HINT}.</p>
+                    )}
+                    {!!r.cleared?.length && <p className="text-slate-700">Gửi dòng trống (xoá ca trong MISA vì lịch đã kết thúc): {r.cleared.join(", ")}</p>}
                     {r.skipped ? (
                       <p className="text-slate-600">{r.skipped}</p>
                     ) : r.imported ? (
@@ -324,7 +401,7 @@ export function FtPlanPanel() {
               <ul className="mt-2 divide-y divide-amber-200 text-sm">
                 {byPerson.map((fs) => (
                   <li key={fs[0].employee_code} className="py-1.5">
-                    <span className="font-medium text-slate-900">{fs[0].full_name}</span> <span className="text-slate-500">{fs[0].employee_code}</span>
+                    <span className="font-medium text-slate-900">{fs[0].full_name}</span> {hasMisaCode(fs[0].employee_code) && <span className="text-slate-500">{fs[0].employee_code}</span>}
                     <ul className="ml-4 list-disc text-slate-700">
                       {fs.slice(0, 8).map((f, i) => (
                         <li key={i}>{f.date ? `${dmy(f.date)}: ` : ""}{FINDING_TEXT[f.kind]}{f.date ? ` — lịch năm ${f.plan}, MISA ${f.misa}` : ""}</li>
@@ -337,53 +414,27 @@ export function FtPlanPanel() {
             )}
           </section>
 
-          {/* Editor */}
-          {edit && (
-            <section className="rounded-md border border-blue-300 bg-blue-50 p-3">
-              <div className="mb-2 flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  {edit.mode === "week" ? `Đổi ca: ${edit.name}` : edit.mode === "add" ? "Thêm tài xế vào lịch năm"
-                    : edit.mode === "end" ? `Ngừng lịch: ${edit.name}` : `Giao ca của ${edit.name} cho tài xế khác`}
-                </h3>
-                <button className="ml-auto rounded p-1 text-blue-900 hover:bg-blue-100" aria-label="Đóng" onClick={() => setEdit(null)}><X className="h-4 w-4" /></button>
-              </div>
-              <div className="flex flex-col gap-2">
-                {edit.mode === "add" && (
-                  <select className={input} value={edit.driver_id} onChange={(e) => setEdit({ ...edit, driver_id: e.target.value })}>
-                    <option value="">— Chọn tài xế FT chưa có lịch —</option>
-                    {unplanned.map((d) => <option key={d.driver_id} value={d.driver_id}>{d.name}</option>)}
-                  </select>
-                )}
-                {edit.mode === "handoff" && (
-                  <select className={input} value={edit.to} onChange={(e) => setEdit({ ...edit, to: e.target.value })}>
-                    <option value="">— Tài xế nhận ca —</option>
-                    {data.drivers.filter((d) => d.employee_code !== edit.code).map((d) => <option key={d.driver_id} value={d.driver_id}>{d.name}</option>)}
-                  </select>
-                )}
-                {(edit.mode === "week" || edit.mode === "add") && <WeekEditor days={edit.days} disabled={busy} onChange={(days) => setEdit({ ...edit, days })} />}
-                <label className="text-sm text-slate-700">
-                  {edit.mode === "end" ? "Ngày làm cuối cùng" : "Áp dụng từ ngày"}
-                  <input type="date" className={`${input} ml-2`} value={edit.from} onChange={(e) => e.target.value && setEdit({ ...edit, from: e.target.value })} />
-                </label>
-                {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước.</p>}
-                <div><button className={primary} disabled={busy} onClick={save}><Save className="h-4 w-4" />Lưu</button></div>
-              </div>
-            </section>
-          )}
-
-          {/* Groups */}
-          <div className="flex items-center gap-2">
+          {/* Groups — the editor opens right under the row that asked for it */}
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="mr-auto text-sm font-semibold text-slate-900">{groups.reduce((n, g) => n + g.people.length, 0)} tài xế · {groups.length} mẫu ca ngày {dmy(viewDate)}</h3>
+            <label className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input type="search" className={`${input} w-60 pl-8`} placeholder="Tìm tài xế (tên hoặc mã)" aria-label="Tìm tài xế"
+                value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
             <button className={btn} onClick={() => setEdit({ mode: "add", driver_id: "", from: viewDate, days: [null, ...Array(6).fill({ start: "08:00", end: "17:00" })] })}>
               <Plus className="h-4 w-4" />Thêm tài xế{unplanned.length ? ` (${unplanned.length} chưa có lịch)` : ""}
             </button>
           </div>
+          {edit?.mode === "add" && editor}
+          {q && !shown.length && <p className="text-sm text-slate-600">Không có tài xế nào khớp “{query}” trong lịch ngày {dmy(viewDate)}.</p>}
           <ul className="flex flex-col gap-2">
-            {groups.map((g) => {
-              const isOpen = open.has(g.key);
+            {shown.map((g) => {
+              // A search opens every group it found someone in.
+              const isOpen = q ? true : open.has(g.key);
               return (
                 <li key={g.key} className="rounded-md border border-slate-200 bg-white">
-                  <button className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={isOpen}
+                  <button className="flex w-full items-center gap-2 px-3 py-2 text-left" aria-expanded={isOpen} disabled={!!q}
                     onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; })}>
                     {isOpen ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronRight className="h-4 w-4 shrink-0" />}
                     <span className="font-medium text-slate-900">{g.label}</span>
@@ -393,18 +444,24 @@ export function FtPlanPanel() {
                     <ul className="divide-y divide-slate-100 border-t border-slate-100">
                       {g.people.map((p) => {
                         const next = nextChange(p.employee_code), end = endsOn(p.employee_code);
+                        const editing = !!edit && edit.mode !== "add" && edit.code === p.employee_code;
                         return (
-                          <li key={p.employee_code} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
-                            <span className="w-20 text-slate-500">{p.employee_code}</span>
-                            <span className="min-w-40 font-medium text-slate-900">{p.full_name}</span>
-                            <span className="text-slate-600">từ {dmy(p.active_from)}</span>
-                            {end && <span className="rounded bg-slate-100 px-1.5 text-slate-700">đến {dmy(end)}</span>}
-                            {next && <span className="rounded bg-blue-100 px-1.5 text-blue-900">từ {dmy(next.active_from)}: {weekLabel(next.days)}</span>}
-                            <span className="ml-auto flex gap-1">
-                              <button className={btn} onClick={() => setEdit({ mode: "week", code: p.employee_code, driver_id: p.driver_id, name: p.full_name, days: p.days, from: viewDate })}><Pencil className="h-4 w-4" />Đổi ca</button>
-                              <button className={btn} onClick={() => setEdit({ mode: "handoff", code: p.employee_code, name: p.full_name, to: "", from: viewDate })}><ArrowRightLeft className="h-4 w-4" />Giao ca</button>
-                              <button className={btn} onClick={() => setEdit({ mode: "end", code: p.employee_code, name: p.full_name, from: viewDate })}><UserMinus className="h-4 w-4" />Ngừng</button>
-                            </span>
+                          <li key={p.employee_code} className={editing ? "bg-blue-50/40" : undefined}>
+                            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
+                              {hasMisaCode(p.employee_code)
+                                ? <span className="w-20 text-slate-500">{p.employee_code}</span>
+                                : <span className="inline-flex w-fit items-center gap-1 rounded bg-amber-100 px-1.5 text-amber-900" title={`Không gửi MISA: ${NO_CODE_HINT}`}><AlertTriangle className="h-3.5 w-3.5" />Chưa có mã MISA</span>}
+                              <span className="min-w-40 font-medium text-slate-900">{p.full_name}</span>
+                              <span className="text-slate-600">từ {dmy(p.active_from)}</span>
+                              {end && <span className="rounded bg-slate-100 px-1.5 text-slate-700">đến {dmy(end)}</span>}
+                              {next && <span className="rounded bg-blue-100 px-1.5 text-blue-900">từ {dmy(next.active_from)}: {weekLabel(next.days)}</span>}
+                              <span className="ml-auto flex gap-1">
+                                <button className={btn} aria-pressed={editing && edit?.mode === "week"} onClick={() => setEdit({ mode: "week", code: p.employee_code, driver_id: p.driver_id, name: p.full_name, days: p.days, from: viewDate })}><Pencil className="h-4 w-4" />Đổi ca</button>
+                                <button className={btn} aria-pressed={editing && edit?.mode === "handoff"} onClick={() => setEdit({ mode: "handoff", code: p.employee_code, name: p.full_name, to: "", from: viewDate })}><ArrowRightLeft className="h-4 w-4" />Giao ca</button>
+                                <button className={btn} aria-pressed={editing && edit?.mode === "end"} onClick={() => setEdit({ mode: "end", code: p.employee_code, name: p.full_name, from: viewDate })}><UserMinus className="h-4 w-4" />Ngừng</button>
+                              </span>
+                            </div>
+                            {editing && <div className="px-3 pb-2">{editor}</div>}
                           </li>
                         );
                       })}
@@ -422,33 +479,38 @@ export function FtPlanPanel() {
 }
 
 const codeOf = (label: string) => /\b(DC[A-Z0-9]+)\b/.exec(label)?.[1] ?? null;
-/** Both labels are full-time accounts (DC…) — the only case a handoff applies to. */
-export const isFtHandoff = (fromLabel: string, toLabel: string) => !!codeOf(fromLabel) && !!codeOf(toLabel) && codeOf(fromLabel) !== codeOf(toLabel);
+/** Both labels are full-time accounts (DC…, a new hire's "DCBU" too) and not the
+ *  same one — the only case a handoff applies to. */
+export const isFtHandoff = (fromLabel: string, toLabel: string) =>
+  employmentOf(fromLabel) === "full-time" && employmentOf(toLabel) === "full-time" && fromLabel !== toLabel;
 
 /**
  * Shown after Config → "Thay tài xế" moved a full-time driver's rules to another
  * full-time driver: offer to move the Lịch ca năm week too, from a chosen date.
  * "Bỏ qua" changes nothing — routes and shifts are separate decisions.
  */
-export function ShiftHandoffPrompt({ fromLabel, toLabel, toDriverId, onClose }: { fromLabel: string; toLabel: string; toDriverId: string; onClose: () => void }) {
+export function ShiftHandoffPrompt({ fromLabel, toLabel, fromDriverId, toDriverId, onClose }: { fromLabel: string; toLabel: string; fromDriverId?: string; toDriverId: string; onClose: () => void }) {
   const [from, setFrom] = useState(() => addDays(today(), 1));
   const [busy, setBusy] = useState(false);
-  const fromCode = codeOf(fromLabel)!, toCode = codeOf(toLabel)!;
-  const short = (l: string) => l.replace(/^.*?\bDC[A-Z0-9]+\s+/, "");
+  // A real staff code finds the plan even when the config carries no driver id.
+  const fromCode = codeOf(fromLabel);
+  const src = fromDriverId ? { driver_id: fromDriverId } : hasMisaCode(fromCode ?? "") ? { code: fromCode! } : {};
   const go = async () => {
     setBusy(true);
     try {
-      if (await handOffShift(fromCode, { driver_id: toDriverId, employee_code: toCode }, from)) {
-        toast.success(`${short(toLabel)} nhận ca của ${short(fromLabel)} từ ${dmy(from)} — nhớ xuất lại file MISA`);
+      const done = await handOffShift(src, toDriverId, from);
+      if (done) {
+        toast.success(`${shortName(toLabel)} nhận ca của ${shortName(fromLabel)} từ ${dmy(from)} — nhớ đẩy lại MISA`);
+        if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
         onClose();
-      } else toast.error(`${short(fromLabel)} không có lịch ca năm vào ${dmy(from)} — kiểm tra trong Lịch ca năm`);
+      } else toast.error(`${shortName(fromLabel)} không có lịch ca năm vào ${dmy(from)} — kiểm tra trong Lịch ca năm`);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
   return (
     <div role="dialog" aria-label="Chuyển ca" className="flex flex-wrap items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-950">
       <ArrowRightLeft className="h-4 w-4 shrink-0" />
-      <span>Chuyển ca của <b>{short(fromLabel)}</b> cho <b>{short(toLabel)}</b> trong Lịch ca năm, từ ngày</span>
+      <span>Chuyển ca của <b>{shortName(fromLabel)}</b> cho <b>{shortName(toLabel)}</b> trong Lịch ca năm, từ ngày</span>
       <input type="date" className={input} value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
       <button className={primary} disabled={busy} onClick={go}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Chuyển ca</button>
       <button className={btn} disabled={busy} onClick={onClose}>Bỏ qua</button>
