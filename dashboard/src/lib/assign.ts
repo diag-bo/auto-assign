@@ -6,6 +6,8 @@ import { getDueTomorrowJobs } from "./scheduled-dispatch";
 import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL, loadSchedulePreassignments, scheduleReferenceBase } from "./schedule-job";
 import { sendZaloMessage } from "./zalo";
+import { computeVipBreaches, formatVipAlert, loadVipRules, recordVipBreach } from "./vip-sla";
+import { proxyKind, THREE_PL_LABEL } from "./proxy-drivers";
 import { lunchCycle, NO_LUNCH, type LunchNow } from "./lunch-break";
 import { PSC_TINH_LABEL } from "./psc-config";
 import { DIAG_LOCATION_CUSTOMER_IDS } from "./psc-routes-data";
@@ -890,6 +892,46 @@ export async function alertLateJobs(
       `Late alert ${sent ? "sent" : "failed"} for job ${w.job_id} (~${elapsedMin} phút trễ)`,
       sent ? "INFO" : "WARN",
     );
+  }
+}
+
+/**
+ * VIP promises (lib/vip-sla.ts): one Zalo alert per job per rule to the admin group,
+ * off the lists the cycle already holds — unassigned jobs too, since a VIP booking
+ * nobody has taken is exactly the one that breaks the pickup promise. Prod only, and
+ * not after LATE_ALERT_CUTOFF_MIN (the claim is not spent then, so nothing is lost).
+ */
+export async function alertVipJobs(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  jobs: any[],
+  today: string,
+  env: Env,
+  log: (msg: string, level?: LogLevel) => void,
+): Promise<void> {
+  if (env !== "prod" || !isLateAlertHour()) return;
+  const botToken = process.env.ZALO_ADMIN_BOT_TOKEN;
+  const chatId = process.env.ZALO_ADMIN_CHAT_ID;
+  if (!botToken || !chatId) return;
+  const rules = await loadVipRules();
+  if (!rules.size) return;
+  const breaches = computeVipBreaches(jobs, rules, today, Date.now(), (job) => {
+    if (isInternalOrPlanJob(job)) return true;
+    // Duplicate-rejection staging and consumables runs are not client promises.
+    const kind = proxyKind(job.driver?.first_name, job.delivery_driver_id);
+    return kind === "reject" || kind === "supply";
+  });
+  for (const b of breaches) {
+    if (!(await claimLateAlert(b.job_id, env, 86400, `vip-${b.kind}`))) continue;
+    const kind = b.driver_id ? proxyKind(b.driver_name, b.driver_id) : null;
+    const driverLine = !b.driver_id || kind === "queue"
+      ? "Chưa có tài xế nhận chuyến"
+      : kind === "3pl" ? `Đã gửi ${THREE_PL_LABEL}`
+      : `Tài xế ${b.driver_name ? stripDriverCode(b.driver_name) : "chưa rõ tên"}`;
+    const stamp = b.driver_id && !kind ? lastDriverStamp(jobs, b.driver_id, today) : null;
+    const lastLine = b.driver_id && !kind ? `Lần cuối: ${stamp ? stampText(stamp) : "chưa có thao tác hôm nay"}` : null;
+    const sent = await sendZaloMessage(botToken, chatId, formatVipAlert(b, driverLine, lastLine), "markdown");
+    log(`VIP ${b.kind} alert ${sent ? "sent" : "failed"} for job ${b.job_id} (~${b.minutes_over} phút quá hạn ${b.limit_min} phút)`, sent ? "INFO" : "WARN");
+    if (sent) await recordVipBreach(b);
   }
 }
 
@@ -2828,6 +2870,9 @@ export async function autoAssignCycle(
         alertLateJobs([...(assignedJobsToday ?? []), ...(cycleS5 ?? [])], today, env, log).catch((e) =>
           log(`Late-alert push failed: ${e}`, "WARN"),
         ),
+        alertVipJobs([...(assignedJobsToday ?? []), ...(cycleS5 ?? []), ...(cycleStartS2 ?? [])], today, env, log).catch((e) =>
+          log(`VIP alert failed: ${e}`, "WARN"),
+        ),
       ]);
     }
     return logs;
@@ -3730,6 +3775,9 @@ export async function autoAssignCycle(
       // overdue pickups. Never throws the cycle: fire-and-log.
       alertLateJobs([...(assignedJobsToday ?? []), ...(cycleS5 ?? [])], today, env, log).catch((e) =>
         log(`Late-alert push failed: ${e}`, "WARN"),
+      ),
+      alertVipJobs([...(assignedJobsToday ?? []), ...(cycleS5 ?? []), ...(cycleStartS2 ?? [])], today, env, log).catch((e) =>
+        log(`VIP alert failed: ${e}`, "WARN"),
       ),
       writeUnmappedConfigRows(unmappedFound, log),
     ]);

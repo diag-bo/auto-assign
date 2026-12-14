@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Star, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -29,7 +29,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "batchtrips" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "batchtrips" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "vip" | "newcustomer";
 
 /** One tab's content: not mounted until first opened, then kept (hidden) while
  *  another tab is shown, so coming back is instant and fetches nothing again. None
@@ -64,6 +64,7 @@ const RideHailPanel = dynamic(() => import("./ride-hail-panel").then((m) => m.Ri
 const HolidayPanel = dynamic(() => import("./holiday-panel").then((m) => m.HolidayPanel), { loading: PanelLoading });
 const ParkingReviewPanel = dynamic(() => import("./parking-review-panel").then((m) => m.ParkingReviewPanel), { loading: PanelLoading });
 const ClientBotsPanel = dynamic(() => import("./client-bots-panel").then((m) => m.ClientBotsPanel), { loading: PanelLoading });
+const VipClientsPanel = dynamic(() => import("./vip-clients-panel").then((m) => m.VipClientsPanel), { loading: PanelLoading });
 const ConfigBrowserPanel = dynamic(() => import("./config-browser-panel").then((m) => m.ConfigBrowserPanel), { loading: PanelLoading });
 const PickupSetupPanel = dynamic(() => import("./pickup-setup-panel").then((m) => m.PickupSetupPanel), { loading: PanelLoading });
 const ScheduleListPanel = dynamic(() => import("./schedule-list-panel").then((m) => m.ScheduleListPanel), { loading: PanelLoading });
@@ -752,7 +753,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     // honoured, so it is a tidy-up, not something to handle today.
     leave.invalid.filter((r) => !r.recovered).length;
 
-  const setupActive = ["config", "schedule", "shifts", "ftplan", "drivers", "sunday", "locations", "tpl", "bots", "newcustomer"].includes(rightTab);
+  const setupActive = ["config", "schedule", "shifts", "ftplan", "drivers", "sunday", "locations", "tpl", "bots", "vip", "newcustomer"].includes(rightTab);
   const investigateActive = rightTab === "live" || rightTab === "batch" || rightTab === "batchtrips";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking" || rightTab === "holidays";
@@ -933,7 +934,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             {([
               ["config", ClipboardList, "Config"], ["schedule", CalendarClock, "Lịch cố định"],
               ["shifts", Clock3, "Bảng ca"], ["ftplan", CalendarRange, "Lịch ca năm"], ["drivers", Contact, "Tài xế"], ["sunday", CalendarDays, "Lịch Chủ nhật"], ["locations", MapPin, "Địa điểm PSC"],
-              ["tpl", Truck, "3PL Mapping"], ["bots", Bot, "Bot khách hàng"], ["newcustomer", UserPlus, "Tạo Mới KH"],
+              ["tpl", Truck, "3PL Mapping"], ["bots", Bot, "Bot khách hàng"], ["vip", Star, "Khách VIP"], ["newcustomer", UserPlus, "Tạo Mới KH"],
             ] as const).map(([tab, Icon, label]) => <button key={tab} aria-pressed={rightTab === tab} onClick={() => setRightTab(tab)} className={tabBtn(rightTab === tab)}>
               <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> {label}
             </button>)}
@@ -1194,6 +1195,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             </KeepTab>
             <KeepTab id="bots" active={rightTab} visited={visitedTabs}>
                 <div className="h-[72vh] lg:h-full"><ClientBotsPanel /></div>
+            </KeepTab>
+            <KeepTab id="vip" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><VipClientsPanel /></div>
             </KeepTab>
             <KeepTab id="locations" active={rightTab} visited={visitedTabs}>
                 <div className="h-[72vh] lg:h-full overflow-y-auto">
