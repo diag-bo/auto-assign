@@ -1,6 +1,6 @@
 import { getSalesStats, getMonthToDateStats, formatVnd, formatVnDate } from "./kiotviet";
 import { vnDate, addDays, vnHoursMinutes } from "./time";
-import { getDoctorRevenueMtd } from "./pharmacy-doctors";
+import { getDoctorRevenueMtd, type DoctorReport } from "./pharmacy-doctors";
 
 // ── Shared config readers ────────────────────────────────────────────────────
 
@@ -306,7 +306,33 @@ export async function buildDoctorsReply(): Promise<string> {
     lines.push(`➖ Không có đơn bác sĩ: ${formatVnd(r.unlinked.revenue)} (${n(r.unlinked.invoices)} đơn)`);
   }
   lines.push("", `💰 Tổng: **${formatVnd(r.total)}** (${n(r.invoices)} đơn)`);
+  lines.push("", ...stockedLines(r.stocked));
   return lines.join("\n");
+}
+
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((100 * part) / whole)}%` : "–");
+
+/** "Of the prescriptions the shelf could fill completely, how many were bought?" */
+export function stockedLines(s: DoctorReport["stocked"]): string[] {
+  if ("error" in s) return ["📦 Đơn kê đủ thuốc: chưa đọc được dữ liệu kho / đơn kê, thử lại sau."];
+  const n = (x: number) => x.toLocaleString("vi-VN");
+  const range = s.from && s.to ? ` (kê ${formatVnDate(s.from).slice(0, 5)}–${formatVnDate(s.to).slice(0, 5)})` : "";
+  const out = [`📦 **Đơn kê đủ thuốc trong kho**${range}`];
+  if (s.prescriptions === 0) {
+    out.push("Chưa có đơn kê nào đo được tồn kho.");
+    return out;
+  }
+  out.push(
+    `Đủ thuốc: ${n(s.stocked.count)}/${n(s.prescriptions)} đơn kê (${pct(s.stocked.count, s.prescriptions)})`,
+    `→ Đã mua: **${n(s.stocked.bought)}/${n(s.stocked.count)} (${pct(s.stocked.bought, s.stocked.count)})**, ${formatVnd(s.stocked.revenue)}`,
+    `Đơn thiếu thuốc: đã mua ${n(s.short.bought)}/${n(s.short.count)} (${pct(s.short.bought, s.short.count)})`,
+    "",
+    ...s.doctors.map((d, i) => `${i + 1}. ${d.name}: ${n(d.bought)}/${n(d.stocked)} đã mua (${pct(d.bought, d.stocked)})`),
+    "",
+    `ℹ️ Đủ thuốc = mọi thuốc trong đơn có đủ số lượng trong tồn kho đầu ngày kê. Đơn kê hôm nay vào số sáng mai.` +
+      (s.unmeasured > 0 ? ` ${n(s.unmeasured)} đơn kê vào ngày không có số tồn kho được bỏ qua.` : "")
+  );
+  return out;
 }
 
 /** The message body for a stats request. */
