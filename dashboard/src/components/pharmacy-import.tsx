@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
-import { BadgeCheck, Building2, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, FileSpreadsheet, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { finalPrice, PackField, packPending, PerBoxField, vnd } from "@/components/pharmacy-price-calc";
@@ -11,8 +11,8 @@ import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
 import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
-  costExVat, costInclVat, emptyRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
-  type ImportRow, type Vendor, VENDORS_CHANGED,
+  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
+  type ImportRow, type Vendor, vendorLabel, VENDORS_CHANGED,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 
@@ -353,9 +353,23 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     }
   };
 
+  // A past batch's rows, read on the click that opens it (and kept for the page).
+  const [opened, setOpened] = useState<Record<number, ImportRow[] | "loading">>({});
+  const batchFile = async (b: Batch) => {
+    const r = await getJson<{ name: string; csv: string; rows: unknown }>(`/api/pharmacy/imports?id=${b.id}`);
+    const list = (Array.isArray(r.rows) ? r.rows : []).filter((x) => x && typeof x === "object").map((x) => normalizeRow(x as Partial<ImportRow>));
+    setOpened((o) => ({ ...o, [b.id]: list }));
+    return r;
+  };
   const redownload = async (b: Batch) => {
-    try { const r = await getJson<{ name: string; csv: string }>(`/api/pharmacy/imports?id=${b.id}`); download(r.name, r.csv); }
+    try { const r = await batchFile(b); download(r.name, r.csv); }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
+  const toggleBatch = async (b: Batch) => {
+    if (opened[b.id]) { setOpened(({ [b.id]: _gone, ...o }) => { void _gone; return o; }); return; }
+    setOpened((o) => ({ ...o, [b.id]: "loading" }));
+    try { await batchFile(b); }
+    catch (e) { setOpened(({ [b.id]: _gone, ...o }) => { void _gone; return o; }); toast.error(e instanceof Error ? e.message : String(e)); }
   };
 
   // ── vendor groups ──
@@ -568,22 +582,77 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
         </div>
       </div>
 
-      <details className="border-t border-slate-200 px-3 py-2">
-        <summary className="flex cursor-pointer items-center gap-1 text-xs font-medium text-slate-600"><FileSpreadsheet aria-hidden="true" className="size-3.5" /> File ERP đã xuất {batches ? `(${batches.length})` : ""}</summary>
-        {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-600">Chưa xuất file nào.</p>}
+      <div className="border-t border-slate-200 px-3 py-2">
+        <h3 className="flex items-center gap-1 text-xs font-semibold text-slate-700"><History aria-hidden="true" className="size-3.5" /> Đã gửi trước đây {batches ? `(${batches.length})` : ""}</h3>
+        {batches && batches.length === 0 && <p className="mt-1 text-xs text-slate-600">Chưa gửi lần nào.</p>}
         {batches && batches.length > 0 && (
           <ul className="mt-1 divide-y divide-slate-100 text-xs">
-            {batches.map((b) => (
-              <li key={b.id} className="flex flex-wrap items-center gap-2 py-1">
-                <span className="font-medium">{b.name}</span>
-                <span className="text-slate-500">{b.row_count} thuốc · {when(b.created_at)}{b.created_by ? ` · ${b.created_by}` : ""}</span>
-                <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={() => void redownload(b)}><Download aria-hidden="true" /> Tải lại</Button>
-              </li>
-            ))}
+            {batches.map((b) => {
+              const got = opened[b.id];
+              const Chevron = got ? ChevronDown : ChevronRight;
+              return (
+                <li key={b.id} className="py-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" className="flex items-center gap-1 rounded text-left hover:text-sky-800 focus-visible:outline-2 focus-visible:outline-sky-600" aria-expanded={!!got} onClick={() => void toggleBatch(b)}>
+                      <Chevron aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="font-medium">{b.name}</span>
+                    </button>
+                    <span className="text-slate-500">{b.row_count} thuốc · {when(b.created_at)}{b.created_by ? ` · ${b.created_by}` : ""}</span>
+                    <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={() => void redownload(b)}><Download aria-hidden="true" /> Tải file ERP</Button>
+                  </div>
+                  {got === "loading" && <p className="flex items-center gap-1 py-1 pl-5 text-slate-500"><Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> Đang mở…</p>}
+                  {Array.isArray(got) && <PastRows rows={got} vendors={vendors} />}
+                </li>
+              );
+            })}
           </ul>
         )}
-      </details>
+      </div>
     </section>
+  );
+}
+
+/** The drugs one past submission held, as they were sent (read-only). */
+function PastRows({ rows, vendors }: { rows: ImportRow[]; vendors: Vendor[] }) {
+  if (!rows.length) return <p className="py-1 pl-5 text-slate-500">Không có dòng nào.</p>;
+  const vendorOf = (id: number | null) => { const v = vendors.find((x) => x.id === id); return v ? vendorLabel(v) : id ? `#${id}` : ""; };
+  return (
+    <div className="mt-1 overflow-x-auto pl-5">
+      <table className="w-full text-xs">
+        <thead className="text-left text-slate-500">
+          <tr>
+            <th className="px-1 font-medium">#</th>
+            <th className="px-1 font-medium">Tên thuốc</th>
+            <th className="px-1 font-medium">Mã hàng</th>
+            <th className="px-1 font-medium">Hoạt chất, hàm lượng</th>
+            <th className="px-1 font-medium">Quy cách</th>
+            <th className="px-1 text-right font-medium">Giá 1 hộp gồm VAT</th>
+            <th className="px-1 text-right font-medium">Giá bán / đv</th>
+            <th className="px-1 font-medium">Nhà cung cấp</th>
+            <th className="px-1 font-medium">SĐK</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {rows.map((r, i) => {
+            const box = Number(r.box_cost.replace(/\D/g, ""));
+            const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
+            return (
+              <tr key={i} className="align-top">
+                <td className="px-1 tabular-nums text-slate-500">{i + 1}</td>
+                <td className="px-1 font-medium">{r.name}{r.unit ? <span className="font-normal text-slate-500"> · {r.unit}</span> : null}</td>
+                <td className="px-1 font-mono">{r.code}</td>
+                <td className="px-1">{r.active}</td>
+                <td className="px-1">{r.packaging}{perBox(r) ? <span className="text-slate-500"> ({perBox(r)} đv)</span> : null}</td>
+                <td className="px-1 text-right tabular-nums">{box ? vnd(box) : ""}</td>
+                <td className="px-1 text-right tabular-nums">{price ? vnd(price) : ""}</td>
+                <td className="px-1">{vendorOf(r.vendor_id)}</td>
+                <td className="px-1">{r.reg_no}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

@@ -7,7 +7,8 @@ import { batchName, erpCsv, isBlank, normalizeRow, rowProblems, type ImportRow, 
 // POST {rows}: called once every row is in KiotViet. The FILE is built here from
 // the rows and the vendor list as stored, so what is kept is what was sent; it is
 // saved, then returned for the browser to download. GET: the past submissions;
-// GET ?id=: one of them again, as its file.
+// GET ?id=: one of them again — its file and the rows it held (shown on the page
+// when a past batch is opened, user 2026-12-14; read on that click only).
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   const id = Number(req.nextUrl.searchParams.get("id"));
   try {
     if (Number.isSafeInteger(id) && id > 0) {
-      const [b] = await sbSelect<{ name: string; csv: string }>("pharmacy_import_batches", `select=name,csv&id=eq.${id}`);
+      const [b] = await sbSelect<{ name: string; csv: string; rows: unknown }>("pharmacy_import_batches", `select=name,csv,rows&id=eq.${id}`);
       return b ? NextResponse.json(b) : err("Không tìm thấy", 404);
     }
     const batches = await sbSelect("pharmacy_import_batches", "select=id,name,row_count,created_by,created_at&order=created_at.desc&limit=50");
