@@ -3,6 +3,8 @@ import { adminName } from "@/lib/admin-session";
 import { sbInsert, sbInsertOne, sbPatch, sbSelect } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
 import type { Vendor } from "@/lib/pharmacy-import";
+import { ORDER_SELECT } from "@/lib/pharmacy-restock";
+import type { OpenOrder } from "@/app/api/pharmacy/restock/route";
 
 // ── /api/pharmacy/orders — order requests from the "Đặt hàng" tab ───────────
 // POST {orders: [{vendor_id, lines: [{drug_id, sku_code, product, boxes, per_box,
@@ -11,7 +13,10 @@ import type { Vendor } from "@/lib/pharmacy-import";
 // counts as "đang về" in pharmacy_restock. PATCH {id, po_number}: the PO number
 // Procurement gave it. PATCH {id, action: received|cancelled} closes it. PATCH
 // {line_id, stock_out: true|false}: the vendor cannot supply that line ("Hết
-// hàng"), so it no longer counts as coming. Nothing here contacts a vendor.
+// hàng"), so it no longer counts as coming. GET: every CLOSED order (received or
+// cancelled, any age, newest first, ≤200) with its lines, for "Đơn đã đặt trước
+// đây" — read only when that section is opened (user, 2026-12-14). Nothing here
+// contacts a vendor.
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 const MAX_LINES = 300;
@@ -23,6 +28,14 @@ const cleanLine = (l: LineIn) => ({
   box_word: String(l?.box_word ?? "").trim().toLowerCase().slice(0, 20) || "hộp",
   unit_cost: Number(l?.unit_cost) > 0 && Number(l?.unit_cost) < 1e9 ? Number(l?.unit_cost) : null,
 });
+
+export async function GET() {
+  try {
+    const orders = await sbSelect<OpenOrder>("pharmacy_orders",
+      `select=${ORDER_SELECT}&status=in.(received,cancelled)&order=ordered_on.desc,id.desc&limit=200`);
+    return NextResponse.json({ orders });
+  } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
+}
 
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => null) as { orders?: { vendor_id?: unknown; lines?: LineIn[] }[] } | null;
