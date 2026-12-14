@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { Building2, CalendarClock, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Link2, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,14 +8,17 @@ import { fold } from "@/lib/pharmacy-drugs";
 import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, stockWarnings, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
 import type { OpenOrder, UnlinkedSku } from "@/app/api/pharmacy/restock/route";
+import { adoptRestockDraft, cleanRestockDraft, emptyRestockDraft, mergeRestockDraft, type RestockDraft } from "@/lib/pharmacy-shared";
+import { useSharedState } from "@/lib/use-shared-state";
+import { SharedNote } from "@/components/shared-note";
 
 // /pharmacy → "Đặt hàng" (#dat-hang, the first tab, 2026-12-11): what to order, by vendor.
 // The draft starts EMPTY (user, 2026-12-11): drugs are put on it with "Thêm thuốc
 // cần đặt" (any drug with a KiotViet product, any of its products), and the
 // suggestions — the last 8 weeks of prescriptions against this morning's KiotViet
 // stock (lib/pharmacy-restock.ts) — join it only when "Gợi ý theo đơn kê" is on.
-// The draft (drugs, boxes, product picked) is kept in this browser until the
-// order is made. Loaded on tab open and on "Tải lại" only. "Tạo phiếu đặt hàng" saves one order per vendor and downloads the day's
+// The draft (drugs, boxes, product picked) is SHARED by everyone until the order is
+// made (user, 2026-12-14; lib/pharmacy-shared.ts) — the switch stays per person. Loaded on tab open and on "Tải lại" only. "Tạo phiếu đặt hàng" saves one order per vendor and downloads the day's
 // sheet in Procurement's own layout ("Order thuoc final - request.xlsx"); the PO
 // number they give each vendor's order is typed back here.
 
@@ -28,17 +31,9 @@ interface Data {
 
 const RULE = `Đề xuất khi tồn + đang về còn dưới ${REORDER_WEEKS} tuần kê đơn; đặt đủ ${COVER_WEEKS} tuần, làm tròn lên cả hộp. `
   + `Kê đơn = ${WINDOW_WEEKS} tuần gần nhất. Thuốc kê trong ít hơn ${MIN_WEEKS} tuần không được đề xuất.`;
-const DRAFT_KEY = "pharmacy-restock-draft-v1";
+const DRAFT_KEY = "pharmacy-restock-draft-v1";   // the per-browser draft before 2026-12-14: joined in once, then removed
 const SUGGEST_KEY = "pharmacy-restock-suggest-v1";
-interface Draft { added: number[]; typed: Record<number, string>; sku: Record<number, string> }
-function readDraft(): Draft {
-  const empty: Draft = { added: [], typed: {}, sku: {} };
-  if (typeof window === "undefined") return empty;
-  try {
-    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as Partial<Draft> | null;
-    return { added: Array.isArray(d?.added) ? d.added.filter(Number.isSafeInteger) : [], typed: d?.typed ?? {}, sku: d?.sku ?? {} };
-  } catch { return empty; }
-}
+type Draft = RestockDraft;
 const POLICY: Record<string, string> = { stock: "Giữ trong kho (chưa có trên KiotViet)", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới" };
 const input = "h-8 rounded-md border border-slate-300 bg-white px-2 text-sm outline-none placeholder:text-slate-500 focus-visible:border-sky-500 focus-visible:ring-2 focus-visible:ring-sky-500/30";
 const num = (v: number, d = 0) => v.toLocaleString("vi-VN", { maximumFractionDigits: d });
@@ -83,12 +78,14 @@ export function PharmacyRestock() {
   const [error, setError] = useState("");
   const [migration, setMigration] = useState(false);
   const [loading, setLoading] = useState(false);
-  // Lazy reads: nothing from the draft is rendered before the data arrives, so the
-  // server's first render and the browser's agree.
-  const [draft0] = useState(readDraft);
-  const [typed, setTyped] = useState<Record<number, string>>(draft0.typed);
-  const [added, setAdded] = useState<number[]>(draft0.added);
-  const [skuPick, setSkuPick] = useState<Record<number, string>>(draft0.sku);
+  const [draft, setDraft, sync] = useSharedState<Draft>("restock-draft", {
+    initial: emptyRestockDraft(), clean: cleanRestockDraft, merge: mergeRestockDraft,
+    local: { key: DRAFT_KEY, adopt: adoptRestockDraft },
+  });
+  const { typed, added, sku: skuPick } = draft;
+  const part = <K extends keyof Draft>(k: K) => (f: SetStateAction<Draft[K]>) =>
+    setDraft((d) => ({ ...d, [k]: typeof f === "function" ? (f as (v: Draft[K]) => Draft[K])(d[k]) : f }));
+  const setTyped = part("typed"), setAdded = part("added"), setSkuPick = part("sku");
   const [suggest, setSuggest] = useState(() => typeof window !== "undefined" && localStorage.getItem(SUGGEST_KEY) === "1");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
@@ -102,9 +99,6 @@ export function PharmacyRestock() {
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ added, typed, sku: skuPick })); } catch { /* private mode: the draft lives until reload */ }
-  }, [added, typed, skuPick]);
   useEffect(() => { try { localStorage.setItem(SUGGEST_KEY, suggest ? "1" : "0"); } catch { /* ignore */ } }, [suggest]);
 
   /** The line as it will be ordered: with the KiotViet product picked for it. */
@@ -226,7 +220,7 @@ export function PharmacyRestock() {
       const { date } = await api<{ ids: number[]; date: string }>("/api/pharmacy/orders", json("POST", { orders: ready.orders }));
       toast.success(`Đã lưu phiếu ${ready.lines} thuốc, ${ready.orders.length} nhà cung cấp`);
       await downloadSheet(date).catch((e) => toast.error(`Đã lưu phiếu nhưng chưa tải được file: ${e instanceof Error ? e.message : e}`));
-      setTyped({}); setAdded([]); setSkuPick({});
+      setDraft(emptyRestockDraft());
       await load();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(""); }
@@ -291,6 +285,7 @@ export function PharmacyRestock() {
           <input type="checkbox" checked={suggest} onChange={(e) => setSuggest(e.target.checked)} className="size-4 accent-sky-600" />
           Gợi ý theo đơn kê <span className="text-slate-500">({toOrder})</span> <Hint text={RULE} />
         </label>
+        <SharedNote sync={sync} what="Phiếu đang soạn" migration="20261214100000_pharmacy_shared_state.sql" />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>
             {loading ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <RefreshCw aria-hidden="true" />} Tải lại

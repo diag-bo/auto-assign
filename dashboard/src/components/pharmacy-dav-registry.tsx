@@ -5,8 +5,10 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Database, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cleanRefresh } from "@/lib/pharmacy-shared";
+import { useSharedState } from "@/lib/use-shared-state";
 import {
-  newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_GIVE_UP, REFRESH_PAGE, REFRESH_PAUSE_MS, REFRESH_RETRY_WAITS_MS,
+  newRefresh, pageFailed, refreshDone, REFRESH_GIVE_UP, REFRESH_PAGE, REFRESH_PAUSE_MS, REFRESH_RETRY_WAITS_MS,
   type DavItem, type RefreshState,
 } from "@/lib/pharmacy-drugs";
 
@@ -113,21 +115,24 @@ export function ActiveLine({ it }: { it: DavItem }) {
 }
 
 /** How fresh our DAV copy is, and the button that takes it again. */
-const SAVED = "pharmacy-dav-refresh-v1";
-const saveRun = (s: RefreshState | null) => {
-  try { if (s) localStorage.setItem(SAVED, JSON.stringify(s)); else localStorage.removeItem(SAVED); } catch { /* private mode: no resume */ }
-};
+// The resume point is SHARED (user, 2026-12-14): a run stopped on one computer is
+// carried on from any other ("Chép tiếp"). lib/pharmacy-shared.ts, last run wins.
+const SAVED = "pharmacy-dav-refresh-v1";   // the per-browser resume point before 2026-12-14: joined in once
+const sameRun = (a: RefreshState | null, b: RefreshState | null) => JSON.stringify(a) === JSON.stringify(b);
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 export function DavRefresh() {
   const [last, setLast] = useState<string | null | undefined>(undefined);
   const [run, setRun] = useState<{ done: number; total: number; note?: string } | null>(null);
-  const [saved, setSaved] = useState<RefreshState | null>(null);
+  const [saved, setSaved] = useSharedState<RefreshState | null>("dav-refresh", {
+    initial: null, clean: cleanRefresh,
+    merge: (base, mine, theirs) => (sameRun(mine, base) ? theirs : mine),   // untouched here → theirs; else this run's
+    local: { key: SAVED, adopt: (shared, local) => shared ?? local },
+  });
   const stop = useRef(false);
 
   useEffect(() => {
     getJson<{ refreshed_at: string | null }>("/api/pharmacy/dav-registry").then((r) => setLast(r.refreshed_at), () => setLast(null));
-    try { setSaved(readRefreshState(localStorage.getItem(SAVED))); } catch { /* no storage */ }
   }, []);
 
   /** One DAV page, tried 1 + REFRESH_RETRY_WAITS_MS.length times. null = still failing. */
@@ -149,7 +154,7 @@ export function DavRefresh() {
     let s: RefreshState = resume && saved ? { ...saved } : newRefresh(new Date().toISOString());
     let streak = 0, down = false;
     const show = (note?: string) => setRun({ done: s.next, total: s.total, note });
-    const keep = () => { saveRun(s); setSaved(s); };
+    const keep = () => setSaved(s);
     show();
     try {
       // 1. Pages that failed last time, first.
@@ -183,12 +188,12 @@ export function DavRefresh() {
     }
     const doneCount = n(Math.min(s.next, s.total || s.next));
     if (refreshDone(s)) {
-      saveRun(null); setSaved(null); setLast(s.at);
+      setSaved(null); setLast(s.at);
       toast.success(`Đã chép xong ${n(s.total)} thuốc từ DAV`);
       return;
     }
     if (s.next === 0 && s.failed.length === 0) {   // nothing was read: no point keeping a resume point
-      saveRun(null); setSaved(null);
+      setSaved(null);
       if (down) toast.error("Cục Quản lý Dược không trả lời — danh sách giữ nguyên. Thử lại sau.");
       else if (!stop.current) toast.error("DAV không trả về thuốc nào — danh sách giữ nguyên.");
       return;
