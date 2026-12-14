@@ -46,6 +46,12 @@ ok("never before opening", earlyPickupMin({ nearestPscKm: 1, hours: { "1": { ope
 ok("opening only on another day is ignored", earlyPickupMin({ nearestPscKm: 1, hours: { "2": { open: "09:00" } } }, TODAY)! < at("06:00"));
 ok("closed today → unchanged", earlyPickupMin({ nearestPscKm: 1, hours: { "1": { closed: true } } }, TODAY) === null);
 ok("nothing known → unchanged", earlyPickupMin({ nearestPscKm: null, hours: null }, TODAY) === null);
+const t6 = earlyPickupMin(uyen, TODAY, at("06:00"))!;
+ok(`first shift 06:00 → ride counted from 06:00: ${fmtClock(t6)}`, t6 === t + 30);
+ok("a shift from before the day start changes nothing", earlyPickupMin(uyen, TODAY, at("05:00")) === t);
+ok("ride unknown, opening unknown: not before the first shift", earlyPickupMin({ nearestPscKm: null, hours: { "1": { open: "05:00" } } }, TODAY, at("07:00")) === at("07:00"));
+const p6 = earlyPlan(job({ from: "08:00", to: "08:30" }), { today: TODAY, nowMin: DAY_START_MIN, rolled: false, facts: uyen, dutyFromMin: at("06:00") });
+ok("plan with a 06:00 shift: window + rule at shift start + ride", p6.window?.from === t6 && p6.ruleAtMin === t6);
 ok("Monday is key 1, Sunday 7", weekdayKey(TODAY) === "1" && weekdayKey("2026-12-13") === "7");
 
 console.log("plans");

@@ -45,7 +45,7 @@ import { loadLeaveEntries, isDriverOnLeave, resolveSubstitute, type LeaveEntry }
 import { publishNoDriverRoutes } from "./psc-no-driver";
 import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-driver";
 import { sbSelect } from "./supabase-rest";
-import { earlyPlan, isBookedAhead, fmtClock, type EarlyPlan, type LocationFacts } from "./early-dispatch";
+import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, type EarlyPlan, type LocationFacts } from "./early-dispatch";
 import type { WeekHours } from "./location-hours";
 import { noteFingerprint } from "./engine-trial";
 import { recheckMode, isRecheckable, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
@@ -767,6 +767,18 @@ async function locationFacts(ids: string[], today: string): Promise<Map<string, 
   for (const id of ids) { const hit = locationFactsCache.get(id); if (hit?.day === today) out.set(id, hit.facts); }
   if (locationFactsCache.size > 2_000) for (const [id, v] of locationFactsCache) if (v.day !== today) locationFactsCache.delete(id);
   return out;
+}
+
+// First minute from the start of the day (before noon) at which a config rule covers
+// this pickup → drop-off. In memory, no read. The driver of that rule starts then.
+function firstDutyMin(config: Config, customerId: string, dropoffId: string | null, today: string): number | null {
+  for (let m = DAY_START_MIN; m < MORNING_CUTOFF_MIN; m++) {
+    const at = parseVnTimestamp(`${today} ${fmtClock(m)}:00`);
+    const status = getDriversOnDuty(config, customerId, at, dropoffId)[1];
+    if (status === "happy" || status === "clash") return m;
+    if (status === "no_mapping" || status === "no_dropoff_rule") return null;
+  }
+  return null;
 }
 
 // Jobs whose pickup window this instance already tried to re-time today: a refused or
@@ -2911,8 +2923,10 @@ export async function autoAssignCycle(
       const nowMin = vnMinutesSinceMidnight();
       for (const j of early) {
         const cid = getCustomerIdFromJob(j);
+        const dropId = j.stops?.find((s) => s.stop_type_id === 2)?.customer_id ?? null;
         earlyPlans.set(j.job_id, earlyPlan(j, {
           today, nowMin, rolled: rolledToday.has(j.job_id), facts: (cid && facts.get(cid)) || null,
+          dutyFromMin: cid ? firstDutyMin(config, cid, dropId, today) : null,
         }));
       }
     }

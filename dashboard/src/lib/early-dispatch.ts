@@ -10,8 +10,10 @@
  * whatever time the driver's shift started (job 34566715: driver on shift from
  * 06:00, job sent 07:04, clinic 31 km away, arrived 08:42 for 08:00–08:30). Now
  * they are sent at once from DAY_START, and the pickup time becomes the time a
- * driver can really get there: DAY_START + the ride from the location's closest
- * PSC — never before the location opens that day.
+ * driver can really get there: the ride from the location's closest PSC, counted
+ * from DAY_START or from the first shift that covers the location, whichever is
+ * later (user, 2026-12-14: a 06:00 driver cannot make a 05:30 pickup) — and never
+ * before the location opens that day.
  *
  * A booked-ahead job keeps its own time when it is an afternoon slot (from
  * MORNING_CUTOFF): a clinic that asked for 15:00 is not sent a driver at 06:30.
@@ -68,10 +70,11 @@ export interface LocationFacts {
   hours: WeekHours | null;
 }
 
-/** Earliest a driver can be there: DAY_START + the ride from the closest PSC, not
- *  before opening, rounded up to 5 minutes. null when neither fact is known or the
- *  location is closed today. */
-export function earlyPickupMin(facts: LocationFacts, today: string): number | null {
+/** Earliest a driver can be there: the ride from the closest PSC, counted from
+ *  DAY_START or from `dutyFromMin` (the first minute a config rule covers the
+ *  location today) if later, not before opening, rounded up to 5 minutes. null when
+ *  neither the ride nor the opening is known, or the location is closed today. */
+export function earlyPickupMin(facts: LocationFacts, today: string, dutyFromMin?: number | null): number | null {
   const day = facts.hours?.[weekdayKey(today)];
   if (day?.closed) return null;
   const open = clockMin(day?.open);
@@ -79,7 +82,8 @@ export function earlyPickupMin(facts: LocationFacts, today: string): number | nu
     ? Math.ceil(smartRideMins(facts.nearestPscKm * ROAD_PER_STRAIGHT_KM))
     : null;
   if (ride == null && open == null) return null;
-  const t = Math.max(ride == null ? 0 : DAY_START_MIN + ride, open ?? 0);
+  const base = Math.max(DAY_START_MIN, dutyFromMin ?? 0);
+  const t = Math.max(ride == null ? 0 : base + ride, open ?? 0, ride == null && dutyFromMin != null ? dutyFromMin : 0);
   return Math.ceil(t / 5) * 5;
 }
 
@@ -97,9 +101,14 @@ export interface EarlyPlan {
 /** What to do with one job. `facts` may be null (not looked up / unknown). */
 export function earlyPlan(
   job: Pick<Job, "create_ts" | "scheduled_delivery_ts" | "labels" | "stops">,
-  opts: { today: string; nowMin: number; rolled: boolean; facts: LocationFacts | null },
+  opts: {
+    today: string; nowMin: number; rolled: boolean; facts: LocationFacts | null;
+    /** First minute (from DAY_START, before MORNING_CUTOFF) a config rule covers the
+     *  pickup today; null/absent = none found or not asked. */
+    dutyFromMin?: number | null;
+  },
 ): EarlyPlan {
-  const { today, nowMin, rolled, facts } = opts;
+  const { today, nowMin, rolled, facts, dutyFromMin } = opts;
   const ahead = !rolled && isBookedAhead(job, today);
   if (!rolled && !ahead) return { sendNow: false };
   const w = job.stops?.find((s) => s.stop_type_id === 1)?.delivery_windows?.[0];
@@ -113,7 +122,7 @@ export function earlyPlan(
   const early = from == null || nowMin < from - GATE_LEAD_MIN;
   if (early && !afternoon) {
     plan.sendNow = true;
-    const target = facts ? earlyPickupMin(facts, today) : null;
+    const target = facts ? earlyPickupMin(facts, today, dutyFromMin) : null;
     if (target != null && target !== from) {
       const len = from != null && to != null && to > from ? to - from : DEFAULT_SLOT_MIN;
       plan.window = { from: target, to: target + len };
