@@ -137,6 +137,24 @@ async function setCachedDistances(entries: DistanceEntry[]): Promise<void> {
 }
 
 /**
+ * Hand-checked corrections, by cache key (the truncated coords — see distKey).
+ * A pair here answers with this road km whatever the cache or a provider says;
+ * its cached minutes are kept. Checked against Google Maps on 2026-12-15 (70 most
+ * used + longest routes; project file km-check/cached-km-vs-google-2026-12-15.csv):
+ * 66 matched, these 4 were 1–2 km SHORTER than Google's shortest walking route.
+ * Free (no lookup) and applied on read, so it reaches the engine, TAT and pay
+ * archiving alike from now on; days already archived keep their frozen km.
+ */
+export const KM_OVERRIDES: Record<string, number> = {
+  // D015 (Biên Hòa) ↔ D004 (Lê Văn Việt): cached 15.57 / 15.05, Google walk 17.0
+  "dist:v1:10.94730,106.82841>10.84737,106.77657": 17.0,
+  "dist:v1:10.84737,106.77657>10.94730,106.82841": 17.0,
+  // D009 ↔ D001: cached 8.63 / 9.32, Google walk 10.1 (driving 10.7 / 12.1)
+  "dist:v1:10.82720,106.62474>10.77508,106.67271": 10.1,
+  "dist:v1:10.77508,106.67271>10.82720,106.62474": 10.1,
+};
+
+/**
  * Shared resolve flow, cheapest source first:
  *   1. self-pair (origin == destination) → 0 km, no lookup at all
  *   2. Redis cache (one pipelined MGET)
@@ -174,7 +192,8 @@ async function resolvePairs(
   const cached = await getCachedDistances(pending.map((i) => keyOf(unique[i])));
   const misses: number[] = [];
   cached.forEach((c, j) => {
-    if (c) results[pending[j]] = { ...c, source: "cache" };
+    const fix = KM_OVERRIDES[keyOf(unique[pending[j]])];
+    if (c) results[pending[j]] = { ...c, ...(fix != null ? { distance_km: fix } : {}), source: "cache" };
     else misses.push(pending[j]);
   });
 
@@ -188,7 +207,8 @@ async function resolvePairs(
       const u = unique[misses[j]];
       const value = { ...f, from: u.from, to: u.to };
       if (!isStoredDistance(value)) return;
-      results[misses[j]] = { ...f, source: "api" };
+      const fix = KM_OVERRIDES[keyOf(u)];
+      results[misses[j]] = { ...f, ...(fix != null ? { distance_km: fix } : {}), source: "api" };
       toStore.push({ key: keyOf(u), value });
     });
     await saveDistances(toStore);
