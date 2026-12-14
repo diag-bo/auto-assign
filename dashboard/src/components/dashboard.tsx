@@ -775,7 +775,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         : "text-slate-600 border-transparent hover:bg-slate-100 hover:text-slate-900"
     }`;
   // Engine switch colour: red only when it is OFF during the hours the engine
-  // runs by itself (05:30–22:00, WINDOW_START_MIN/WINDOW_END_MIN in
+  // runs by itself (05:00–22:00, WINDOW_START_MIN/WINDOW_END_MIN in
   // lib/auto-arm.ts) — inside those hours off means someone is holding it off,
   // which is the case that leaves jobs unassigned. Off overnight is routine: grey.
   const vnNowMin = (() => {

@@ -17,7 +17,7 @@ import { createMorningReads } from "@/lib/morning-reads";
 import { recoverMorning } from "@/lib/morning-recovery";
 import { maybeAutoUpdatePickupEtas } from "@/lib/pickup-setup-auto";
 import { maybeSundayRosterPost } from "@/lib/sunday-roster-zalo";
-import { maybePharmacySync } from "@/lib/pharmacy-sync";
+import { maybePharmacySync, pharmacySyncDue } from "@/lib/pharmacy-sync";
 import { PRIMARY_HOST } from "@/lib/self-url";
 import { maybeClientBotGuides } from "@/lib/client-bot-actions";
 import { maybeAlertFailedDeliveries } from "@/lib/labcenter-failed";
@@ -81,7 +81,14 @@ export async function GET(req: NextRequest) {
   // Labcenter outsource deliveries that failed → admin Zalo, each once. ≤1 Labcenter read / 10 min.
   after(() => maybeAlertFailedDeliveries());
 
-  // 1) Switch off? Inside 05:30–22:00 the engine should be running, so self-heal
+  // The pharmacy's morning sync runs on this ping (once a day, 05:00–05:30): leave it
+  // the invocation rather than risk a cycle beside it; the next ping runs the engine.
+  if (await pharmacySyncDue()) {
+    after(archive);
+    return NextResponse.json({ ran: false, skipped: "pharmacy-sync" });
+  }
+
+  // 1) Switch off? Inside 05:00–22:00 the engine should be running, so self-heal
   //    by auto-arming — unless someone turned it off by hand, which now holds
   //    until they turn it back on. A held engine emails a daily reminder instead.
   //    Outside the window (overnight) we leave it off.

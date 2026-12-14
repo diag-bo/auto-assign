@@ -93,6 +93,20 @@ export async function syncPrescriptions(day: string, skuCodes: Set<string>): Pro
   return { requests: details.length, lines: lines.length, newNames: review.size };
 }
 
+/** Will this ping's maybePharmacySync claim and run the day's sync? The engine arms
+ *  at 05:00 too (2026-12-14), and the sync plus a cycle in one 60 s invocation could
+ *  be killed together — a kill keeps the 7-day claim, losing the day's stock. So the
+ *  cron skips its cycle on exactly that ping. One Redis read, 05:00–05:30 only. */
+export async function pharmacySyncDue(now = new Date()): Promise<boolean> {
+  const { hours, minutes } = vnHoursMinutes(now);
+  const mins = hours * 60 + minutes;
+  if (mins < WINDOW_START_MIN || mins >= WINDOW_END_MIN) return false;
+  if (missingPharmacySupabaseEnv().length) return false;
+  const redis = sharedRedis();
+  if (!redis) return false;
+  return !(await redis.exists(`pharmacy:sync:${vnDate(now)}`).catch(() => 1));
+}
+
 /** The cron's call: free outside 05:00–05:30 VN, one Redis claim a day inside it. A
  *  failure releases the claim so the next ping retries.
  *  ponytail: a whole missed window loses that day's opening stock and prescriptions;

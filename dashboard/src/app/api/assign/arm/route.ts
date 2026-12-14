@@ -22,7 +22,7 @@ import { adminName } from "@/lib/admin-session";
 export const maxDuration = 60;
 
 // Manual arm always succeeds and runs until the next 22:00 VN auto-off (shared
-// with the cron's auto-arm). The engine also auto-arms across 05:30–22:00, so a
+// with the cron's auto-arm). The engine also auto-arms across 05:00–22:00, so a
 // manual arm is mainly for arming early, switching env, or after a manual off.
 //
 // A manual off is sticky: it sets a hold that survives every cron ping and every

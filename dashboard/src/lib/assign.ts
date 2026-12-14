@@ -15,7 +15,7 @@ import { detectAndCreateViaLegs, PSC_VIA_LABEL } from "./via-legs";
 import { cleanupStaleTrips } from "./cleanup-trips";
 import { completeArrivedReturns } from "./return-autocomplete";
 import type { MorningReads } from "./morning-reads";
-import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readDropoffSwaps, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
+import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readCarriedJobs, markRolledOver, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
 import { PSC_TABLE, isClosingWindow, closingClockMin, pickAssignedSwitches, planDropoff, resolveOpenDropoff, fmtMin, pscCode, type PscTable, type DropoffSwapRecord } from "./psc-closing";
 import { isValidDriverId, invalidateConfigCache, loadConfig } from "./config";
 import { hasInactiveStop } from "./location-status";
@@ -45,6 +45,9 @@ import { loadLeaveEntries, isDriverOnLeave, resolveSubstitute, type LeaveEntry }
 import { publishNoDriverRoutes } from "./psc-no-driver";
 import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-driver";
 import { sbSelect } from "./supabase-rest";
+import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, type EarlyPlan, type LocationFacts } from "./early-dispatch";
+import type { WeekHours } from "./location-hours";
+import { MORNING_PASS_FROM_MIN } from "./auto-arm";
 import { noteFingerprint } from "./engine-trial";
 import { recheckMode, isRecheckable, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
 
@@ -732,6 +735,56 @@ async function pickupEtaMins(ids: string[]): Promise<Record<string, number>> {
   }
   return out;
 }
+
+// Closest-PSC distance and opening hours per pickup client, for jobs sent at the start
+// of the day (lib/early-dispatch.ts). Asked only for booked-ahead / rolled jobs, once
+// per client per instance per day: two small Supabase reads on the morning they appear.
+const locationFactsCache = new Map<string, { day: string; facts: LocationFacts }>();
+async function locationFacts(ids: string[], today: string): Promise<Map<string, LocationFacts>> {
+  const need = [...new Set(ids)].filter(
+    (id) => /^[0-9a-f-]{36}$/i.test(id) && locationFactsCache.get(id)?.day !== today,
+  );
+  if (need.length) {
+    const clients = await sbSelect<{ customer_id: string; nearest_psc_km: number | null; labcenter_location_id: number | null }>(
+      "master_clients_read",
+      `select=customer_id,nearest_psc_km,labcenter_location_id&customer_id=in.(${need.join(",")})`,
+    );
+    const lcIds = [...new Set(clients.map((c) => c.labcenter_location_id).filter((x): x is number => Number.isInteger(x)))];
+    const hours = lcIds.length
+      ? await sbSelect<{ lc_location_id: number; hours: WeekHours | null }>(
+        "location_hours", `select=lc_location_id,hours&lc_location_id=in.(${lcIds.join(",")})`)
+      : [];
+    const byLc = new Map(hours.map((h) => [h.lc_location_id, h.hours]));
+    for (const id of need) locationFactsCache.set(id, { day: today, facts: { nearestPscKm: null, hours: null } });
+    for (const c of clients) {
+      const km = c.nearest_psc_km == null ? null : Number(c.nearest_psc_km);
+      locationFactsCache.set(c.customer_id, {
+        day: today,
+        facts: { nearestPscKm: Number.isFinite(km) ? km : null, hours: c.labcenter_location_id == null ? null : byLc.get(c.labcenter_location_id) ?? null },
+      });
+    }
+  }
+  const out = new Map<string, LocationFacts>();
+  for (const id of ids) { const hit = locationFactsCache.get(id); if (hit?.day === today) out.set(id, hit.facts); }
+  if (locationFactsCache.size > 2_000) for (const [id, v] of locationFactsCache) if (v.day !== today) locationFactsCache.delete(id);
+  return out;
+}
+
+// First minute from the start of the day (before noon) at which a config rule covers
+// this pickup → drop-off. In memory, no read. The driver of that rule starts then.
+function firstDutyMin(config: Config, customerId: string, dropoffId: string | null, today: string): number | null {
+  for (let m = DAY_START_MIN; m < MORNING_CUTOFF_MIN; m++) {
+    const at = parseVnTimestamp(`${today} ${fmtClock(m)}:00`);
+    const status = getDriversOnDuty(config, customerId, at, dropoffId)[1];
+    if (status === "happy" || status === "clash") return m;
+    if (status === "no_mapping" || status === "no_dropoff_rule") return null;
+  }
+  return null;
+}
+
+// Jobs whose pickup window this instance already tried to re-time today: a refused or
+// ignored write is not repeated every three minutes.
+const earlyRetimed = new Map<number, string>();
 
 /**
  * Push a one-time Zalo alert to the supervisor group for every pickup
@@ -1813,6 +1866,9 @@ export async function rolloverUnfinishedJobs(
         const { ok, status } = await updateJobScheduledDeliveryTs(job.job_id, `${toDate} 00:00:00`, env);
         if (ok) {
           bumped.add(job.job_id);
+          // Remembered for the whole day: the cycle sends a rolled job out NOW
+          // (no parking to its window, the rule on duty now). See rolledToday.
+          await markRolledOver(job.job_id, env, toDate);
           log(`Job ${job.job_id} - ROLLED OVER to ${toDate} (chưa xử lý xong hôm qua) | ${route}`, "INFO");
         } else {
           log(`Job ${job.job_id} - Rollover to ${toDate} failed (HTTP ${status}) | ${route}`, "WARN");
@@ -2443,7 +2499,9 @@ export async function autoAssignCycle(
   // Claimed ONCE here and reused by the proxy sweep further down — both are "the
   // first armed cycle of the day does this", and a second gate would just be a
   // second write asking the same question. A targeted manual assign never claims it.
-  isMorningPass = !onlyJobIds && (await claimMorningPass(today, env));
+  // Not before 05:30 (MORNING_PASS_FROM_MIN): the engine arms at 05:00, but the TAT
+  // archive seals yesterday from 05:30 off the pre-rollover timeline.
+  isMorningPass = !onlyJobIds && vnMinutesSinceMidnight() >= MORNING_PASS_FROM_MIN && (await claimMorningPass(today, env));
 
   if (isMorningPass) {
     // Rides the claim above rather than buying its own: trims the run log and
@@ -2837,12 +2895,44 @@ export async function autoAssignCycle(
   // passed — that still lets a job diverted last night go back to its own PSC this
   // morning. The swap records are read only for jobs created before today, once per
   // job per instance per day, here once and never per job.
+  //
+  // The same read says which of them the morning rollover carried in from yesterday
+  // (`rolledToday`): those are already a day late, so they go out NOW — see the
+  // window gate and jobTime below.
   let dropoffCtx: DropoffCtx = { table: null, swaps: new Map(), today };
+  let rolledToday = new Set<number>();
   if (jobs.length > 0) {
     const table: PscTable = isClosingWindow() ? PSC_TABLE : new Map();
     const carried = jobs.filter((j) => !!j.create_ts && j.create_ts.slice(0, 10) < today).map((j) => j.job_id);
-    const swaps = carried.length > 0 ? await readDropoffSwaps(carried, env, today) : new Map<number, DropoffSwapRecord>();
-    dropoffCtx = { table, swaps, today };
+    const read = carried.length > 0
+      ? await readCarriedJobs(carried, env, today)
+      : { swaps: new Map<number, DropoffSwapRecord>(), rolled: new Set<number>() };
+    dropoffCtx = { table, swaps: read.swaps, today };
+    rolledToday = read.rolled;
+  }
+
+  // Jobs waiting before the day began — booked on an earlier day for today, or rolled
+  // in from yesterday — go out now, with a pickup time a driver can make
+  // (lib/early-dispatch.ts). Facts are read only for those, once per client per day.
+  const earlyPlans = new Map<number, EarlyPlan>();
+  {
+    const early = jobs.filter((j) => rolledToday.has(j.job_id) || isBookedAhead(j, today));
+    if (early.length > 0) {
+      const ids = early.map((j) => getCustomerIdFromJob(j)).filter((x): x is string => !!x);
+      const facts = await locationFacts(ids, today).catch((e) => {
+        log(`⚠️  Early dispatch: location facts failed to load (${String(e).slice(0, 80)}) — pickup times kept`, "WARN");
+        return new Map<string, LocationFacts>();
+      });
+      const nowMin = vnMinutesSinceMidnight();
+      for (const j of early) {
+        const cid = getCustomerIdFromJob(j);
+        const dropId = j.stops?.find((s) => s.stop_type_id === 2)?.customer_id ?? null;
+        earlyPlans.set(j.job_id, earlyPlan(j, {
+          today, nowMin, rolled: rolledToday.has(j.job_id), facts: (cid && facts.get(cid)) || null,
+          dutyFromMin: cid ? firstDutyMin(config, cid, dropId, today) : null,
+        }));
+      }
+    }
   }
 
   const processJob = async (job: Job): Promise<void> => {
@@ -2991,9 +3081,39 @@ export async function autoAssignCycle(
     if (closedKey) activeRouteMap.set(closedKey, jobId);
 
     // ── Delivery window gate: park jobs whose window is >60 min away ─────────
+    // Not a job the rollover carried in from yesterday. Its window is YESTERDAY's
+    // appointment — the re-date keeps the clock time, so a 14:00 pickup nobody
+    // collected yesterday was parked until 13:00 TODAY, while Cartrack's "driver can
+    // start job" (set by the re-date) said 05:3x. It is already a day late: it goes
+    // to a driver now (user, 2026-12-14).
+    const rolled = rolledToday.has(jobId);
+    const early = earlyPlans.get(jobId);
     const pickupStop = job.stops?.find((s) => s.stop_type_id === 1);
+    // A job waiting since before today starts gets the pickup time a driver can make
+    // from 05:30 — the ride from its closest PSC, never before it opens. One stop write,
+    // once; every stop echoed with its note and no todos, so the to-dos are kept.
+    if (early?.window && pickupStop && earlyRetimed.get(jobId) !== today) {
+      earlyRetimed.set(jobId, today);
+      const was = fmtPickupWindow(job) ?? "không có giờ";
+      const tf = `${fmtClock(early.window.from)}:00+07:00`, tt = `${fmtClock(early.window.to)}:00+07:00`;
+      const stops = (job.stops ?? [])
+        .filter((st) => st.stop_id && st.stop_type_id && st.customer_id)
+        .map((st) => ({
+          stop_id: st.stop_id!, stop_type_id: st.stop_type_id!, customer_id: st.customer_id!,
+          ...(st.note ? { note: st.note } : {}),
+          ...(st.stop_type_id === 1 ? { delivery_windows: [{ time_from: tf, time_to: tt }] } : {}),
+        }));
+      const res = await updateJobStops(jobId, stops, env).catch(() => ({ ok: false, status: 0 }));
+      if (res.ok) {
+        pickupStop.delivery_windows = [{ time_from: tf, time_to: tt }];
+        log(`Job ${jobId} - Giờ lấy mẫu ${was} → ${fmtClock(early.window.from)}–${fmtClock(early.window.to)} (${rolled ? "chuyển từ hôm qua" : "đặt trước"}, gửi tài xế ngay) | ${route}`, "INFO");
+      } else {
+        log(`Job ${jobId} - Could not re-time pickup (HTTP ${res.status}); sent with ${was} | ${route}`, "WARN");
+      }
+    }
+    if (earlyRetimed.size > 2_000) for (const [id, d] of earlyRetimed) if (d !== today) earlyRetimed.delete(id);
     const windowTimeFrom = pickupStop?.delivery_windows?.[0]?.time_from;
-    if (windowTimeFrom) {
+    if (windowTimeFrom && !rolled && !early?.sendNow) {
       // For scheduled jobs (scheduled_delivery_ts set to a future date), use that
       // date when parsing the window time — otherwise multi-day windows are always
       // parsed against today and appear to be in the past.
@@ -3029,9 +3149,17 @@ export async function autoAssignCycle(
       // 15:40 release until 16:15 (job 34503015). Never scheduled_delivery_ts here: for
       // an ASAP-converted job that is the create time, e.g. 05:56 for a 14:30 window,
       // before any shift starts.
-      jobTime = windowTimeFrom
-        ? new Date()
-        : parseVnTimestamp(job.scheduled_delivery_ts || job.create_ts);
+      // A rolled job likewise takes the rule on duty NOW: its scheduled_delivery_ts
+      // is the rollover's own stamp (~05:30), and a branch with no rule at that
+      // hour failed it as NO DRIVER on every cycle of the day.
+      // A job sent at the start of the day is ruled at its morning pickup time: at
+      // 05:30 most shifts have not begun, and the driver for a 06:30 pickup is the one
+      // on duty at 06:30 (lib/early-dispatch.ts).
+      jobTime = early?.ruleAtMin != null
+        ? parseVnTimestamp(`${today} ${fmtClock(early.ruleAtMin)}:00`)
+        : windowTimeFrom || rolled || early
+          ? new Date()
+          : parseVnTimestamp(job.scheduled_delivery_ts || job.create_ts);
       if (isNaN(jobTime.getTime())) jobTime = new Date();
     } catch {
       jobTime = new Date();

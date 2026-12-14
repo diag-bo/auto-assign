@@ -10,9 +10,16 @@ import {
 } from "./smart-log-kv";
 
 // The engine should be ON every day across this window. It auto-offs at the end
-// (22:00) and auto-ons at the start (05:30) — no manual morning arming needed.
+// (22:00) and auto-ons at the start (05:00; 05:30 until 2026-12-14, moved so jobs
+// booked the day before reach drivers earlier — lib/early-dispatch.ts) — no manual
+// morning arming needed.
 // End is exclusive so the 22:00 auto-off is never immediately re-armed.
-export const WINDOW_START_MIN = 5 * 60 + 30; // 05:30
+export const WINDOW_START_MIN = 5 * 60;      // 05:00 — the cron's first ping of the day
+/** The once-a-day morning pass (rollover, proxy sweep, maintenance) waits for this:
+ *  the TAT archive seals yesterday from 05:30 off the same pre-rollover timeline
+ *  read (tat-archive.ts), and a rollover before it would re-date yesterday's
+ *  unfinished jobs out of the day being sealed. */
+export const MORNING_PASS_FROM_MIN = 5 * 60 + 30; // 05:30
 export const WINDOW_END_MIN = 22 * 60;       // 22:00
 
 const AUTO_OFF_HHMMSS = "22:00:00";
@@ -42,7 +49,7 @@ export type AutoArmOutcome =
   | { kind: "held"; hold: ArmHold };
 
 /**
- * Called when the cron finds the engine OFF. Inside the 05:30–22:00 window the
+ * Called when the cron finds the engine OFF. Inside the 05:00–22:00 window the
  * engine should normally be running, so self-heal by arming it (prod / smart,
  * armedBy "auto") — UNLESS a human turned it off.
  *
@@ -81,7 +88,7 @@ export async function autoArmIfDue(): Promise<AutoArmOutcome | null> {
   void pushRunLog([{
     ts: vnTimestamp(),
     level: "OK",
-    msg: "🟢 ENGINE AUTO-ARMED (05:30–22:00 window)",
+    msg: "🟢 ENGINE AUTO-ARMED (05:00–22:00 window)",
   }]).catch(() => {});
 
   return { kind: "armed", state };

@@ -1579,46 +1579,83 @@ const DROPOFF_SWAP_PREFIX = "dropoff_swap:";
 const DROPOFF_SWAP_TTL_S = 7 * 86_400;
 const dropoffSwapKey = (env: string, jobId: number) => `${DROPOFF_SWAP_PREFIX}${env}:${jobId}`;
 
+// ── Jobs the morning rollover carried in from yesterday ─────────────────────
+// One key per rolled job (`rolled_over:<env>:<jobId>` = the day it was rolled TO),
+// written by rolloverUnfinishedJobs — a handful a morning. Cartrack keeps nothing
+// that says "this was yesterday's", and the cycle needs to know on EVERY cycle of
+// the day, not just the morning one: most rolled jobs fail their first try at 05:30
+// because no shift has started. Read in the SAME MGET as the swap records (the same
+// jobs — created before today — and the same once-per-job-per-instance-per-day
+// memo), so it costs no command of its own.
+const ROLLED_PREFIX = "rolled_over:";
+const ROLLED_TTL_S = 2 * 86_400;
+const rolledKey = (env: string, jobId: number) => `${ROLLED_PREFIX}${env}:${jobId}`;
+
 // jobId → the VN day it was last looked up, and what was found. Per instance on
 // purpose: a stuck job (no driver, no mapping) is re-offered every cycle all day,
 // and without this it would cost a command every time.
-const swapChecked = new Map<number, { day: string; rec: DropoffSwapRecord | null }>();
+const swapChecked = new Map<number, { day: string; rec: DropoffSwapRecord | null; rolled: boolean }>();
 
-/** Swap records for these jobs, from memory where this instance already looked
- *  today and one MGET for the rest. Never throws: an unreadable record means the
- *  job is judged on where it points now, which is the pre-feature behaviour. */
-export async function readDropoffSwaps(
+/** What Redis holds about jobs carried in from an earlier day: the PSC-closing
+ *  swap records, and which of them the rollover brought into `today`. From memory
+ *  where this instance already looked today and ONE MGET for the rest. Never
+ *  throws: an unreadable record means the job is judged as it looks now, which is
+ *  the pre-feature behaviour. */
+export async function readCarriedJobs(
   jobIds: number[],
   env: string,
   today: string,
-): Promise<Map<number, DropoffSwapRecord>> {
-  const out = new Map<number, DropoffSwapRecord>();
+): Promise<{ swaps: Map<number, DropoffSwapRecord>; rolled: Set<number> }> {
+  const swaps = new Map<number, DropoffSwapRecord>();
+  const rolled = new Set<number>();
   const unknown: number[] = [];
   for (const id of jobIds) {
     const hit = swapChecked.get(id);
-    if (hit && hit.day === today) { if (hit.rec) out.set(id, hit.rec); }
-    else unknown.push(id);
+    if (hit && hit.day === today) {
+      if (hit.rec) swaps.set(id, hit.rec);
+      if (hit.rolled) rolled.add(id);
+    } else unknown.push(id);
   }
-  if (unknown.length === 0) return out;
+  if (unknown.length === 0) return { swaps, rolled };
   const redis = getRedis();
-  if (!redis) return out;
+  if (!redis) return { swaps, rolled };
   try {
-    const raw = await redis.mget<(DropoffSwapRecord | string | null)[]>(...unknown.map((id) => dropoffSwapKey(env, id)));
+    const keys = unknown.flatMap((id) => [dropoffSwapKey(env, id), rolledKey(env, id)]);
+    const raw = await redis.mget<(DropoffSwapRecord | string | null)[]>(...keys);
     unknown.forEach((id, i) => {
-      const v = raw[i];
+      const v = raw[2 * i];
       const rec = v ? (typeof v === "string" ? (JSON.parse(v) as DropoffSwapRecord) : v) : null;
       const ok = rec && rec.from && rec.to ? rec : null;
-      swapChecked.set(id, { day: today, rec: ok });
-      if (ok) out.set(id, ok);
+      const isRolled = String(raw[2 * i + 1] ?? "") === today;
+      swapChecked.set(id, { day: today, rec: ok, rolled: isRolled });
+      if (ok) swaps.set(id, ok);
+      if (isRolled) rolled.add(id);
     });
   } catch { /* retried next cycle: nothing was memoised */ }
   // Keep the memo from growing for the life of a warm instance.
   if (swapChecked.size > 2_000) for (const [id, v] of swapChecked) if (v.day !== today) swapChecked.delete(id);
-  return out;
+  return { swaps, rolled };
+}
+
+/** Record that the rollover carried this job into `toDate`. Best-effort: without
+ *  it the job is treated like any other (parked to its window, ruled at its
+ *  scheduled time) — the behaviour before this existed. */
+export async function markRolledOver(jobId: number, env: string, toDate: string): Promise<void> {
+  const prev = swapChecked.get(jobId);
+  // Only a memo for the same day can be updated; any other is dropped, so the
+  // next read asks Redis for both keys.
+  if (prev?.day === toDate) prev.rolled = true;
+  else swapChecked.delete(jobId);
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    await redis.set(rolledKey(env, jobId), toDate, { ex: ROLLED_TTL_S });
+  } catch { /* the job is then treated as a normal one */ }
 }
 
 export async function writeDropoffSwap(jobId: number, env: string, rec: DropoffSwapRecord, today: string): Promise<void> {
-  swapChecked.set(jobId, { day: today, rec });
+  const prev = swapChecked.get(jobId);
+  swapChecked.set(jobId, { day: today, rec, rolled: prev?.day === today && prev.rolled });
   const redis = getRedis();
   if (!redis) return;
   try {
@@ -1627,7 +1664,8 @@ export async function writeDropoffSwap(jobId: number, env: string, rec: DropoffS
 }
 
 export async function deleteDropoffSwap(jobId: number, env: string, today: string): Promise<void> {
-  swapChecked.set(jobId, { day: today, rec: null });
+  const prev = swapChecked.get(jobId);
+  swapChecked.set(jobId, { day: today, rec: null, rolled: prev?.day === today && prev.rolled });
   const redis = getRedis();
   if (!redis) return;
   try {
