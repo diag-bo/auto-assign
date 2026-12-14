@@ -14,7 +14,7 @@ import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, clearedCodes, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, misaWorkbook, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, clearedCodes, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
 import { employmentOf } from "@/lib/driver-label";
@@ -81,8 +81,8 @@ export async function handOffShift(src: { code?: string; driver_id?: string }, t
     handoff: { employee_code: fromCode, expected: expectedOf(plans, fromCode) } });
   return { misa: hasMisaCode(to.employee_code), name: shortName(to.name) };
 }
-const shortName = (label: string) => label.replace(/^.*?\b(DC|PT)[A-Z0-9]*\s+/, "") || label;
-const NO_CODE_HINT = "chưa có mã nhân viên MISA (DC…), nên chưa gửi được MISA. Thêm mã vào tên Cartrack; lịch tự nối khi có mã";
+const shortName = personName;
+const NO_CODE_HINT = "chưa có mã nhân viên MISA (DC…), nên chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau (hoặc bấm Kiểm tra lại) tự gán mã theo tên và nối lịch";
 
 function downloadMisaFile(plans: FtPlan[], holidays: Set<string>, from: string, to: string, activeCodes: Set<string>) {
   const { wb, rows, noCode, fileName } = misaWorkbook(plans, holidays, from, to, clearedCodes(plans, from, activeCodes));
@@ -404,7 +404,8 @@ export function FtPlanPanel() {
                     <span className="font-medium text-slate-900">{fs[0].full_name}</span> {hasMisaCode(fs[0].employee_code) && <span className="text-slate-500">{fs[0].employee_code}</span>}
                     <ul className="ml-4 list-disc text-slate-700">
                       {fs.slice(0, 8).map((f, i) => (
-                        <li key={i}>{f.date ? `${dmy(f.date)}: ` : ""}{FINDING_TEXT[f.kind]}{f.date ? ` — lịch năm ${f.plan}, MISA ${f.misa}` : ""}</li>
+                        <li key={i}>{f.date ? `${dmy(f.date)}: ` : ""}{FINDING_TEXT[f.kind]}{f.date ? ` — lịch năm ${f.plan}, MISA ${f.misa}` : ""}
+                          {f.kind === "no_code" && f.misa && <> · <b>MISA có nhiều người cùng tên ({f.misa})</b>: ghi đúng mã vào tên Cartrack</>}</li>
                       ))}
                       {fs.length > 8 && <li>… và {fs.length - 8} ngày nữa</li>}
                     </ul>

@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/ft-plan.test.mts
  */
 import assert from "node:assert/strict";
-import { clearedCodes, comparePlan, groupByWeek, hasMisaCode, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
+import { clearedCodes, comparePlan, groupByWeek, hasMisaCode, matchMisaCodes, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
 
 const w = (s: string, e: string): FtDay => ({ start: s, end: e });
 const monSat = (s: string, e: string): FtDay[] => [null, w(s, e), w(s, e), w(s, e), w(s, e), w(s, e), w(s, e)];
@@ -80,6 +80,19 @@ const exNb = misaExportRows([a1, nb], "2027-01-01", "2027-01-31", hol);
 assert.deepEqual(exNb.rows.map((r) => r.code), ["DC1"]);
 assert.deepEqual(exNb.noCode, ["Nguyễn Quý Bình"]);
 assert.deepEqual(comparePlan([nb], [], hol, "2027-01-01", "2027-01-06", new Set()).map((x) => x.kind), ["no_code"]);
+
+// Detecting the code: a no-code FT driver whose name matches exactly one MISA
+// person no driver holds gets that code; namesakes are left to a person.
+const drv = (id: string, name: string, code = `driver:${id}`, active = true) => ({ driver_id: id, name, employee_code: code, active });
+const roster = [drv("b", "F - P - DCBU Nguyễn Quý Bình"), drv("y", "F - P - DC101676 Y Quý", "DC101676"),
+  drv("p", "P - P - PTBU Nguyễn Quý Bình"), drv("h", "F - P - DCBU Lê Văn Hùng"), drv("t", "F - P - DCBU Trần An")];
+const seen = [{ employee_code: "DC102300", full_name: "Nguyen Quy Binh" }, { employee_code: "DC101676", full_name: "Y Quý" },
+  { employee_code: "DC102301", full_name: "Lê Văn Hùng" }, { employee_code: "DC102302", full_name: "Lê văn hùng" }];
+const mm = matchMisaCodes(roster, seen);
+assert.deepEqual(mm.links, [{ driver_id: "b", name: "Nguyễn Quý Bình", code: "DC102300" }]); // PT twin never; held code never
+assert.deepEqual(mm.ambiguous, [{ driver_id: "h", name: "Lê Văn Hùng", candidates: ["DC102301", "DC102302"] }]);
+assert.equal(matchMisaCodes([drv("b", "F - P - DCBU Nguyễn Quý Bình", undefined, false)], seen).links.length, 0); // inactive
+assert.equal(matchMisaCodes([drv("b", "F - P - DCBU Nguyễn Quý Bình"), drv("c", "F - C - DCBU Nguyễn Quý Bình")], seen).links.length, 0); // two asking
 
 // Giao ca: Y Quý's plan ended 14/12, recorded that day. MISA still holds his
 // pushed January → the check reports it, and January's file CLEARS him (a blank

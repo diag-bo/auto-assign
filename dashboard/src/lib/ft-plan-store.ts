@@ -1,10 +1,10 @@
 /** Lịch ca năm: Supabase reads/writes. SERVER ONLY. Rules live in ft-plan.ts. */
-import { sbPatch, sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
+import { sbInsert, sbPatch, sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { loadHolidays } from "./holidays";
 import { shiftDrivers } from "./driver-shifts";
 import { employmentOf } from "./driver-label";
 import { UUID } from "./master-reconcile";
-import { cleanWeek, comparePlan, hasMisaCode, weekError, type FtDay, type FtFinding, type FtPlan, type MisaDay } from "./ft-plan";
+import { cleanWeek, comparePlan, hasMisaCode, matchMisaCodes, weekError, type FtDay, type FtFinding, type FtPlan, type MisaDay } from "./ft-plan";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PLAN_COLS = "id,driver_id,employee_code,full_name,unit,position,labor_type,days,active_from,active_to,note,revision,updated_at,updated_by";
@@ -32,6 +32,34 @@ export async function rekeyPlans(plans: FtPlan[], drivers: Drivers): Promise<FtP
   }
   return moves.size ? plans.map((p) => (moves.has(p.employee_code) ? { ...p, employee_code: moves.get(p.employee_code)! } : p)) : plans;
 }
+/**
+ * A full-time driver with no staff code whose name matches exactly one unclaimed
+ * MISA person gets that code written to master_drivers.roster — the same field the
+ * master sync fills from a Cartrack name — so Lịch ca, leave and this plan link to
+ * them without waiting for the Cartrack rename (user, 2026-12-15). Only where the
+ * roster still has no code; logged to master_action_logs. Returns the drivers with
+ * the new codes in place, and the names that matched more than one person.
+ */
+export async function linkMisaCodes(drivers: Drivers, misa: { employee_code: string; full_name: string }[], by: string) {
+  const { links, ambiguous } = matchMisaCodes(drivers, misa);
+  const done = new Map<string, string>();
+  for (const l of links) {
+    try {
+      const [cur] = await sbSelectAll<{ roster: Record<string, unknown> | null }>("master_drivers", `select=roster&driver_id=eq.${l.driver_id}`, "driver_id.asc");
+      if (!cur || (typeof cur.roster?.employee_code === "string" && cur.roster.employee_code.trim())) continue;
+      const out = await sbPatch("master_drivers", `driver_id=eq.${l.driver_id}&or=(roster->>employee_code.is.null,roster->>employee_code.eq.)`,
+        { roster: { ...(cur.roster ?? {}), employee_code: l.code } });
+      if (!out.length) continue;
+      done.set(l.driver_id, l.code);
+      await sbInsert("master_action_logs", [{ action: "Gán mã MISA Log", occurred_at: new Date().toISOString(), driver_id: l.driver_id, job_id: null,
+        details: { code: l.code, name: l.name, by, why: "Trùng tên với nhân viên MISA chưa gắn tài xế" } }]).catch((e) => console.error("[ft-plan] link log failed:", e));
+      console.log(`[ft-plan] linked ${l.name} → ${l.code}`);
+    } catch (e) { console.error(`[ft-plan] link ${l.name} → ${l.code} failed:`, e); }
+  }
+  return { drivers: done.size ? drivers.map((d) => (done.has(d.driver_id) ? { ...d, employee_code: done.get(d.driver_id)! } : d)) : drivers,
+    linked: links.filter((l) => done.has(l.driver_id)), ambiguous };
+}
+
 /** Plans with placeholder codes re-keyed (rekeyPlans). */
 export const loadPlansFor = async (drivers: Drivers) => rekeyPlans(await loadPlans(), drivers);
 /** Codes of active full-time drivers. */
@@ -100,17 +128,22 @@ export async function checkRange(): Promise<{ from: string; to: string }> {
 }
 
 /** Plan vs what MISA returned, over the sync's pay periods. Supabase only. */
-export async function comparePlanWithMisa(): Promise<{ from: string; to: string; findings: FtFinding[] }> {
+export async function comparePlanWithMisa(by = "đồng bộ MISA"): Promise<{ from: string; to: string; findings: FtFinding[] }> {
   const { from, to } = await checkRange();
-  const [rawPlans, holidays, drivers, misa] = await Promise.all([
+  const [rawPlans, holidays, rawDrivers, misa] = await Promise.all([
     loadPlans(), holidayDates(), shiftDrivers(),
     sbSelectAll<MisaDay>("driver_shifts",
       `select=employee_code,full_name,shift_date,slot,day_type,start_time,end_time&source=eq.MISA&employee_code=like.DC*&shift_date=gte.${from}&shift_date=lte.${to}`,
       "employee_code.asc,shift_date.asc,slot.asc"),
   ]);
+  // A new hire HR has since added to MISA: link the code first, so the same pass re-keys their plan.
+  const { drivers, ambiguous } = await linkMisaCodes(rawDrivers, misa, by);
   const plans = await rekeyPlans(rawPlans, drivers);
   const ftCodes = activeFtCodes(drivers);
-  return { from, to, findings: comparePlan(plans, misa, holidays, from, to, ftCodes) };
+  const unsure = new Map(ambiguous.map((a) => [`driver:${a.driver_id}`, a.candidates.join(", ")]));
+  const findings = comparePlan(plans, misa, holidays, from, to, ftCodes)
+    .map((f) => (f.kind === "no_code" && unsure.has(f.employee_code) ? { ...f, misa: unsure.get(f.employee_code)! } : f));
+  return { from, to, findings };
 }
 
 /** Run after every MISA sync (morning and manual): the result feeds Cần xử lý. */

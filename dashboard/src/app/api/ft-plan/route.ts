@@ -21,10 +21,12 @@ export const preferredRegion = "sin1";
 
 export async function GET(req: NextRequest) {
   try {
-    const [rawPlans, drivers, holidays, check, live] = await Promise.all([
+    // "Kiểm tra lại" may link a new hire's MISA code (and re-key their plan): run it
+    // before reading the plans and drivers this answer shows.
+    const live = req.nextUrl.searchParams.get("compare") === "1" ? await comparePlanWithMisa(adminName(req) || "dashboard") : null;
+    const [rawPlans, drivers, holidays, check] = await Promise.all([
       loadPlans(), shiftDrivers(), loadHolidays(true),
-      sbSelect<{ checked_at: string; range_from: string; range_to: string; findings: unknown[] }>("ft_plan_check", "select=checked_at,range_from,range_to,findings&id=eq.1"),
-      req.nextUrl.searchParams.get("compare") === "1" ? comparePlanWithMisa() : Promise.resolve(null),
+      live ? Promise.resolve([]) : sbSelect<{ checked_at: string; range_from: string; range_to: string; findings: unknown[] }>("ft_plan_check", "select=checked_at,range_from,range_to,findings&id=eq.1"),
     ]);
     const plans = await rekeyPlans(rawPlans, drivers);
     return NextResponse.json({
