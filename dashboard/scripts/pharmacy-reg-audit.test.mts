@@ -93,6 +93,8 @@ assert.deepEqual(regNoCandidates(""), []);
 const dav: DavCandidate[] = [
   { reg_no: "893110123626", product: "Clopistad plus", strength: "75mg; 100mg", expires: "2031-06-16" },
   { reg_no: "VN-20549-17", product: "Diamicron MR", strength: "30mg", expires: "2027-09-23" },
+  { reg_no: "VN-12558-11", product: "Diamicron MR", strength: "30mg", expires: null },          // old, undated
+  { reg_no: "VN-1-10", product: "Diamicron MR", strength: "30mg", expires: "2025-01-01" },       // past, flag lagging
   { reg_no: "VN-20796-17", product: "Diamicron MR 60mg", strength: "60mg", expires: "2027-09-23" },
   { reg_no: "VN-20517-17", product: "Augmentin 1g", strength: "875mg; 125mg", expires: "2027-12-30" },
   { reg_no: "VN-20169-16", product: "Augmentin 625mg tablet", strength: "500mg; 125mg", expires: "2027-12-30" },
@@ -101,7 +103,7 @@ const dav: DavCandidate[] = [
   { reg_no: "VD-1-24", product: "Metformin Stella 850", strength: "850mg", expires: "2029-01-01" },
   { reg_no: "VD-2-24", product: "Metformin 850", strength: "850mg", expires: "2030-01-01" },
 ];
-const regs = (name: string, not: string[] = []) => pickSuggestions(name, dav, not).map((s) => s.regNo);
+const regs = (name: string, not: string[] = []) => pickSuggestions(name, dav, not, "2026-12-15").map((s) => s.regNo);
 assert.equal(suggestKeyword("DIAMICRON MR 30 (Viên)"), "diamicron");
 assert.equal(suggestKeyword("5 TAB"), "");
 assert.deepEqual(regs("Clopistad 75 (Viên)"), []);                    // "plus" is another product
@@ -112,5 +114,6 @@ assert.deepEqual(regs("CRESTOR 10 (Viên)"), ["001110227726"]);
 assert.deepEqual(regs("CRESTOR 10 (Viên)", ["001110227726"]), []);   // its own number is no suggestion
 assert.deepEqual(regs("Metformin STELLA 850 (Viên)"), ["VD-1-24", "VD-2-24"]); // the maker's own first
 assert.deepEqual(regs("Cegaric 80 (Viên)"), []);
+assert.deepEqual(pickSuggestions("Oldie 5", [{ reg_no: "VD-9-10", product: "Oldie", strength: "5mg", expires: null }], [], "2026-12-15").map((s) => s.regNo), ["VD-9-10"]); // undated only when nothing is dated
 
 console.log("pharmacy-reg-audit: ok");

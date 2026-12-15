@@ -85,7 +85,7 @@ export function suggestKeyword(name: string): string {
   return alpha(name).find((w) => w.length >= 4) ?? "";
 }
 
-export function pickSuggestions(name: string, dav: DavCandidate[], not: string[] = []): Suggestion[] {
+export function pickSuggestions(name: string, dav: DavCandidate[], not: string[] = [], today = new Date().toISOString().slice(0, 10)): Suggestion[] {
   const kw = alpha(name);
   const key = suggestKeyword(name);
   if (!key) return [];
@@ -101,9 +101,13 @@ export function pickSuggestions(name: string, dav: DavCandidate[], not: string[]
     const hit = kw.filter((w) => dw.some((d) => wordMatch(w, d))).length;
     scored.push({ c, hit, extra: dw.filter((d) => !kw.some((w) => wordMatch(w, d))).length });
   }
-  scored.sort((a, b) => b.hit - a.hit || a.extra - b.extra || (b.c.expires ?? "9999").localeCompare(a.c.expires ?? "9999"));
+  // DAV keeps old numbers with no expiry date (VD-12590-10) beside the current one:
+  // a dated number wins, and an undated one is offered only when nothing is dated.
+  const dated = scored.filter((x) => x.c.expires && x.c.expires.slice(0, 10) >= today);
+  const pool = dated.length ? dated : scored.filter((x) => !x.c.expires);
+  pool.sort((a, b) => b.hit - a.hit || a.extra - b.extra || (b.c.expires ?? "").localeCompare(a.c.expires ?? ""));
   const seen = new Set<string>();
-  return scored.filter((x) => !seen.has(x.c.reg_no) && seen.add(x.c.reg_no)).slice(0, 2)
+  return pool.filter((x) => !seen.has(x.c.reg_no) && seen.add(x.c.reg_no)).slice(0, 2)
     .map((x) => ({ regNo: x.c.reg_no.trim(), product: x.c.product, expires: x.c.expires }));
 }
 
