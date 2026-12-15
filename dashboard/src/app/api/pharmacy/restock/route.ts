@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sbPatch, sbSelect, sbSelectAll } from "@/lib/supabase-rest";
 import { catalogNewSku } from "@/lib/pharmacy-catalog";
-import { missingDrugs, ORDER_SELECT, restockLines, vendorsFromBatches, type RestockRow } from "@/lib/pharmacy-restock";
+import { missingDrugs, ORDER_SELECT, packsFromBatches, restockLines, vendorsFromBatches, type RestockRow } from "@/lib/pharmacy-restock";
 import type { Vendor } from "@/lib/pharmacy-import";
 
 export const runtime = "nodejs";
@@ -42,7 +42,7 @@ export async function GET() {
       sbSelectAll<UnlinkedSku>("pharmacy_skus", "select=kiotviet_id,code,name,unit,packaging,active_element,content,on_hand&drug_id=is.null&is_active=is.true", "kiotviet_id"),
     ]);
     return NextResponse.json({
-      lines: restockLines(rows, vendorsFromBatches(batches)),
+      lines: restockLines(rows, vendorsFromBatches(batches), packsFromBatches(batches)),
       missing: missingDrugs(rows),
       vendors,
       orders,

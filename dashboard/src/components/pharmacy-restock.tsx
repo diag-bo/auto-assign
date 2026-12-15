@@ -579,6 +579,7 @@ function PackCell({ l, value, onChange }: { l: RestockLine; value: string; onCha
     );
   }
   return (
+    <div className="flex items-center gap-1">
     <select className={`${input} w-48 ${missing ? "border-amber-400 bg-amber-50 text-amber-950" : ""}`} value={picked ? String(picked.n) : ""}
       aria-label={`Quy cách đặt: ${l.sku?.name ?? l.drug}`}
       onChange={(e) => { if (e.target.value === "other") { setOther(true); onChange(""); } else onChange(e.target.value); }}>
@@ -586,6 +587,8 @@ function PackCell({ l, value, onChange }: { l: RestockLine; value: string; onCha
       {sizes.map((p) => <option key={p.n} value={String(p.n)}>{p.label}</option>)}
       <option value="other">Khác…</option>
     </select>
+    {l.pack_saved && value === "" && <Hint text="Hộp đã chọn khi tạo thuốc này ở Thuốc mới. Đổi được nếu đặt hộp khác." />}
+    </div>
   );
 }
 
