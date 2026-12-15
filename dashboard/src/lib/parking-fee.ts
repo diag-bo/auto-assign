@@ -52,7 +52,7 @@ export function toPlaces(rows: ClientRow[]): ParkingPlace[] {
 }
 
 /** Records this close are one parking: the same building geocoded twice. */
-export const SAME_PLACE_M = 40;
+export const SAME_PLACE_M = 50;
 
 /** One building, several client records: a hospital holds a record per department
  *  or doctor. BV Truyền máu Huyết học (1 DK3) is three records on one geocode, two
@@ -70,7 +70,7 @@ export function samePlace(rows: PlaceRow[]): Map<string, string> {
   const usable = rows.filter((r) => r.parking_fee_vnd != null || !/^BRA\s+-/.test(r.customer_name ?? ""));
   const up = usable.map((_, i) => i);
   const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])));
-  const CELL = 0.0005; // ~55 m, so a neighbour within SAME_PLACE_M is in this cell or the next
+  const CELL = 0.0006; // ~65 m, so a neighbour within SAME_PLACE_M is in this cell or the next
   const grid = new Map<string, number[]>();
   const located = (r: PlaceRow) => r.latitude != null && r.longitude != null && (r.latitude !== 0 || r.longitude !== 0);
   usable.forEach((r, i) => {
