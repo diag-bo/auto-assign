@@ -39,6 +39,9 @@ const conflictText = (c: MisaConflict) =>
   : c.code === "IMPORT_SELF_OVERLAP" ? "Hai ca trong file chồng giờ nhau"
   : `MISA báo ${c.code}${c.message ? `: ${c.message}` : ""}`;
 
+/** A saved change being written to MISA for just the people it touched. */
+type Sync = { codes: string[]; from: string; label: string; busy: boolean; code: string; result: MisaPush[] | null; nothing: string | null; error: string | null };
+
 type Data = { plans: FtPlan[]; drivers: FtDriver[]; holidays: { date: string; name: string }[]; check: Check | null };
 
 const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
@@ -67,7 +70,7 @@ async function postPlan(body: Record<string, unknown>) {
  * Returns null when A has no plan in force on that date (nothing to hand over),
  * else whether B can go to MISA yet.
  */
-export async function handOffShift(src: { code?: string; driver_id?: string }, toDriverId: string, from: string): Promise<{ misa: boolean; name: string } | null> {
+export async function handOffShift(src: { code?: string; driver_id?: string }, toDriverId: string, from: string): Promise<{ misa: boolean; name: string; codes: string[] } | null> {
   const { plans, drivers } = await loadPlanData();
   const to = drivers.find((d) => d.driver_id === toDriverId);
   if (!to) throw new Error("Tài xế nhận ca không phải tài xế FT đang hoạt động");
@@ -79,7 +82,7 @@ export async function handOffShift(src: { code?: string; driver_id?: string }, t
   await postPlan({ employee_code: to.employee_code, driver_id: to.driver_id, from, days: cur.days,
     expected: expectedOf(plans, to.employee_code), note: `Nhận ca của ${cur.full_name}`,
     handoff: { employee_code: fromCode, expected: expectedOf(plans, fromCode) } });
-  return { misa: hasMisaCode(to.employee_code), name: shortName(to.name) };
+  return { misa: hasMisaCode(to.employee_code), name: shortName(to.name), codes: [fromCode, to.employee_code] };
 }
 const shortName = personName;
 const NO_CODE_HINT = "chưa có mã nhân viên MISA (DC…), nên chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau (hoặc bấm Kiểm tra lại) tự gán mã theo tên và nối lịch";
@@ -138,6 +141,10 @@ export function FtPlanPanel() {
   const [showCheck, setShowCheck] = useState(false);
   const [query, setQuery] = useState("");
   const editorRef = useRef<HTMLElement>(null);
+  // "Ghi luôn vào MISA": the saved change, for just the people it touches, straight to MISA.
+  const [misaCode, setMisaCode] = useState("");
+  const [sync, setSync] = useState<Sync | null>(null);
+  const syncRef = useRef<HTMLElement>(null);
 
   const reload = useCallback(async (compare = false) => {
     setBusy(true); setError(null);
@@ -154,9 +161,28 @@ export function FtPlanPanel() {
   const nextChange = (code: string) => data?.plans.filter((p) => p.employee_code === code && p.active_from > viewDate).sort((a, b) => a.active_from.localeCompare(b.active_from))[0];
   const endsOn = (code: string) => planOn(data?.plans.filter((p) => p.employee_code === code) ?? [], viewDate)?.active_to;
 
+  /** Send the people a change touched to MISA, from `from`, through the last month
+   *  pushed. `resume` keeps the months already done on screen ("Đẩy tiếp"). */
+  const pushTargeted = async (codes: string[], from: string, label: string, code: string, opts: { skipConflicts?: boolean; resume?: boolean } = {}) => {
+    setSync((s) => ({ codes, from, label, busy: true, code: "", result: opts.resume ? s?.result ?? null : null, nothing: null, error: null }));
+    try {
+      const r = await fetch("/api/ft-plan/misa", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ only: codes, from_date: from, apply: true, code, ...(opts.skipConflicts ? { skip_conflicts: true } : {}) }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      const got = (j.months ?? []) as MisaPush[];
+      setSync((s) => s && ({ ...s, busy: false, nothing: j.nothing ?? null,
+        result: opts.resume && s.result && got.length ? [...s.result.filter((x) => x.month < got[0].month), ...got] : got }));
+      if (got.some((x) => x.imported && !x.skipped)) toast.success(`Đã ghi vào MISA: ${label}`);
+    } catch (e) { setSync((s) => s && ({ ...s, busy: false, error: e instanceof Error ? e.message : String(e) })); }
+  };
+  useEffect(() => { if (sync && !sync.busy) syncRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [sync]);
+
   const save = async () => {
     if (!data || !edit) return;
+    if (misaCode && !/^\d{6}$/.test(misaCode)) { toast.error("Mã MISA gồm 6 số — hoặc để trống để chỉ lưu lịch"); return; }
     setBusy(true);
+    let touched: { codes: string[]; from: string; label: string } | null = null;
     try {
       if (edit.mode === "week" || edit.mode === "add") {
         const bad = weekError(edit.days);
@@ -165,19 +191,25 @@ export function FtPlanPanel() {
         if (edit.mode === "add" && !drv) throw new Error("Chọn tài xế");
         const code = edit.mode === "add" ? drv!.employee_code : edit.code;
         await postPlan({ employee_code: code, driver_id: edit.mode === "add" ? edit.driver_id : edit.driver_id, from: edit.from, days: edit.days, expected: expectedOf(data.plans, code) });
+        touched = { codes: [code], from: edit.from, label: `${edit.mode === "add" ? shortName(drv!.name) : edit.name} từ ${dmy(edit.from)}` };
       } else if (edit.mode === "end") {
         await postPlan({ employee_code: edit.code, from: addDays(edit.from, 1), days: null, expected: expectedOf(data.plans, edit.code) });
+        touched = { codes: [edit.code], from: addDays(edit.from, 1), label: `xoá ca của ${edit.name} từ ${dmy(addDays(edit.from, 1))}` };
       } else {
         if (!edit.to) throw new Error("Chọn tài xế nhận ca");
         const done = await handOffShift({ code: edit.code }, edit.to, edit.from);
         if (!done) throw new Error("Tài xế này không có lịch vào ngày đó");
         if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
+        touched = { codes: done.codes, from: edit.from, label: `${done.name} nhận ca của ${edit.name} từ ${dmy(edit.from)}` };
       }
-      toast.success("Đã lưu lịch ca năm — nhớ đẩy lại MISA cho các tháng bị ảnh hưởng");
+      toast.success(misaCode ? "Đã lưu lịch ca năm — đang ghi vào MISA…" : "Đã lưu lịch ca năm — chưa ghi MISA (không nhập mã)");
       setEdit(null);
       await reload();
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); setBusy(false); return; }
+    setBusy(false);
+    const code = misaCode;
+    setMisaCode("");
+    if (touched && code) await pushTargeted(touched.codes, touched.from, touched.label, code);
   };
 
   const exportMonth = () => {
@@ -267,11 +299,55 @@ export function FtPlanPanel() {
           <input type="date" className={`${input} ml-2`} value={edit.from} onChange={(e) => e.target.value && setEdit({ ...edit, from: e.target.value })} />
         </label>
         {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Đẩy lại MISA các tháng chưa bắt đầu để xoá ca của {edit.name} sau ngày đó; tháng đang chạy sửa trực tiếp trong MISA.</p>}
+        <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+          <Upload className="h-4 w-4" />Ghi luôn vào MISA
+          <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+            value={misaCode} onChange={(e) => setMisaCode(e.target.value.replace(/\D/g, ""))} />
+          <span className="text-slate-500">{edit.mode === "handoff" ? `xoá ca của ${edit.name} và ghi ca người nhận` : "chỉ tài xế này"}, từ ngày áp dụng (không trước hôm nay) tới tháng cuối đã đẩy. Để trống = chỉ lưu lịch.</span>
+        </label>
         <div className="flex gap-2">
-          <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Lưu</button>
+          <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{misaCode ? "Lưu + ghi MISA" : "Lưu"}</button>
           <button className={btn} disabled={busy} onClick={() => setEdit(null)}>Huỷ</button>
         </div>
       </div>
+    </section>
+  );
+
+  const syncStopped = sync?.result?.find((x) => !x.imported) ?? null;
+  const syncResumeFrom = syncStopped && sync ? (syncStopped.month === sync.from.slice(0, 7) ? sync.from : `${syncStopped.month}-01`) : null;
+  const syncCanSkip = !!syncStopped && !syncStopped.skipped && !!syncStopped.conflicts?.length && !syncStopped.conflicts.some((c) => c.blocking);
+  const syncPanel = sync && (
+    <section ref={syncRef} className="rounded-md border border-slate-300 bg-white p-3 text-sm text-slate-900">
+      <div className="mb-1 flex items-center gap-2">
+        <h3 className="flex items-center gap-1.5 font-semibold">{sync.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Ghi vào MISA: {sync.label}</h3>
+        <button className="ml-auto rounded p-1 text-slate-700 hover:bg-slate-100" aria-label="Đóng" disabled={sync.busy} onClick={() => setSync(null)}><X className="h-4 w-4" /></button>
+      </div>
+      {sync.busy && <p className="text-slate-600">Đang gửi MISA từng tháng…</p>}
+      {sync.error && <p className="text-red-700">{sync.error} — lịch năm đã lưu; có thể đẩy tháng đó ở trên.</p>}
+      {sync.nothing && <p className="text-slate-700">{sync.nothing}</p>}
+      {sync.result?.map((r) => (
+        <div key={r.month} className="border-t border-slate-100 py-1">
+          <span className="font-medium">Tháng {monthLabel(r.month)}: </span>
+          {r.skipped ? <span className="text-slate-600">{r.skipped}</span>
+            : r.imported ? <span className="text-emerald-800">đã ghi{r.findings === null ? " (chưa đọc lại được)" : r.findings.length ? `, MISA đọc lại còn lệch ${r.findings.length} mục` : ", MISA đọc lại khớp"}</span>
+            : r.conflicts?.length ? <span className="text-amber-900">MISA chưa ghi — {r.conflicts.map(conflictText).join("; ")}</span>
+            : r.import_error ? <span className="text-red-700">MISA từ chối: {r.import_error}</span>
+            : <span className="text-red-700">MISA báo {r.invalid}/{r.total} dòng lỗi{r.errors[0] ? `: ${r.errors[0].message}` : ""}</span>}
+          {!!r.cleared?.length && <span className="text-slate-600"> · xoá ca: {r.cleared.join(", ")}</span>}
+          {!!r.no_code?.length && <span className="text-amber-900"> · không gửi (chưa có mã MISA): {r.no_code.join(", ")}</span>}
+        </div>
+      ))}
+      {!sync.busy && syncStopped && (syncCanSkip || syncStopped.skipped) && syncResumeFrom && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span>{syncCanSkip ? "Giống nút \"Tiếp tục\" của MISA:" : `Đẩy tiếp từ tháng ${monthLabel(syncStopped.month)}:`}</span>
+          <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+            value={sync.code} onChange={(e) => setSync({ ...sync, code: e.target.value.replace(/\D/g, "") })} />
+          <button className={primary} disabled={sync.code.length !== 6}
+            onClick={() => void pushTargeted(sync.codes, syncResumeFrom, sync.label, sync.code, { skipConflicts: syncCanSkip, resume: true })}>
+            <Upload className="h-4 w-4" />{syncCanSkip ? "Vẫn đẩy, bỏ qua cảnh báo" : "Đẩy tiếp"}
+          </button>
+        </div>
+      )}
     </section>
   );
 
@@ -427,6 +503,7 @@ export function FtPlanPanel() {
               <Plus className="h-4 w-4" />Thêm tài xế{unplanned.length ? ` (${unplanned.length} chưa có lịch)` : ""}
             </button>
           </div>
+          {syncPanel}
           {edit?.mode === "add" && editor}
           {q && !shown.length && <p className="text-sm text-slate-600">Không có tài xế nào khớp “{query}” trong lịch ngày {dmy(viewDate)}.</p>}
           <ul className="flex flex-col gap-2">
