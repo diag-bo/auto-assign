@@ -397,7 +397,11 @@ function retailerIdOf(jwt: string): number {
   }
 }
 
-export interface CreatedProduct { id: number; code: string; name: string; basePrice: number }
+export interface CreatedProduct {
+  id: number; code: string; name: string; basePrice: number;
+  /** Set when KiotViet made the product but did not keep a SĐK we sent. */
+  warning?: string;
+}
 
 /** Create one drug the way KiotViet's own "+ Tạo mới > Thuốc" form does
  *  (kiotviet-drug.ts has the layout), then read the product list back: the answer
@@ -423,7 +427,13 @@ export async function createDrugProduct(drug: NewKiotDrug): Promise<CreatedProdu
   if (!hit) {
     throw new Error(`KiotViet không báo lỗi nhưng không thấy sản phẩm mới trong danh sách. Trả lời: ${created.slice(0, 200)}`);
   }
-  return { id: hit.id, code: hit.code, name: hit.name, basePrice: hit.basePrice };
+  // KiotViet answers 200 and silently drops a drug block it does not accept (batch 1,
+  // 14/12). The same list read shows whether the SĐK landed.
+  const warning = drug.regNo.trim() && !hit.regNo
+    ? `KiotViet đã tạo ${hit.code} nhưng không lưu SĐK ${drug.regNo.trim()}: mở sản phẩm trong KiotViet, Chỉnh sửa, điền thông tin thuốc`
+    : undefined;
+  if (warning) console.warn("[kiotviet] drug block dropped", hit.code);
+  return { id: hit.id, code: hit.code, name: hit.name, basePrice: hit.basePrice, ...(warning ? { warning } : {}) };
 }
 
 /** Run a KiotViet call with a session token, logging in again once if it was refused. */

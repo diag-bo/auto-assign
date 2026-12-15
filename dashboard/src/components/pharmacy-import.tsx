@@ -308,6 +308,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     let list = rows;
     const seq = order.filter((i) => !isBlank(list[i]) && !list[i]._done);
     const cat = { linked: 0, added: 0, names: 0, missed: 0 };
+    const noReg: string[] = [];   // created, but KiotViet did not keep the SĐK
     const tally = (c?: Catalogued) => {
       if (!c || "error" in c) { cat.missed += 1; return; }
       cat.linked += 1; cat.added += c.added ? 1 : 0; cat.names += c.names;
@@ -319,13 +320,14 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
         const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
         let done = "", error = "";
         try {
-          const res = await getJson<{ product: { code: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
+          const res = await getJson<{ product: { code: string; warning?: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
             code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: normalizeRegNo(r.reg_no) || r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
             manufacturer: r.company, country: r.country, prescription: r.rx,
             catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) },
           }));
           done = res.product.code;
+          if (res.product.warning) noReg.push(res.product.code);
           tally(res.catalog);
         } catch (e) {
           const body = (e as { body?: { code?: string; catalog?: Catalogued } }).body;
@@ -346,6 +348,12 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       });
       setRows(blankTable());
       setGroups([]);
+      if (noReg.length) {
+        toast.warning(`KiotViet không lưu SĐK cho ${noReg.length} thuốc: ${noReg.join(", ")}`, {
+          description: "Mở từng sản phẩm trong KiotViet → Chỉnh sửa → điền Số đăng ký, hoạt chất, hàm lượng. Danh mục → Kiểm tra SĐK liệt kê lại.",
+          duration: 30000,
+        });
+      }
       void loadBatches();
       onCreated?.();   // the new drugs are in Danh mục now
     } catch (e) {

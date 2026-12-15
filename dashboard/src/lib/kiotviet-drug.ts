@@ -24,6 +24,23 @@ export interface NewKiotDrug {
   manufacturer: string;   // Hãng sản xuất
   country: string;        // Nước sản xuất, as DAV writes it
   prescription: boolean;  // Thuốc kê đơn
+  dosageForm?: string;    // DAV's Dạng bào chế: "Viên nén bao phim" → route Uống
+}
+
+/** KiotViet's own id for the route "Uống" (GlobalRoaId), read off its edit form's
+ *  save on 2026-12-15. The only route id we know; any other route is left blank. */
+export const ORAL_ROA_ID = 13;
+/** KiotViet's GlobalManufacturerCountryId for Việt Nam, same capture. Others unknown:
+ *  the country NAME still goes, and the form shows it. */
+const VN_COUNTRY_ID = 15;
+
+/** "Uống" when DAV's dosage form is plainly swallowed, "" otherwise (injections,
+ *  drops, creams, suppositories, lozenges are left for a person to pick). */
+export function oralRoute(dosageForm: string | undefined): string {
+  const f = plain(dosageForm ?? "");
+  if (!f) return "";
+  if (/tiem|nho |nho$|dat|boi|xit|hit|dung ngoai|am dao|truc trang|mat|mui|tai|ngam|dan|kem|gel|mo |mo$|thuoc mo|khi dung|truyen/.test(f)) return "";
+  return /vien|nang|uong|siro|si ro|com|goi|bot pha|hon dich|dung dich uong|tra/.test(f) ? "Uống" : "";
 }
 
 // DAV writes the country in English or Vietnamese; KiotViet wants a 2-letter code
@@ -64,10 +81,17 @@ export function newDrugProblem(d: NewKiotDrug): string {
 
 /** The multipart parts of KiotViet's addmany call, in the order the web app sends them. */
 export function addManyParts(d: NewKiotDrug, retailerId: number): [string, string][] {
+  // Sent the way KiotViet's own edit form saves a drug that is NOT linked to its
+  // national catalogue (captured 2026-12-15): IsMedicineProduct on, the SĐK in
+  // RegistrationNo only. The 2026-12-08 layout put the SĐK in MedicineCode and
+  // DrugCode too, as a catalogue pick does; for a number KiotViet's catalogue does
+  // not know, it then dropped the whole drug block (batch 1, 14/12: no SĐK, hoạt
+  // chất, hàm lượng on all 7 products).
   const regNo = d.regNo.trim();
   const country = countryCode(d.country);
-  const drugGroup = regNo ? "1" : "";          // 1 = Hóa dược, what the registry pick sent
   const prescription = d.prescription ? 1 : 0;
+  const route = oralRoute(d.dosageForm);
+  const packaging = d.packaging.trim();
   const product = {
     Id: 0, ProductType: 2, CategoryId: DRUG_CATEGORY_ID, CategoryName: "", isActive: false, VariantCount: 0,
     AllowsSale: true, isDeleted: false, Code: d.code, BasePrice: d.basePrice, Cost: 0, LatestPurchasePrice: 0,
@@ -79,12 +103,14 @@ export function addManyParts(d: NewKiotDrug, retailerId: number): [string, strin
     Barcode: "", PageSize: 0, IsBatchExpireControl: true, Type4: 2, oldBaseUnit: "", Description: "",
     GenuineGuarantees: [], StoreGuarantees: [],
     RepeatGuarantee: { Uuid: -1, TimeType: 2, ProductId: 0, RetailerId: retailerId, Description: "Toàn bộ sản phẩm" },
-    ProductFormulas: [], Name: d.name.trim(), MedicineCode: regNo, RegistrationNo: regNo,
-    ActiveElement: d.ingredient.trim(), Content: d.strength.trim(),
+    ProductFormulas: [], Name: d.name.trim(), IsMedicineProduct: true, RegistrationNo: regNo,
+    ActiveElement: d.ingredient.trim(), Content: d.strength.trim(), PackagingSize: packaging,
+    GlobalRoaId: route ? ORAL_ROA_ID : null, RetailerRoaId: null, RouteOfAdministration: route,
     GlobalManufacturerName: d.manufacturer.trim(), GlobalManufacturerCountryName: d.country.trim(),
+    GlobalManufacturerCountryId: country === "VN" ? VN_COUNTRY_ID : null,
     ManufacturerId: null, GlobalManufacturerId: null, ListPriceBookDetail: [], ProductFormulasOld: [],
-    ProductImages: [], DrugCode: regNo, DrugUnit: "", ManufacturerCode: "", CountryCode: country,
-    DrugGroupCode: drugGroup, PrescriptionStatus: prescription, PackagingSpecifications: d.packaging.trim(), Routes: [],
+    ProductImages: [], DrugCode: "", DrugUnit: "", ManufacturerCode: "", CountryCode: country,
+    DrugGroupCode: "", PrescriptionStatus: prescription, PackagingSpecifications: packaging, Routes: [],
   };
   return [
     ["ListBranchsSelected", "[]"],
@@ -94,12 +120,12 @@ export function addManyParts(d: NewKiotDrug, retailerId: number): [string, strin
     ["DeletedImageId", ""],
     ["ProductImageSuggestUrl", ""],
     ["IsRetailerMedicine", "false"],
-    ["DrugCode", regNo],
+    ["DrugCode", ""],
     ["DrugUnit", ""],
-    ["PackagingSpecifications", d.packaging.trim()],
+    ["PackagingSpecifications", packaging],
     ["ManufacturerCode", ""],
     ["CountryCode", country],
-    ["DrugGroupCode", drugGroup],
+    ["DrugGroupCode", ""],
     ["PrescriptionStatus", String(prescription)],
     ["Routes", "[]"],
     ["IsUpdateAllSystem", "true"],
