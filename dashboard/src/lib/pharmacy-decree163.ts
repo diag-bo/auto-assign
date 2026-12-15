@@ -69,7 +69,7 @@ export function normalizeRegNo(raw: string | null | undefined): string {
 export type Category = "DRUG" | "SUPPLEMENT" | "MEDICAL_DEVICE" | "COSMETIC" | "UNKNOWN";
 export type Prescription = "OTC" | "ETC" | "UNKNOWN";
 export type SpecialControl = "NORMAL" | "CONTROLLED" | "UNKNOWN";
-export type DrugGroup = "CHEMICAL" | "HERBAL" | "VACCINE" | "BIOLOGICAL" | "OTHER";
+export type DrugGroup = "CHEMICAL" | "HERBAL" | "VACCINE" | "BIOLOGICAL" | "RAW_MATERIAL" | "CONTRACT" | "TRANSFERRED" | "OTHER";
 
 export interface DrugInfo {
   format: "NUMERIC_12" | "LEGACY";
@@ -83,6 +83,8 @@ export interface DrugInfo {
   specialControl: SpecialControl;
   /** 12-digit digit 6 (1–6 = which special-control list); null on legacy numbers. */
   controlCode: number | null;
+  /** That list's name: Gây nghiện, Hướng thần, Tiền chất, Thuốc độc, … */
+  controlKind: string | null;
   sequence: string | null;
   year: number | null;
   traditional: boolean;
@@ -120,7 +122,17 @@ function countryOf(code: string): string | null {
   return ranges.find(([a, b]) => n >= a && n <= b)?.[2] ?? null;
 }
 
-const GROUPS: Record<string, DrugGroup> = { "1": "CHEMICAL", "2": "HERBAL", "3": "VACCINE", "4": "BIOLOGICAL" };
+// The 12-digit layout (Thông tư 12/2025/TT-BYT, Phụ lục V): country (GS1) · group ·
+// kê đơn · special control · sequence in the year · year issued.
+const GROUPS: Record<string, DrugGroup> = {
+  "1": "CHEMICAL", "2": "HERBAL", "3": "VACCINE", "4": "BIOLOGICAL", "5": "RAW_MATERIAL", "6": "CONTRACT", "7": "TRANSFERRED",
+};
+
+/** Digit 6. 5 is common on ordinary antibiotics (levofloxacin, metronidazol): it is
+ *  the list banned in some sectors, not a narcotic — so the label names the list. */
+export const CONTROL_KINDS: Record<number, string> = {
+  1: "gây nghiện", 2: "hướng thần", 3: "tiền chất", 4: "thuốc độc", 5: "cấm dùng trong một số ngành", 6: "phóng xạ",
+};
 
 /** Two-digit year → full year: 00–69 → 20xx, 70–99 → 19xx (registrations began in the 1990s). */
 const fullYear = (yy: string) => { const n = Number(yy); return n < 70 ? 2000 + n : 1900 + n; };
@@ -138,7 +150,11 @@ function numeric12(n: string): { drug: DrugInfo; warnings: string[] } {
     drug: {
       format: "NUMERIC_12", prefix: null, countryCode: cc, country: countryOf(cc), drugGroup, prescription, specialControl,
       controlCode: specialControl === "CONTROLLED" ? control : null,
-      sequence: n.slice(6, 10), year: fullYear(n.slice(10, 12)), traditional: drugGroup === "HERBAL",
+      controlKind: specialControl === "CONTROLLED" ? CONTROL_KINDS[control] : null,
+      // The 12-digit numbers began in 2022, yet DAV lists 893115243700 (Levofloxacin
+      // SPM 500, valid to 2029) ending "00": the last two digits are not always a
+      // year, so anything before 22 is left blank rather than read as 2000.
+      sequence: n.slice(6, 10), year: Number(n.slice(10, 12)) >= 22 ? 2000 + Number(n.slice(10, 12)) : null, traditional: drugGroup === "HERBAL",
     },
     warnings,
   };
@@ -147,7 +163,7 @@ function numeric12(n: string): { drug: DrugInfo; warnings: string[] } {
 function legacyDrug(n: string): DrugInfo | null {
   if (/-H12-\d{2}$/.test(n) && /^V/.test(n)) {
     return { format: "LEGACY", prefix: "H12", countryCode: null, country: "Việt Nam", drugGroup: "HERBAL", prescription: "UNKNOWN",
-      specialControl: "UNKNOWN", controlCode: null, sequence: null, year: fullYear(n.slice(-2)), traditional: true };
+      specialControl: "UNKNOWN", controlCode: null, controlKind: null, sequence: null, year: fullYear(n.slice(-2)), traditional: true };
   }
   const m = /^(QLĐB|QLSP|QLVX|TCT|VCT|VD|VN|VS|GC)\d?-(\d{1,6})-(\d{2})$/.exec(n);
   if (!m) return null;
@@ -161,7 +177,7 @@ function legacyDrug(n: string): DrugInfo | null {
     // QLĐB is the specially-controlled series. Other legacy numbers do not say: some
     // controlled drugs carry a plain VD / VN number, so "not QLĐB" is not "normal".
     specialControl: p === "QLĐB" ? "CONTROLLED" : "UNKNOWN",
-    controlCode: null, sequence: m[2], year: fullYear(m[3]), traditional: p === "TCT" || p === "VCT",
+    controlCode: null, controlKind: null, sequence: m[2], year: fullYear(m[3]), traditional: p === "TCT" || p === "VCT",
   };
 }
 
@@ -200,7 +216,7 @@ export function categoryLabel(c: Classification): string {
     case "DRUG": {
       const d = c.drug!;
       const rx = d.prescription === "ETC" ? "kê đơn" : d.prescription === "OTC" ? "không kê đơn" : null;
-      return ["Thuốc", rx, d.specialControl === "CONTROLLED" ? "kiểm soát đặc biệt" : null].filter(Boolean).join(" · ");
+      return ["Thuốc", rx, d.specialControl === "CONTROLLED" ? (d.controlKind ? `KSĐB: ${d.controlKind}` : "kiểm soát đặc biệt") : null].filter(Boolean).join(" · ");
     }
     case "SUPPLEMENT": return c.form === "SELF_DECLARED" ? "Thực phẩm (tự công bố)" : "TPCN";
     case "MEDICAL_DEVICE": return "Thiết bị y tế";
@@ -278,7 +294,7 @@ export function onlineEligibility(c: Classification, otcVerified = false): SaleC
   if (c.category === "UNKNOWN") return { allowed: false, reason: "SĐK không đọc được: chưa biết có phải thuốc kê đơn không" };
   if (c.category !== "DRUG") return { allowed: true, reason: "Không phải thuốc: ngoài phạm vi Nghị định 163" };
   const d = c.drug!;
-  if (d.specialControl === "CONTROLLED") return { allowed: false, reason: "Thuốc kiểm soát đặc biệt: không bán online" };
+  if (d.specialControl === "CONTROLLED") return { allowed: false, reason: `Thuốc kiểm soát đặc biệt${d.controlKind ? ` (${d.controlKind})` : ""}: không bán online` };
   if (d.prescription === "ETC") return { allowed: false, reason: "Thuốc kê đơn: không bán online" };
   const otc = d.prescription === "OTC" || otcVerified;
   if (!otc) return { allowed: false, reason: "Chưa xác nhận có trong danh mục thuốc không kê đơn" };
