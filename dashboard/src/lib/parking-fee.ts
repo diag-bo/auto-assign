@@ -184,3 +184,22 @@ export function badLines(lines: unknown, places: Map<string, ParkingPlace>): str
 export function lineProblem(amount: number, times: number, fee: number | null, left: number): string | null {
   return (fee != null && amount > fee) || times > left ? "Yêu cầu không hợp lệ" : null;
 }
+
+/** A visit our records missed, added by an admin (Lương → Gửi xe). */
+export interface ExtraVisit {
+  id: number; driver_id: string; driver_name: string; place_id: string; place_name: string;
+  visit_date: string; note: string; added_by: string; created_at: string;
+}
+
+/** Why an admin's added visit is refused, or null. The day must be in the period
+ *  shown and already over: today is read from the engine's day, never from the
+ *  saved legs, so a visit added for today would not count until tomorrow anyway. */
+export function extraVisitProblem(date: unknown, note: unknown, month: string, today: string): string | null {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return "Chọn ngày.";
+  const { from, to } = payrollPeriod(month);
+  if (date < from || date > to) return "Ngày phải nằm trong kỳ đang xem.";
+  if (date >= today) return "Chỉ thêm được ngày đã qua.";
+  if (typeof note !== "string" || !note.trim()) return "Ghi lý do (vd: mã job, ai xác nhận).";
+  if (note.length > 300) return "Lý do quá dài.";
+  return null;
+}

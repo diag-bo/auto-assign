@@ -4,20 +4,23 @@
  * Lương → "Gửi xe". Claims at places with a recorded price are accepted on their
  * own; only a NEW place waits here, and approving it records the price. Any
  * submission can be cancelled with a reason, which gives its visits back.
+ * "Thêm lượt đến" adds a visit our records missed (no completed Cartrack stop),
+ * so the driver can then claim it on their own form.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { ChevronLeft, ChevronRight, Download, Loader2, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Loader2, MapPinPlus, Search, Trash2, X } from "lucide-react";
 import { driverDisplayName, staffCode } from "@/lib/display-names";
 import { payrollPeriod, runningPayMonth } from "@/lib/pay-period";
-import type { ParkingDeclaration } from "@/lib/parking-fee";
+import type { ExtraVisit, ParkingDeclaration, ParkingPlace } from "@/lib/parking-fee";
 import { vnDate } from "@/lib/time";
 
 interface Row extends ParkingDeclaration {
   evidence?: { address: string; fee_vnd: number | null; visits: string[]; today_missing: boolean };
 }
-interface Data { month: string; waiting: Record<string, number>; rows: Row[] }
+interface Data { month: string; waiting: Record<string, number>; rows: Row[]; extra: ExtraVisit[] | null }
+interface Options { drivers: { driver_id: string; driver_name: string }[]; places: ParkingPlace[] }
 
 const vnd = (n: number) => `${n.toLocaleString("vi-VN")}đ`;
 const at = (iso: string) => new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -30,6 +33,104 @@ const shift = (month: string, by: number) => {
 };
 const STATUS: Record<string, string> = { pending: "Chờ duyệt", approved: "Đã duyệt", rejected: "Từ chối" };
 const btn = "min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+
+/** Type to filter, pick one; the pick shows as a chip with ✕. */
+function Picker<T>({ label, items, text, keyOf, value, onPick, sub }: {
+  label: string; items: T[]; text: (t: T) => string; keyOf: (t: T) => string;
+  value: T | null; onPick: (t: T | null) => void; sub?: (t: T) => string;
+}) {
+  const [q, setQ] = useState("");
+  const hits = useMemo(() => {
+    const f = fold(q.trim());
+    return f ? items.filter((t) => fold(`${text(t)} ${sub?.(t) ?? ""}`).includes(f)).slice(0, 8) : [];
+  }, [q, items, text, sub]);
+  if (value) return (
+    <span className="flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2 text-xs">
+      <span className="font-semibold text-slate-900">{text(value)}</span>
+      <button type="button" aria-label={`Bỏ chọn ${label}`} onClick={() => onPick(null)} className="text-slate-500 hover:text-slate-900"><X className="size-3.5" /></button>
+    </span>
+  );
+  return (
+    <span className="relative">
+      <input value={q} onChange={(e) => setQ(e.target.value)} aria-label={label} placeholder={label}
+        className="min-h-9 w-56 rounded-lg border border-slate-300 px-2 text-xs" />
+      {hits.length > 0 && (
+        <ul className="absolute left-0 top-full z-10 mt-1 w-72 rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
+          {hits.map((t) => (
+            <li key={keyOf(t)}>
+              <button type="button" onClick={() => { onPick(t); setQ(""); }} className="block w-full px-2 py-1.5 text-left hover:bg-slate-100">
+                <span className="text-slate-900">{text(t)}</span>
+                {sub && <span className="block text-slate-500">{sub(t)}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </span>
+  );
+}
+
+function AddVisitForm({ month, onDone, onClose }: { month: string; onDone: (msg: string) => Promise<void>; onClose: () => void }) {
+  const [opts, setOpts] = useState<Options | null>(null);
+  const [driver, setDriver] = useState<Options["drivers"][number] | null>(null);
+  const [place, setPlace] = useState<ParkingPlace | null>(null);
+  const [date, setDate] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { from } = payrollPeriod(month);
+  const yesterday = new Date(Date.parse(`${vnDate()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const last = payrollPeriod(month).to < yesterday ? payrollPeriod(month).to : yesterday;
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/pay/parking?options=1", { cache: "no-store" });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+        setOpts(body);
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    })();
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!driver || !place) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch("/api/pay/parking", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add_visit", month, driver_id: driver.driver_id, place_id: place.id, date, note }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(j.error ?? `HTTP ${res.status}`); return; }
+      await onDone(`Đã thêm 1 lượt đến ${place.name} ngày ${dm(date)} cho ${driverDisplayName(driver.driver_name)} — tài xế khai lại được ngay.`);
+      setPlace(null); setDate(""); setNote("");
+    } catch { setError("Mất kết nối — tải lại để xem đã lưu chưa."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-2 rounded-lg border border-slate-300 bg-slate-50 p-3 text-xs">
+      <p className="text-slate-700">Chỉ dùng khi tài xế có đến mà không có job Cartrack hoàn thành. Lượt thêm được tính như lượt đến thật.</p>
+      {!opts && !error && <Loader2 className="size-4 text-slate-500 motion-safe:animate-spin" aria-label="Đang tải" />}
+      {opts && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Picker label="Tài xế" items={opts.drivers} value={driver} onPick={setDriver}
+            keyOf={(d) => d.driver_id} text={(d) => `${staffCode(d.driver_name)} ${driverDisplayName(d.driver_name)}`} />
+          <Picker label="Điểm gửi xe" items={opts.places} value={place} onPick={setPlace}
+            keyOf={(p) => p.id} text={(p) => p.name} sub={(p) => p.address} />
+          <input type="date" aria-label="Ngày" value={date} min={from} max={last} onChange={(e) => setDate(e.target.value)}
+            className="min-h-9 rounded-lg border border-slate-300 px-2 text-xs" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} aria-label="Lý do" placeholder="Lý do (vd: mã job, ai xác nhận)"
+            className="min-h-9 min-w-48 flex-1 rounded-lg border border-slate-300 px-2 text-xs" />
+          <button type="submit" disabled={busy || !driver || !place || !date || !note.trim()}
+            className="min-h-9 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">Thêm lượt</button>
+          <button type="button" onClick={onClose} className={btn}>Đóng</button>
+        </div>
+      )}
+      {error && <p role="alert" className="text-red-800">{error}</p>}
+    </form>
+  );
+}
 
 type Decide = (body: { action: "approve" | "reject"; id: number; fee?: number; note?: string }) => Promise<boolean>;
 
@@ -95,6 +196,7 @@ export function ParkingReviewPanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [cancelling, setCancelling] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -120,6 +222,19 @@ export function ParkingReviewPanel() {
       await load();
       return true;
     } catch { setError("Mất kết nối — tải lại để xem phiếu đã được lưu chưa."); return false; }
+    finally { setBusy(false); }
+  };
+
+  const removeVisit = async (v: ExtraVisit) => {
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const res = await fetch("/api/pay/parking", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "remove_visit", visit_id: v.id }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(j.error ?? `HTTP ${res.status}`); return; }
+      setNotice(`Đã xoá lượt ${v.place_name} ngày ${dm(v.visit_date)}.`);
+      await load();
+    } catch { setError("Mất kết nối — tải lại để xem đã xoá chưa."); }
     finally { setBusy(false); }
   };
 
@@ -157,10 +272,28 @@ export function ParkingReviewPanel() {
         <button type="button" aria-label="Kỳ sau" onClick={() => setMonth((m) => shift(m, 1))} className="grid size-9 place-items-center rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"><ChevronRight className="size-4" /></button>
         {busy && <Loader2 className="size-4 text-slate-500 motion-safe:animate-spin" aria-label="Đang tải" />}
         {elsewhere.map(([m, n]) => <button key={m} type="button" onClick={() => setMonth(m)} className="min-h-9 rounded-lg bg-amber-50 px-3 text-xs font-semibold text-amber-900">{label(m)}: {n} chờ duyệt</button>)}
-        <button type="button" onClick={exportXlsx} disabled={approved.length === 0} className={`${btn} ml-auto flex items-center gap-1.5`}><Download className="size-3.5" aria-hidden /> Xuất Excel</button>
+        <button type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding} className={`${btn} ml-auto flex items-center gap-1.5`}><MapPinPlus className="size-3.5" aria-hidden /> Thêm lượt đến</button>
+        <button type="button" onClick={exportXlsx} disabled={approved.length === 0} className={`${btn} flex items-center gap-1.5`}><Download className="size-3.5" aria-hidden /> Xuất Excel</button>
       </div>
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
+      {adding && <AddVisitForm month={month} onClose={() => setAdding(false)} onDone={async (msg) => { setNotice(msg); await load(); }} />}
+      {data?.extra && data.extra.length > 0 && (
+        <section aria-label="Lượt đến thêm tay" className="rounded-lg border border-slate-200 bg-white p-3">
+          <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><MapPinPlus className="size-4" aria-hidden /> Lượt đến thêm tay · {data.extra.length}</h3>
+          <ul className="divide-y divide-slate-100 text-xs">
+            {data.extra.map((v) => (
+              <li key={v.id} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
+                <span className="font-semibold text-slate-900">{staffCode(v.driver_name)} {driverDisplayName(v.driver_name)}</span>
+                <span className="text-slate-700">{v.place_name} · {dm(v.visit_date)}</span>
+                <span className="text-slate-600">{v.note}{v.added_by && ` — ${v.added_by}`}</span>
+                <button type="button" disabled={busy} onClick={() => void removeVisit(v)} aria-label="Xoá lượt này"
+                  className="ml-auto text-slate-500 hover:text-red-800 disabled:opacity-50"><Trash2 className="size-3.5" /></button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {data && (
         <section aria-label="Điểm mới chờ duyệt" className="space-y-2">

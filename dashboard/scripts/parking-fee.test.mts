@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/parking-fee.test.mts
  */
 import assert from "node:assert/strict";
-import { toPlaces, visitsFromJobs, claimedTimes, lineProblem, badLines, shortName, openPayMonths } from "../src/lib/parking-fee";
+import { toPlaces, visitsFromJobs, claimedTimes, lineProblem, badLines, shortName, openPayMonths, extraVisitProblem } from "../src/lib/parking-fee";
 
 const places = toPlaces([
   { customer_id: "nd", customer_name: "SENDOUT8 - D5 - VVKiet - BV Nhiệt Đới", address_line_1: "(Cutoff 13h00 thứ 6) 764 Võ Văn Kiệt", parking_fee_vnd: 6000 },
@@ -88,3 +88,16 @@ console.log("parking-fee: ok");
   assert.equal(pooledClaims(claims, place, true).get("tm-ndtp"), 1);
 }
 console.log("parking-fee places: ok");
+
+// An admin's added visit: inside the period shown, a day already over, with a reason.
+{
+  const ok = (d: unknown, n: unknown = "Job 123, điều phối xác nhận") => extraVisitProblem(d, n, "2026-12", "2026-12-15");
+  assert.equal(ok("2026-12-11"), null);
+  assert.equal(ok("2026-11-15"), null);                  // first day of 12/2026
+  assert.equal(ok("2026-11-14"), "Ngày phải nằm trong kỳ đang xem.");
+  assert.equal(extraVisitProblem("2026-12-15", "x", "2027-01", "2026-12-15"), "Chỉ thêm được ngày đã qua.");
+  assert.equal(extraVisitProblem("2026-12-14", "x", "2026-12", "2026-12-14"), "Chỉ thêm được ngày đã qua.");
+  assert.equal(ok("2026-12-11", "  "), "Ghi lý do (vd: mã job, ai xác nhận).");
+  assert.equal(ok("11/12/2026"), "Chọn ngày.");
+}
+console.log("parking-fee extra visits: ok");
