@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { stockWarnings, withSku, boxWord, lineValue, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
+import { packLabel, stockWarnings, withPack, withSku, boxWord, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
 import { orderWorkbook } from "../src/lib/pharmacy-order-xlsx.ts";
 
 // The rule: under 2 weeks of cover → order up to 4 weeks, whole boxes.
@@ -16,11 +16,19 @@ assert.equal(suggestBoxes({ ...base, onHand: 150 }), 9);              // 250 / 3
 assert.equal(suggestBoxes({ ...base, onHand: -20 }), 14);             // negative stock counts as none
 assert.equal(suggestBoxes({ ...base, weeksWithRx: 2 }), 0);           // prescribed in too few weeks
 assert.equal(suggestBoxes({ ...base, weekly: 0 }), 0);
-assert.equal(suggestBoxes({ ...base, perBox: 0 }), 400);              // no box size: units
+assert.equal(suggestBoxes({ ...base, perBox: 0 }), 0);                // no box size yet: nothing until one is picked
 
 // Box sizes from KiotViet's packaging; a product KiotViet counts in boxes is not guessed.
-assert.deepEqual(skuBox({ unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên" }), { perBox: 30, word: "hộp", mismatch: false });
-assert.deepEqual(skuBox({ unit: "Hộp", packaging: "Hộp 3 vỉ x 10 viên" }), { perBox: 1, word: "hộp", mismatch: true });
+assert.deepEqual(skuBox({ unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên" }), { perBox: 30, word: "hộp", mismatch: false, packs: [{ label: "Hộp 3 vỉ x 10 viên", n: 30 }] });
+assert.equal(skuBox({ unit: "Hộp", packaging: "Hộp 3 vỉ x 10 viên" }).perBox, 1);
+assert.equal(skuBox({ unit: "Hộp", packaging: "Hộp 3 vỉ x 10 viên" }).mismatch, true);
+// The 15/12 sheet (user): several sizes or none must never be read as 1 unit a box.
+assert.equal(skuBox({ unit: "Viên", packaging: "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên" }).perBox, 0);   // LIPAN-001: pick
+assert.deepEqual(skuBox({ unit: "Viên", packaging: "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên" }).packs.map((p) => p.n), [30, 100]);
+assert.equal(skuBox({ unit: "Viên", packaging: "Hộp 1  vỉ x 30 Viên; Hộp 2  vỉ x 30 Viên" }).perBox, 0);    // VASTA-001
+assert.equal(skuBox({ unit: "Viên", packaging: "Hộp" }).perBox, 0);                                          // LYPST-002: type it
+assert.equal(skuBox({ unit: "Viên", packaging: "" }).perBox, 0);
+assert.equal(skuBox({ unit: "Chai", packaging: "Chai 100ml" }).perBox, 1);                                   // the bottle IS the unit
 assert.equal(boxWord("Chai 100ml"), "chai");
 assert.equal(boxWord(""), "hộp");
 
@@ -82,26 +90,35 @@ assert.deepEqual(missingDrugs([row({ drug_id: 3, stock_policy: "on_demand", line
 // Past import batches: a later batch wins.
 assert.deepEqual([...vendorsFromBatches([{ rows: [{ code: "A-001", vendor_id: 1 }] }, { rows: [{ code: "A-001", vendor_id: 2 }, { code: "", vendor_id: 3 }] }])], [["A-001", 2]]);
 
-assert.equal(lineValue({ boxes: 3, per_box: 30, unit_cost: 1000 }), 90_000);
-assert.equal(lineValue({ boxes: 3, per_box: 30, unit_cost: null }), 0);
+// A box picked later: suggestion follows it, the sheet shows KiotViet's own label.
+const multi = restockLines([row({ drug_id: 20, on_hand: 0, skus: [sku("LIPAN-001", 0, "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên")] })])[0];
+assert.equal(multi.per_box, 0); assert.equal(multi.suggest_boxes, 0); assert.equal(multi.need_units, 400);
+const p30 = withPack(multi, 30);
+assert.equal(p30.per_box, 30); assert.equal(p30.suggest_boxes, 14);                      // 400 / 30
+assert.equal(packLabel(p30), "Hộp 03 vỉ x 10 viên");
+assert.equal(packLabel(withPack(multi, 100)), "Hộp 10 vỉ x 10 viên");
+assert.equal(packLabel(withPack(multi, 28)), "Hộp/28 viên");                           // typed: not one of KiotViet's
 
 // The sheet, as Procurement's file writes it.
 assert.equal(sheetDate("2026-12-07"), "07.12.2026");
 assert.equal(minExpiry("2026-12-07"), "07.12.2027");
 assert.equal(spec("hộp", 30, "Viên", "Hộp 3 vỉ x 10 viên"), "Hộp/30 viên");
 assert.equal(spec("chai", 1, "Chai", "Chai 100ml"), "Chai 100ml");
+assert.equal(spec("hộp", 30, "Viên", "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên"), "Hộp/30 viên");
+assert.equal(spec("hộp", 1, "Viên", "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên"), "Hộp");   // an old line: never the whole multi-size text
 assert.equal(orderFileName("2026-12-11"), "Order thuoc 11.12.2026.xlsx");
 
 const buf = await orderWorkbook("2026-12-11", [
-  { code: "ROSUV-001", display: "Rosuvastatin STELLA 10", ingredient: "Rosuvastatin 10mg", boxes: 30, spec: "Hộp/30 viên", units: 900, minDate: "11.12.2027", vendor: "Khương Duy", ticketDate: "11.12.2026", status: "", po: "PO014600", unitCost: 4000, value: 3_600_000 },
-  { code: "LOSTA-001", display: "Lostad T25", ingredient: "Losartan 25mg", boxes: 5, spec: "Hộp/30 viên", units: 150, minDate: "11.12.2027", vendor: "Khương Duy", ticketDate: "11.12.2026", status: "Hết hàng", po: "PO014600", unitCost: 1000, value: 150_000 },
+  { code: "ROSUV-001", display: "Rosuvastatin STELLA 10", ingredient: "Rosuvastatin 10mg", boxes: 30, spec: "Hộp/30 viên", units: 900, minDate: "11.12.2027", vendor: "Khương Duy", ticketDate: "11.12.2026", status: "", po: "PO014600" },
+  { code: "LOSTA-001", display: "Lostad T25", ingredient: "Losartan 25mg", boxes: 5, spec: "Hộp/30 viên", units: 150, minDate: "11.12.2027", vendor: "Khương Duy", ticketDate: "11.12.2026", status: "Hết hàng", po: "PO014600" },
 ]);
 const wb = new ExcelJS.Workbook();
 await wb.xlsx.load(buf as unknown as ArrayBuffer);
 const ws = wb.worksheets[0];
 assert.equal(ws.name, "11.12.2026");
 assert.deepEqual((ws.getRow(1).values as unknown[]).slice(1), [...SHEET_COLUMNS]);
-assert.deepEqual((ws.getRow(2).values as unknown[]).slice(1), [1, "ROSUV-001", "Rosuvastatin STELLA 10", "Rosuvastatin 10mg", 30, "Hộp/30 viên", 900, "11.12.2027", "Khương Duy", "11.12.2026", "", "PO014600", 4000, 3_600_000]);
-assert.equal(ws.getRow(4).getCell(14).value, 3_600_000);                // total leaves out what the vendor could not supply
+assert.deepEqual((ws.getRow(2).values as unknown[]).slice(1), [1, "ROSUV-001", "Rosuvastatin STELLA 10", "Rosuvastatin 10mg", 30, "Hộp/30 viên", 900, "11.12.2027", "Khương Duy", "11.12.2026", "", "PO014600"]);
+assert.equal(ws.getRow(1).cellCount, 12);                                // no price columns (user, 2026-12-15)
+assert.equal(ws.rowCount, 3);                                            // no total row
 
 console.log("pharmacy-restock: all good");

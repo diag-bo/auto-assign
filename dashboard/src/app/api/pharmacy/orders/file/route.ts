@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { sbSelect } from "@/lib/supabase-rest";
 import { orderWorkbook } from "@/lib/pharmacy-order-xlsx";
-import { STATUS_TEXT, lineValue, minExpiry, orderFileName, sheetDate, skuBox, spec } from "@/lib/pharmacy-restock";
+import { STATUS_TEXT, minExpiry, orderFileName, sheetDate, skuBox, spec } from "@/lib/pharmacy-restock";
 
 export const runtime = "nodejs";
 
@@ -39,8 +39,6 @@ export async function GET(req: NextRequest) {
         boxes, spec: spec(word, perBox, s?.unit ?? "", s?.packaging ?? ""), units: boxes * perBox,
         minDate: minExpiry(o.ordered_on), vendor: o.supplier, ticketDate: sheetDate(o.ordered_on),
         status: l.line_status === "stock_out" ? STATUS_TEXT.stock_out : STATUS_TEXT[o.status] ?? o.status, po: o.po_number ?? "",
-        unitCost: l.unit_cost != null ? Number(l.unit_cost) : null,
-        value: l.unit_cost != null ? Math.round(lineValue({ boxes, per_box: perBox, unit_cost: Number(l.unit_cost) })) : null,
       };
     }));
     const file = await orderWorkbook(day, rows);

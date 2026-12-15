@@ -1,4 +1,4 @@
-import { packOptions, unitsPerBox } from "./pharmacy-drugs";
+import { packOptions } from "./pharmacy-drugs";
 
 // ── Restock: what to order, from prescriptions vs stock ──────────────────────
 // /pharmacy → "Đặt hàng" (2026-12-11). Pure: the numbers come from the view
@@ -45,7 +45,9 @@ export interface RestockLine {
   weekly: number;            // prescribed units a week
   weeks_left: number | null; // (on hand + coming) ÷ weekly; null = nothing prescribed
   lines: number; short: number; weeks_with_rx: number;
-  per_box: number;           // units in one box, 1 when the packaging names no single size
+  per_box: number;           // units in one box; 0 = KiotViet's packaging names several sizes or none: a person picks / types it
+  packs: { label: string; n: number }[]; // the boxes KiotViet's packaging names ("Hộp 3 vỉ x 10 viên" → 30)
+  need_units: number;        // units the rule would order (0 = none), so a box picked later still gets a suggestion
   box_word: string;          // "hộp", "chai", "lọ"…
   suggest_boxes: number;     // 0 = nothing to order
   unit_mismatch: boolean;    // KiotViet keeps it in boxes: stock and demand are not in one unit
@@ -63,20 +65,34 @@ export function boxWord(packaging: string): string {
 
 /** How a KiotViet product is counted in boxes. A product KiotViet keeps IN boxes
  *  (unit "Hộp") has stock in boxes while prescriptions are in tablets: no
- *  suggestion is made for it (`mismatch`), a person types the boxes. */
-export function skuBox(sku: { unit: string; packaging: string }): { perBox: number; word: string; mismatch: boolean } {
+ *  suggestion is made for it (`mismatch`), a person types the boxes, and one
+ *  box is one unit. Otherwise the box size comes from KiotViet's packaging only
+ *  when it names exactly ONE size; several ("Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x
+ *  10 viên") or none give 0, and the line waits for a person to pick or type it
+ *  (user, 2026-12-15: the sheet had counted 9 boxes of 30 as 9 tablets). */
+export function skuBox(sku: { unit: string; packaging: string }): { perBox: number; word: string; mismatch: boolean; packs: { label: string; n: number }[] } {
   const unit = sku.unit.trim().toLowerCase();
-  if (/^(hộp|thùng|box)$/.test(unit)) return { perBox: 1, word: unit, mismatch: true };
-  return { perBox: unitsPerBox(sku.packaging) || 1, word: boxWord(sku.packaging), mismatch: false };
+  // A size of 1 is real only when the box IS the selling unit ("Chai 100ml" sold by
+  // the Chai); a bare "Hộp" on a product sold by the Viên names no size at all.
+  const all = packOptions(sku.packaging).filter((o) => o.n > 0);
+  if (/^(hộp|thùng|box)$/.test(unit)) return { perBox: 1, word: unit, mismatch: true, packs: all };
+  const packs = all.filter((o) => o.n > 1 || o.label.trim().split(/\s+/)[0].toLowerCase() === unit);
+  const sizes = [...new Set(packs.map((o) => o.n))];
+  return { perBox: sizes.length === 1 ? sizes[0] : 0, word: boxWord(sku.packaging), mismatch: false, packs };
 }
 
-/** How many boxes to order. Every input in prescribed units. */
-export function suggestBoxes(o: { weekly: number; onHand: number; onOrder: number; perBox: number; weeksWithRx: number }): number {
+/** How many prescribed units to order (0 = enough). */
+export function needUnits(o: { weekly: number; onHand: number; onOrder: number; weeksWithRx: number }): number {
   if (o.weekly <= 0 || o.weeksWithRx < MIN_WEEKS) return 0;
   const have = Math.max(o.onHand, 0) + Math.max(o.onOrder, 0);
   if (have >= o.weekly * REORDER_WEEKS) return 0;
-  const need = o.weekly * COVER_WEEKS - have;
-  return need > 0 ? Math.ceil(need / Math.max(o.perBox, 1)) : 0;
+  return Math.max(o.weekly * COVER_WEEKS - have, 0);
+}
+
+/** How many boxes to order. Every input in prescribed units; an unknown box (0) suggests nothing yet. */
+export function suggestBoxes(o: { weekly: number; onHand: number; onOrder: number; perBox: number; weeksWithRx: number }): number {
+  const need = needUnits(o);
+  return need > 0 && o.perBox > 0 ? Math.ceil(need / o.perBox) : 0;
 }
 
 /** View rows → the lines of the tab: every drug with a KiotViet product behind
@@ -90,7 +106,7 @@ export function restockLines(rows: RestockRow[], pastVendors: Map<string, number
     if (skus.length === 0) continue;
     const stocked = r.stock_policy === "stock";
     const sku = skus[0];
-    const { perBox, word, mismatch: unitMismatch } = skuBox(sku);
+    const { perBox, word, mismatch: unitMismatch, packs } = skuBox(sku);
     const weekly = weeklyRate(n(r.qty_56d), r.rx_days == null ? WINDOW_WEEKS * 7 : n(r.rx_days));
     const onHand = n(r.on_hand), onOrder = n(r.on_order);
     const guessed = r.vendor_id == null ? skus.map((s) => pastVendors.get(s.code)).find((v) => v != null) ?? null : null;
@@ -100,7 +116,8 @@ export function restockLines(rows: RestockRow[], pastVendors: Map<string, number
       on_hand: onHand, on_order: onOrder, weekly,
       weeks_left: weekly > 0 ? (onHand + onOrder) / weekly : null,
       lines: n(r.lines_56d), short: n(r.short_56d), weeks_with_rx: n(r.weeks_with_rx),
-      per_box: perBox, box_word: word,
+      per_box: perBox, box_word: word, packs,
+      need_units: unitMismatch || !stocked ? 0 : needUnits({ weekly, onHand, onOrder, weeksWithRx: n(r.weeks_with_rx) }),
       suggest_boxes: unitMismatch || !stocked ? 0 : suggestBoxes({ weekly, onHand, onOrder, perBox, weeksWithRx: n(r.weeks_with_rx) }),
       unit_mismatch: unitMismatch,
     });
@@ -132,9 +149,27 @@ export function stockWarnings(lines: RestockLine[]): StockWarning[] {
 export function withSku(l: RestockLine, code: string): RestockLine {
   const sku = l.skus.find((s) => s.code === code);
   if (!sku || sku.code === l.sku?.code) return l;
-  const { perBox, word, mismatch } = skuBox(sku);
-  return { ...l, sku, per_box: perBox, box_word: word, unit_mismatch: mismatch, suggest_boxes: mismatch ? 0 : l.suggest_boxes };
+  const { perBox, word, mismatch, packs } = skuBox(sku);
+  return { ...l, sku, packs, box_word: word, unit_mismatch: mismatch, need_units: mismatch ? 0 : l.need_units, ...boxesFor(l.need_units, perBox, mismatch) };
 }
+
+const boxesFor = (need: number, perBox: number, mismatch: boolean) =>
+  ({ per_box: perBox, suggest_boxes: !mismatch && need > 0 && perBox > 0 ? Math.ceil(need / perBox) : 0 });
+
+/** The line with the box a person picked or typed: units per box, and the suggestion in those boxes. */
+export function withPack(l: RestockLine, perBox: number): RestockLine {
+  if (!(perBox > 0) || l.unit_mismatch || perBox === l.per_box) return l;
+  return { ...l, ...boxesFor(l.need_units, Math.round(perBox), false) };
+}
+
+/** The box as the sheet's QUY CÁCH: KiotViet's own label when one matches, else "Hộp/30 viên". */
+export function packLabel(l: Pick<RestockLine, "packs" | "per_box" | "box_word" | "unit_mismatch"> & { sku: { unit: string } | null }): string {
+  if (l.unit_mismatch) return l.packs.length === 1 ? l.packs[0].label : cap(l.box_word);
+  const own = l.packs.filter((p) => p.n === l.per_box);
+  if (own.length === 1) return own[0].label;
+  return l.per_box > 0 ? `${cap(l.box_word)}/${l.per_box} ${l.sku?.unit.trim().toLowerCase() || "viên"}` : "";
+}
+const cap = (w: string) => `${w.charAt(0).toUpperCase()}${w.slice(1)}`;
 
 /** Prescribed often, not on our shelf: what keeps the fill rate under 80%. */
 export interface MissingDrug { drug_id: number; drug: string; stock_policy: string; proposed_product: string | null; lines: number; qty: number }
@@ -170,18 +205,19 @@ export interface OrderLine { drug_id: number; sku_code: string; product: string;
 // Their columns, every one worked out rather than typed (155 lines read: 5 with
 // SỐ LƯỢNG VIÊN ≠ hộp × quy cách, 16 ticket dates auto-filled a year on per row,
 // codes with a stray space or line break), plus the expected cost they never had.
-export const SHEET_COLUMNS = ["STT ", "ITEM NAME", "DISPLAY NAME", "THÀNH PHẦN", "SỐ LƯỢNG HỘP", "QUY CÁCH", "SỐ LƯỢNG VIÊN", "DATE TỐI THIỂU", "VENDOR ĐỀ XUẤT", "NGÀY LÀM TICKET", "TÌNH TRẠNG", "MÃ", "GIÁ VỐN / ĐV (ước tính)", "THÀNH TIỀN (ước tính)"] as const;
+export const SHEET_COLUMNS = ["STT ", "ITEM NAME", "DISPLAY NAME", "THÀNH PHẦN", "SỐ LƯỢNG HỘP", "QUY CÁCH", "SỐ LƯỢNG VIÊN", "DATE TỐI THIỂU", "VENDOR ĐỀ XUẤT", "NGÀY LÀM TICKET", "TÌNH TRẠNG", "MÃ"] as const;
 
-/** Expected cost of a line: KiotViet's latest purchase price per unit × units. */
-export const lineValue = (l: Pick<OrderLine, "boxes" | "per_box" | "unit_cost">) => (l.unit_cost && l.unit_cost > 0 ? l.boxes * l.per_box * l.unit_cost : 0);
 
 /** "2026-12-11" → "11.12.2026", the sheet's own date style. */
 export const sheetDate = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 
-/** "Hộp/30 viên", as the sheet writes a box. */
+/** A saved line's QUY CÁCH for the sheet, in Procurement's own style "Hộp/30
+ *  viên". Never KiotViet's whole multi-size text: that is what made the 15/12
+ *  sheet wrong (user). */
 export function spec(boxWord: string, perBox: number, unit: string, packaging: string): string {
-  if (perBox > 1) return `${boxWord.charAt(0).toUpperCase()}${boxWord.slice(1)}/${perBox} ${unit.trim().toLowerCase() || "viên"}`;
-  return packaging.trim() || `${boxWord.charAt(0).toUpperCase()}${boxWord.slice(1)}`;
+  if (perBox > 1) return `${cap(boxWord)}/${perBox} ${unit.trim().toLowerCase() || "viên"}`;
+  const all = packOptions(packaging);
+  return all.length === 1 ? all[0].label : cap(boxWord);
 }
 
 export const STATUS_TEXT: Record<string, string> = { ordered: "", received: "Đã nhận", cancelled: "Huỷ", stock_out: "Hết hàng" };
