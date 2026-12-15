@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
     code: str(b.code).toUpperCase(), name: str(b.name), unit: str(b.unit), basePrice: Number(b.base_price),
     regNo: str(b.reg_no), ingredient: str(b.ingredient), strength: str(b.strength), packaging: str(b.packaging),
     manufacturer: str(b.manufacturer), country: str(b.country), prescription: b.prescription === true,
+    dosageForm: str(b.dosage_form) || (b.catalog && typeof b.catalog === "object" ? str((b.catalog as Record<string, unknown>).dosage_form) : ""),
   };
   const problem = newDrugProblem(drug);
   if (problem) return err(problem, 400);
