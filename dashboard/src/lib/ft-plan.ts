@@ -260,10 +260,11 @@ export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
 /** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a
  *  plan on any of those days, ordered by staff code; holidays blank. A person in
  *  `clear` (clearedCodes) gets a row too, blank after their plan ended. A person
- *  with no MISA code is left out and named in `noCode`. */
-export function misaExportRows(plans: FtPlan[], from: string, to: string, holidays: Set<string>, clear: Set<string> = new Set()) {
+ *  with no MISA code is left out and named in `noCode`. `only` = just these people
+ *  (a Giao ca / Đổi ca sent straight to MISA). */
+export function misaExportRows(plans: FtPlan[], from: string, to: string, holidays: Set<string>, clear: Set<string> = new Set(), only?: Set<string>) {
   const byPerson = new Map<string, FtPlan[]>();
-  for (const p of plans) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
+  for (const p of plans) if (!only || only.has(p.employee_code)) byPerson.set(p.employee_code, [...(byPerson.get(p.employee_code) ?? []), p]);
   const dates = [...eachDay(from, to)];
   const rows: { code: string; name: string; unit: string; position: string; labor_type: string; cells: string[]; cleared: boolean }[] = [];
   const noCode: string[] = [];
@@ -287,8 +288,8 @@ export const monthBounds = (month: string) => ({ from: `${month}-01`,
 /** MISA's "Bảng phân ca tổng hợp" for [from, to], laid out like the file MISA
  *  exports: header on row 5, staff code in column B, dates from column G. The
  *  MISA push (/api/ft-plan/misa) maps exactly these positions. */
-export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: string, to: string, clear: Set<string> = new Set()) {
-  const { dates, rows, noCode } = misaExportRows(plans, from, to, holidays, clear);
+export function misaWorkbook(plans: FtPlan[], holidays: Set<string>, from: string, to: string, clear: Set<string> = new Set(), only?: Set<string>) {
+  const { dates, rows, noCode } = misaExportRows(plans, from, to, holidays, clear, only);
   const captions = dates.map(dmy);
   const head = ["STT", "Mã nhân viên", "Họ và tên", "Đơn vị công tác", "Vị trí công việc", "Tính chất lao động", ...captions];
   const aoa = [[], ["BẢNG PHÂN CA TỔNG HỢP"], [`Tất cả đơn vị - Từ ${dmy(from)} đến ${dmy(to)}`], [], head,

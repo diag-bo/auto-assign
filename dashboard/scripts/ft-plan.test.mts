@@ -106,6 +106,13 @@ const exYq = misaExportRows([yq], "2027-01-01", "2027-01-31", hol, cl);
 assert.equal(exYq.rows.length, 1);
 assert.ok(exYq.rows[0].cleared && exYq.rows[0].cells.every((c) => c === ""));
 assert.equal(misaExportRows([yq], "2027-01-01", "2027-01-31", hol).rows.length, 0); // without `clear`: as before
+// Giao ca straight to MISA: just the two people, from the handoff date — the
+// replaced one blank (cleared), the receiver left out while he has no code.
+const tgt = misaExportRows([a1, yq, nb], "2026-12-15", "2026-12-31", hol, new Set(["DC101676", nb.employee_code]), new Set(["DC101676", nb.employee_code]));
+assert.equal(tgt.dates[0], "2026-12-15");
+assert.deepEqual(tgt.rows.map((r) => r.code), ["DC101676"]);
+assert.ok(tgt.rows[0].cells.every((c) => c === ""));
+assert.deepEqual(tgt.noCode, ["Nguyễn Quý Bình"]);
 const fYq = comparePlan([yq], [m("DC101676", "2026-12-15", "working", "07:00", "20:00"), m("DC101676", "2026-12-12", "working", "07:00", "20:00")],
   hol, "2026-12-12", "2026-12-15", new Set(["DC101676"]));
 assert.deepEqual(fYq.map((x) => `${x.kind}:${x.date}`), ["extra:2026-12-15"]);

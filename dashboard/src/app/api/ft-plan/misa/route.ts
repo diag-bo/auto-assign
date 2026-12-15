@@ -19,6 +19,16 @@
  * at a time. A blank cell CLEARS the day in MISA (supervisor, 2026-12-09: MISA
  * must match the plan), so only whole months that have not started are accepted.
  * What is sent is logged to master_action_logs before the import.
+ *
+ *   POST {only: [codes], from_date, apply, code}
+ *                                              JUST these people (a Giao ca, Đổi ca, Ngừng
+ *                                              saved in Lịch ca năm), from from_date (never
+ *                                              before today) through the last month ever
+ *                                              pushed — so a Giao ca clears the replaced
+ *                                              driver's shifts at once (user, 2026-12-15),
+ *                                              the running month included: only those rows
+ *                                              and only those dates are in the file, so
+ *                                              nobody else's days and no past day is touched.
  */
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
@@ -28,7 +38,7 @@ import { shiftDrivers } from "@/lib/driver-shifts";
 import { pushMisaShiftPlan } from "@/lib/misa-native";
 import { checkApproverCode, lockApprove, unlockApprove } from "@/lib/approve-code";
 import { adminName } from "@/lib/admin-session";
-import { sbInsert, supabaseConfigured } from "@/lib/supabase-rest";
+import { sbInsert, sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -38,6 +48,15 @@ export const preferredRegion = "sin1";
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The latest month ever pushed from here ("Đẩy ca MISA Log"), or null. */
+async function lastPushedMonth(): Promise<string | null> {
+  const rows = await sbSelect<{ month: string | null }>("master_action_logs",
+    `select=month:details->>month&action=eq.${encodeURIComponent("Đẩy ca MISA Log")}&order=details->>month.desc.nullslast&limit=1`);
+  const m = rows[0]?.month ?? null;
+  return m && MONTH.test(m) ? m : null;
+}
 const MAX_MONTHS = 6;
 /** Stop STARTING months past this, so the run ends inside maxDuration; the rest come back "not sent". */
 const START_BUDGET_MS = 170_000;
@@ -55,26 +74,47 @@ type MonthResult = { month: string; drivers: number; total: number | null; valid
 
 export async function POST(req: NextRequest) {
   if (!supabaseConfigured()) return fail("Supabase chưa cấu hình", 503);
-  const body = await req.json().catch(() => null) as { month?: unknown; to?: unknown; apply?: unknown; code?: unknown; skip_conflicts?: unknown } | null;
-  const first = String(body?.month ?? "");
-  const last = body?.to == null || body.to === "" ? first : String(body.to);
+  const body = await req.json().catch(() => null) as { month?: unknown; to?: unknown; apply?: unknown; code?: unknown; skip_conflicts?: unknown;
+    only?: unknown; from_date?: unknown } | null;
+  // Targeted: a few people, from a date, through the last month we ever pushed.
+  const only = Array.isArray(body?.only) ? body.only.filter((c): c is string => typeof c === "string" && !!c.trim()).slice(0, 4) : null;
+  let start: string | null = null;
+  let first: string, last: string;
+  if (only) {
+    if (!only.length || typeof body?.from_date !== "string" || !DATE.test(body.from_date)) return fail("Thiếu tài xế hoặc ngày áp dụng", 400);
+    start = body.from_date < vnDate() ? vnDate() : body.from_date;
+    first = start.slice(0, 7);
+    const pushed = await lastPushedMonth();
+    if (!pushed || pushed < first) return NextResponse.json({ months: [], nothing: "Chưa đẩy tháng nào từ ngày này lên MISA — đẩy tháng đó như thường khi tới lượt" });
+    last = pushed;
+  } else {
+    first = String(body?.month ?? "");
+    last = body?.to == null || body.to === "" ? first : String(body.to);
+  }
   if (!MONTH.test(first) || !MONTH.test(last) || last < first) return fail("Tháng không hợp lệ", 400);
   const months = [first];
   while (months[months.length - 1] < last) months.push(nextMonth(months[months.length - 1]));
   if (months.length > MAX_MONTHS) return fail(`Tối đa ${MAX_MONTHS} tháng một lần`, 400);
-  if (monthBounds(first).from <= vnDate()) return fail("Chỉ đẩy được tháng chưa bắt đầu — tháng đã chạy sửa trực tiếp trong MISA", 400);
+  if (!only && monthBounds(first).from <= vnDate()) return fail("Chỉ đẩy được tháng chưa bắt đầu — tháng đã chạy sửa trực tiếp trong MISA", 400);
   const apply = body?.apply === true;
   const skipFirst = apply && body?.skip_conflicts === true;
 
   const [drivers, holidays] = await Promise.all([shiftDrivers(), holidayDates()]);
   const plans = await loadPlansFor(drivers);
   const active = activeFtCodes(drivers);
+  const onlySet = only ? new Set(only) : undefined;
   const files = months.map((month) => {
-    const { from, to } = monthBounds(month);
-    const { wb, captions, rows, noCode, fileName } = misaWorkbook(plans, holidays, from, to, clearedCodes(plans, from, active));
+    const b = monthBounds(month);
+    const from = start && start > b.from ? start : b.from, to = b.to;
+    // Targeted: the named people are sent even when their plan has ended (that is the clearing).
+    const { wb, captions, rows, noCode, fileName } = misaWorkbook(plans, holidays, from, to, onlySet ?? clearedCodes(plans, from, active), onlySet);
     return { month, from, to, captions, rows, noCode, fileName, bytes: new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" })) };
   });
-  const empty = files.find((f) => !f.rows.length);
+  if (only && files.every((f) => !f.rows.length)) {
+    const nc = [...new Set(files.flatMap((f) => f.noCode))];
+    return fail(nc.length ? `Không có ai gửi được MISA: ${nc.join(", ")} chưa có mã nhân viên MISA` : "Không có ca nào của các tài xế này để gửi", 400);
+  }
+  const empty = only ? undefined : files.find((f) => !f.rows.length);
   if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào${empty.noCode.length ? " có mã MISA" : ""} trong lịch năm`, 400);
 
   if (apply) {
@@ -93,9 +133,10 @@ export async function POST(req: NextRequest) {
       // A push stops at the first month MISA did not take: the person decides on it before the next.
       if (apply && results.some((r) => !r.imported)) { results.push(notSent("Chưa đẩy — tháng trước chưa xong")); continue; }
       if (Date.now() - started > START_BUDGET_MS) { results.push(notSent("Chưa làm — hết thời gian, bấm lại cho tháng này")); continue; }
+      if (!f.rows.length) { results.push({ ...notSent("Không có ai gửi được tháng này"), imported: true }); continue; }
       const skipConflicts = skipFirst && i === 0;
       const log = (details: Record<string, unknown>) => sbInsert("master_action_logs", [{ action: "Đẩy ca MISA Log",
-        occurred_at: new Date().toISOString(), driver_id: null, job_id: null, details: { month: f.month, by, ...details } }]);
+        occurred_at: new Date().toISOString(), driver_id: null, job_id: null, details: { month: f.month, by, ...(only ? { only, from: f.from } : {}), ...details } }]);
       let out;
       try {
         out = await pushMisaShiftPlan({ bytes: f.bytes, fileName: f.fileName, captions: f.captions, keepBlank: false, apply, skipConflicts, month: f.month,
@@ -115,7 +156,7 @@ export async function POST(req: NextRequest) {
         .slice(0, 50).map((r) => ({ row: r.RowIndex ?? null, code: r.EmployeeCode ?? null, message: String(r.ErrorMessage ?? r.Message ?? JSON.stringify(r).slice(0, 200)) }));
       results.push({ month: f.month, drivers: f.rows.length, total: out.check?.Total ?? null, valid: out.check?.Success ?? null,
         invalid: out.check?.Error ?? null, errors, imported: out.imported, import_error: out.error ?? null,
-        conflicts: out.conflicts ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()) : null, ...extra });
+        conflicts: out.conflicts ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()).filter((x) => !onlySet || onlySet.has(x.employee_code)) : null, ...extra });
     }
     return NextResponse.json({ months: results });
   } catch (e) {
