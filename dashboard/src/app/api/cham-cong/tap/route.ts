@@ -28,7 +28,7 @@ import { BO_RUNNERS } from "@/lib/pay";
  * or with no position at all, is REFUSED: nothing is created.
  *
  * Allowed places: the Diag branches today's config names this driver on (fixed or
- * smart, any hours), plus their first stop of the day (check-in) or last (check-out).
+ * smart, any hours; a rule's drop-off branch counts too), plus their first stop of the day (check-in) or last (check-out).
  * A substitute takes over the covered driver's places — see checkInSources.
  *
  * PILOT: only PILOT_DRIVERS may use it, so no real driver's day (and pay) depends on
@@ -139,7 +139,12 @@ async function allowedPlaces(driverId: string, today: string, env: Env, ms: Ms) 
   const mappings = (config?.mappings ?? []).map((m) => (isValidDriverId(m.driver_id) ? m : { ...m, driver_id: "" }));
   const { covered, ownRules } = checkInSources(driverId, today, leave, mappings);
   const branchIds = new Set<string>();
-  for (const m of ownRules) if (BRANCHES.has(m.customer_id)) branchIds.add(m.customer_id);
+  // The pickup AND where the rule sends the job: "D019 → D015" ends the run at D015,
+  // so the driver may check in there too (user, 2026-12-15). Same destination rule
+  // as coverPlaceIds (alternate drop-off first), minus the client default.
+  for (const m of ownRules) {
+    for (const id of [m.customer_id, m.alt_drop_off_id || m.dropoff_id]) if (id && BRANCHES.has(id)) branchIds.add(id);
+  }
   // A covered driver's rules usually pick up at CLIENTS; their branches are where
   // those clients drop off (coverPlaceIds), read from the client master.
   const coverRules = mappings.filter((m) => covered.some((id) => m.driver_id === id || m.smart_driver_id.includes(id)));
