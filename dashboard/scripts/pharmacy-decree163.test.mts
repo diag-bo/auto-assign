@@ -51,13 +51,32 @@ assert.equal(classifyRegNo("893200123423").drug!.drugGroup, "HERBAL");
 assert.equal(classifyRegNo("893200123423").drug!.traditional, true);
 assert.equal(classifyRegNo("893300123423").drug!.drugGroup, "VACCINE");
 assert.equal(classifyRegNo("893400123423").drug!.drugGroup, "BIOLOGICAL");
+assert.equal(classifyRegNo("893500123423").drug!.drugGroup, "RAW_MATERIAL");
+assert.equal(classifyRegNo("893600123423").drug!.drugGroup, "CONTRACT");
+assert.equal(classifyRegNo("893700123423").drug!.drugGroup, "TRANSFERRED");
 assert.equal(classifyRegNo("893900123423").drug!.drugGroup, "OTHER");
+
+// Real numbers from the first submitted batch (14/12/2026), all on DAV's register.
+{
+  const dovocin = classifyRegNo("893115383223");                       // levofloxacin: digit 6 = 5
+  assert.equal(dovocin.drug!.specialControl, "CONTROLLED");
+  assert.equal(dovocin.drug!.controlKind, "cấm dùng trong một số ngành");
+  assert.equal(categoryLabel(dovocin), "Thuốc · kê đơn · KSĐB: cấm dùng trong một số ngành");
+  assert.equal(dovocin.drug!.year, 2023);
+  assert.equal(classifyRegNo("890110416423").drug!.country, "Ấn Độ");   // Toropi 10
+  assert.equal(classifyRegNo("893110540824").drug!.specialControl, "NORMAL"); // Gefbin
+  const levo = classifyRegNo("893115243700");                          // valid to 2029, ends "00"
+  assert.equal(levo.category, "DRUG");
+  assert.equal(levo.drug!.year, null);
+  assert.deepEqual(levo.warnings, []);
+}
 assert.equal(classifyRegNo("893100123423").drug!.prescription, "OTC");
 {
   const c = classifyRegNo("893113012324");                             // digit 6 = 3: controlled
   assert.equal(c.drug!.specialControl, "CONTROLLED");
   assert.equal(c.drug!.controlCode, 3);
-  assert.equal(categoryLabel(c), "Thuốc · kê đơn · kiểm soát đặc biệt");
+  assert.equal(c.drug!.controlKind, "tiền chất");
+  assert.equal(categoryLabel(c), "Thuốc · kê đơn · KSĐB: tiền chất");
 }
 {
   const c = classifyRegNo("893170012324");                             // digit 5 = 7, digit 6 = 0
