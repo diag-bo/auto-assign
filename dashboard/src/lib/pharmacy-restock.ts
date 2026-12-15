@@ -1,4 +1,5 @@
 import { packOptions } from "./pharmacy-drugs";
+import { normalizeRow, perBox as importPerBox, type ImportRow } from "./pharmacy-import";
 
 // ── Restock: what to order, from prescriptions vs stock ──────────────────────
 // /pharmacy → "Đặt hàng" (2026-12-11). Pure: the numbers come from the view
@@ -22,7 +23,11 @@ export const MIN_WEEKS = 3;
  *  so the first day's prescriptions are not read as a week's). */
 export const weeklyRate = (qty: number, days: number) => (qty > 0 ? qty / (Math.max(days, 7) / 7) : 0);
 
-export interface RestockSku { code: string; name: string; unit: string; packaging: string; active?: string; content?: string; on_hand: number; cost: number | null }
+export interface RestockSku {
+  code: string; name: string; unit: string; packaging: string; active?: string; content?: string; on_hand: number; cost: number | null;
+  /** The box picked for this product when it was created in "Thuốc mới" (its import batch row), if it was. */
+  saved_pack?: { label: string; n: number };
+}
 /** One row of the view. */
 export interface RestockRow {
   drug_id: number; ingredient: string; strength: string; form: string; stock_policy: string;
@@ -46,6 +51,7 @@ export interface RestockLine {
   weeks_left: number | null; // (on hand + coming) ÷ weekly; null = nothing prescribed
   lines: number; short: number; weeks_with_rx: number;
   per_box: number;           // units in one box; 0 = KiotViet's packaging names several sizes or none: a person picks / types it
+  pack_saved: boolean;       // per_box is the box picked in "Thuốc mới" for this product
   packs: { label: string; n: number }[]; // the boxes KiotViet's packaging names ("Hộp 3 vỉ x 10 viên" → 30)
   need_units: number;        // units the rule would order (0 = none), so a box picked later still gets a suggestion
   box_word: string;          // "hộp", "chai", "lọ"…
@@ -70,15 +76,22 @@ export function boxWord(packaging: string): string {
  *  when it names exactly ONE size; several ("Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x
  *  10 viên") or none give 0, and the line waits for a person to pick or type it
  *  (user, 2026-12-15: the sheet had counted 9 boxes of 30 as 9 tablets). */
-export function skuBox(sku: { unit: string; packaging: string }): { perBox: number; word: string; mismatch: boolean; packs: { label: string; n: number }[] } {
+export function skuBox(sku: { unit: string; packaging: string; saved_pack?: { label: string; n: number } }): { perBox: number; word: string; mismatch: boolean; packs: { label: string; n: number }[]; saved: boolean } {
   const unit = sku.unit.trim().toLowerCase();
   // A size of 1 is real only when the box IS the selling unit ("Chai 100ml" sold by
   // the Chai); a bare "Hộp" on a product sold by the Viên names no size at all.
   const all = packOptions(sku.packaging).filter((o) => o.n > 0);
-  if (/^(hộp|thùng|box)$/.test(unit)) return { perBox: 1, word: unit, mismatch: true, packs: all };
+  if (/^(hộp|thùng|box)$/.test(unit)) return { perBox: 1, word: unit, mismatch: true, packs: all, saved: false };
   const packs = all.filter((o) => o.n > 1 || o.label.trim().split(/\s+/)[0].toLowerCase() === unit);
+  // The box picked in "Thuốc mới" when the product was created there wins (user,
+  // 2026-12-15: "unit count should take after what we did with thêm thuốc mới").
+  const saved = sku.saved_pack && sku.saved_pack.n > 0 ? sku.saved_pack : null;
+  if (saved) {
+    const withSaved = packs.some((o) => o.n === saved.n) ? packs : [saved, ...packs];
+    return { perBox: saved.n, word: boxWord(saved.label || sku.packaging), mismatch: false, packs: withSaved, saved: true };
+  }
   const sizes = [...new Set(packs.map((o) => o.n))];
-  return { perBox: sizes.length === 1 ? sizes[0] : 0, word: boxWord(sku.packaging), mismatch: false, packs };
+  return { perBox: sizes.length === 1 ? sizes[0] : 0, word: boxWord(sku.packaging), mismatch: false, packs, saved: false };
 }
 
 /** How many prescribed units to order (0 = enough). */
@@ -99,14 +112,14 @@ export function suggestBoxes(o: { weekly: number; onHand: number; onOrder: numbe
  *  it, so any of them can be added to an order by hand. Only drugs we keep on the
  *  shelf (policy stock) get a suggestion. `pastVendors` = SKU code → vendor, from
  *  the import batches, for a drug nobody has given a vendor yet. */
-export function restockLines(rows: RestockRow[], pastVendors: Map<string, number> = new Map()): RestockLine[] {
+export function restockLines(rows: RestockRow[], pastVendors: Map<string, number> = new Map(), pastPacks: Map<string, { label: string; n: number }> = new Map()): RestockLine[] {
   const out: RestockLine[] = [];
   for (const r of rows) {
-    const skus = Array.isArray(r.skus) ? r.skus : [];
+    const skus = (Array.isArray(r.skus) ? r.skus : []).map((s) => (pastPacks.has(s.code) ? { ...s, saved_pack: pastPacks.get(s.code) } : s));
     if (skus.length === 0) continue;
     const stocked = r.stock_policy === "stock";
     const sku = skus[0];
-    const { perBox, word, mismatch: unitMismatch, packs } = skuBox(sku);
+    const { perBox, word, mismatch: unitMismatch, packs, saved } = skuBox(sku);
     const weekly = weeklyRate(n(r.qty_56d), r.rx_days == null ? WINDOW_WEEKS * 7 : n(r.rx_days));
     const onHand = n(r.on_hand), onOrder = n(r.on_order);
     const guessed = r.vendor_id == null ? skus.map((s) => pastVendors.get(s.code)).find((v) => v != null) ?? null : null;
@@ -116,7 +129,7 @@ export function restockLines(rows: RestockRow[], pastVendors: Map<string, number
       on_hand: onHand, on_order: onOrder, weekly,
       weeks_left: weekly > 0 ? (onHand + onOrder) / weekly : null,
       lines: n(r.lines_56d), short: n(r.short_56d), weeks_with_rx: n(r.weeks_with_rx),
-      per_box: perBox, box_word: word, packs,
+      per_box: perBox, pack_saved: saved, box_word: word, packs,
       need_units: unitMismatch || !stocked ? 0 : needUnits({ weekly, onHand, onOrder, weeksWithRx: n(r.weeks_with_rx) }),
       suggest_boxes: unitMismatch || !stocked ? 0 : suggestBoxes({ weekly, onHand, onOrder, perBox, weeksWithRx: n(r.weeks_with_rx) }),
       unit_mismatch: unitMismatch,
@@ -149,8 +162,8 @@ export function stockWarnings(lines: RestockLine[]): StockWarning[] {
 export function withSku(l: RestockLine, code: string): RestockLine {
   const sku = l.skus.find((s) => s.code === code);
   if (!sku || sku.code === l.sku?.code) return l;
-  const { perBox, word, mismatch, packs } = skuBox(sku);
-  return { ...l, sku, packs, box_word: word, unit_mismatch: mismatch, need_units: mismatch ? 0 : l.need_units, ...boxesFor(l.need_units, perBox, mismatch) };
+  const { perBox, word, mismatch, packs, saved } = skuBox(sku);
+  return { ...l, sku, packs, pack_saved: saved, box_word: word, unit_mismatch: mismatch, need_units: mismatch ? 0 : l.need_units, ...boxesFor(l.need_units, perBox, mismatch) };
 }
 
 const boxesFor = (need: number, perBox: number, mismatch: boolean) =>
@@ -159,7 +172,7 @@ const boxesFor = (need: number, perBox: number, mismatch: boolean) =>
 /** The line with the box a person picked or typed: units per box, and the suggestion in those boxes. */
 export function withPack(l: RestockLine, perBox: number): RestockLine {
   if (!(perBox > 0) || l.unit_mismatch || perBox === l.per_box) return l;
-  return { ...l, ...boxesFor(l.need_units, Math.round(perBox), false) };
+  return { ...l, pack_saved: false, ...boxesFor(l.need_units, Math.round(perBox), false) };
 }
 
 /** The box as the sheet's QUY CÁCH: KiotViet's own label when one matches, else "Hộp/30 viên". */
@@ -190,6 +203,22 @@ export function vendorsFromBatches(batches: { rows: unknown }[]): Map<string, nu
       const code = String(r.code ?? "").trim();
       const v = Number(r.vendor_id);
       if (code && Number.isSafeInteger(v) && v > 0) m.set(code, v);
+    }
+  }
+  return m;
+}
+
+/** SKU code → the box picked for it in "Thuốc mới" (label + units), from saved
+ *  import batches; a later batch wins. A row whose box gives no size is skipped. */
+export function packsFromBatches(batches: { rows: unknown }[]): Map<string, { label: string; n: number }> {
+  const m = new Map<string, { label: string; n: number }>();
+  for (const b of batches) {
+    for (const row of Array.isArray(b.rows) ? b.rows : []) {
+      if (!row || typeof row !== "object") continue;
+      const r = normalizeRow(row as Partial<ImportRow>);
+      const code = r.code.trim();
+      const units = importPerBox(r);
+      if (code && units > 0) m.set(code, { label: r.packaging.trim() || `Hộp/${units}`, n: Math.round(units) });
     }
   }
   return m;

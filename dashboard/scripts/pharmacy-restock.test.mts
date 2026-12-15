@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { packLabel, stockWarnings, withPack, withSku, boxWord, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
+import { packLabel, stockWarnings, withPack, withSku, boxWord, weeklyRate, minExpiry, missingDrugs, orderFileName, restockLines, sheetDate, SHEET_COLUMNS, skuBox, spec, suggestBoxes, vendorsFromBatches, packsFromBatches, type RestockRow } from "../src/lib/pharmacy-restock.ts";
 import { orderWorkbook } from "../src/lib/pharmacy-order-xlsx.ts";
 
 // The rule: under 2 weeks of cover → order up to 4 weeks, whole boxes.
@@ -19,7 +19,7 @@ assert.equal(suggestBoxes({ ...base, weekly: 0 }), 0);
 assert.equal(suggestBoxes({ ...base, perBox: 0 }), 0);                // no box size yet: nothing until one is picked
 
 // Box sizes from KiotViet's packaging; a product KiotViet counts in boxes is not guessed.
-assert.deepEqual(skuBox({ unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên" }), { perBox: 30, word: "hộp", mismatch: false, packs: [{ label: "Hộp 3 vỉ x 10 viên", n: 30 }] });
+assert.deepEqual(skuBox({ unit: "Viên", packaging: "Hộp 3 vỉ x 10 viên" }), { perBox: 30, word: "hộp", mismatch: false, packs: [{ label: "Hộp 3 vỉ x 10 viên", n: 30 }], saved: false });
 assert.equal(skuBox({ unit: "Hộp", packaging: "Hộp 3 vỉ x 10 viên" }).perBox, 1);
 assert.equal(skuBox({ unit: "Hộp", packaging: "Hộp 3 vỉ x 10 viên" }).mismatch, true);
 // The 15/12 sheet (user): several sizes or none must never be read as 1 unit a box.
@@ -29,6 +29,27 @@ assert.equal(skuBox({ unit: "Viên", packaging: "Hộp 1  vỉ x 30 Viên; Hộp
 assert.equal(skuBox({ unit: "Viên", packaging: "Hộp" }).perBox, 0);                                          // LYPST-002: type it
 assert.equal(skuBox({ unit: "Viên", packaging: "" }).perBox, 0);
 assert.equal(skuBox({ unit: "Chai", packaging: "Chai 100ml" }).perBox, 1);                                   // the bottle IS the unit
+// The box picked in "Thuốc mới" wins over KiotViet's text (user, 2026-12-15).
+{
+  const multi = "Hộp 03 vỉ x 10 viên; Hộp 10 vỉ x 10 viên";
+  const s1 = skuBox({ unit: "Viên", packaging: multi, saved_pack: { label: "Hộp 10 vỉ x 10 viên", n: 100 } });
+  assert.equal(s1.perBox, 100); assert.equal(s1.saved, true); assert.deepEqual(s1.packs.map((p) => p.n), [30, 100]);
+  const s2 = skuBox({ unit: "Viên", packaging: "Hộp", saved_pack: { label: "Hộp 2 vỉ x 14 viên", n: 28 } });
+  assert.equal(s2.perBox, 28); assert.equal(s2.packs[0].label, "Hộp 2 vỉ x 14 viên");
+  assert.equal(skuBox({ unit: "Hộp", packaging: "Hộp", saved_pack: { label: "Hộp 3 vỉ x 10 viên", n: 30 } }).perBox, 1);   // counted in boxes: ignored
+  const packs = packsFromBatches([
+    { rows: [{ code: "DAGOC-001", packaging: "Hộp 3 vỉ x 10 viên", per_box: "" }, { code: "TOROP-001", packaging: "Hộp 1 vỉ x 30 viên; Hộp 2 vỉ x 30 viên", per_box: "" }, { code: "", packaging: "Hộp 3 vỉ x 10 viên" }] },
+    { rows: [{ code: "DAGOC-001", packaging: "Hộp 10 vỉ x 10 viên", per_box: "" }, { code: "LEVOF-001", packaging: "Hộp", per_box: "7" }] },
+  ]);
+  assert.deepEqual(packs.get("DAGOC-001"), { label: "Hộp 10 vỉ x 10 viên", n: 100 });   // later batch wins
+  assert.equal(packs.has("TOROP-001"), false);                                            // two sizes, none typed: no guess
+  assert.deepEqual(packs.get("LEVOF-001"), { label: "Hộp", n: 7 });
+  const row = { drug_id: 9, ingredient: "X", strength: "", form: "", stock_policy: "stock", vendor_id: null, proposed_product: null, on_hand: 0, on_order: 0, qty_56d: 800, lines_56d: 20, short_56d: 0, weeks_with_rx: 8,
+    skus: [{ code: "DAGOC-001", name: "Dagoc", unit: "Viên", packaging: multi, on_hand: 0, cost: null }], rx_until: null, stock_day: null, rx_days: 56 } as RestockRow;
+  const [line] = restockLines([row], new Map(), packs);
+  assert.equal(line.per_box, 100); assert.equal(line.pack_saved, true); assert.equal(line.suggest_boxes, 4);
+  assert.equal(restockLines([row])[0].per_box, 0);
+}
 assert.equal(boxWord("Chai 100ml"), "chai");
 assert.equal(boxWord(""), "hộp");
 
