@@ -247,10 +247,16 @@ export async function GET(req: NextRequest) {
   }
 
   // ── Month mode ────────────────────────────────────────────────────────────
-  // No month asked → the period the driver is working in now, which from the
-  // 15th is next month's: on 17/11 that is Tháng 12 (15/11–14/12).
+  // `running` = the period the driver is working in now, which from the 15th is
+  // next month's: on 17/11 that is Tháng 12 (15/11–14/12). It is the furthest the
+  // "next" arrow may go.
+  //
+  // No month asked → the period holding the LAST SEALED DAY, not today. On the
+  // 15th they differ: today opens a period with nothing in it yet, and opening on
+  // it showed every driver an empty Tháng 1 while the Tháng 12 they were asking
+  // about sat one arrow back (2026-12-15).
   const running = runningPayMonth(vnDate());
-  const askedMonth = sp.get("month") ?? running;
+  const askedMonth = sp.get("month") ?? runningPayMonth(latest);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(askedMonth)) {
     return NextResponse.json({ ok: false, error: "Tháng không hợp lệ." }, { status: 400 });
   }
@@ -264,6 +270,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         ok: true, driver_name: (await masterDriverNames([driverId])).get(driverId)||session.driver_name, month: askedMonth, from, to: from,
         rates, latest, days: [],
+        // Without these the "previous" arrow got undefined, asked for the default
+        // month again and landed back here: the driver could never leave it.
+        prev_month: addMonths(askedMonth, -1),
+        next_month: null,
         summary: { days: 0, jobs: 0, km: 0, worked_mins: 0, bo_mins: 0, hour_pay: 0, km_pay: 0, total_pay: 0, no_shift_days: 0, unpriced_jobs: 0, hours_shown: false },
       });
     }
