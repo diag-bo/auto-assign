@@ -3,7 +3,8 @@
  * Run: npx tsx scripts/pharmacy-reg-audit.test.mts
  */
 import assert from "node:assert/strict";
-import { auditProducts, countFlags, inList, namesDiffer, type RegStatus } from "../src/lib/pharmacy-reg-audit.ts";
+import { auditProducts, countFlags, inList, namesDiffer, pickSuggestions, suggestKeyword, type DavCandidate, type RegStatus } from "../src/lib/pharmacy-reg-audit.ts";
+import { normalizeRegNo, regNoCandidates } from "../src/lib/pharmacy-decree163.ts";
 
 const st = (reg_no: string, license_status: RegStatus["license_status"], dav_product: string | null, license_expires: string | null = null): RegStatus =>
   ({ reg_no, license_status, license_expires, dav_product, status_source: "dav_registry" });
@@ -59,5 +60,57 @@ assert.equal(namesDiffer("", "X"), false);
 
 // PostgREST list: quoted, "/" and Đ encoded, quotes dropped.
 assert.equal(inList(["VD-1-20", "123/2024/ĐKSP"]), 'in.("VD-1-20","123%2F2024%2F%C4%90KSP")');
+
+// Live run 2026-12-15: short forms and spacing are not a different name …
+assert.equal(namesDiffer("LevoDHG 500", "LevoDHG500"), false);
+assert.equal(namesDiffer("Alphachoay (Viên)", "Alphachymotrypsine choay"), false);
+// … but a brand carrying a generic's number is.
+assert.equal(namesDiffer("FORXIGA 10 (viên)", "Daforx 10"), true);
+assert.equal(namesDiffer("LIPITOR 10 (Viên)", "Lipitra 10"), true);
+
+// Typed numbers: Icelandic Ð for Đ, two numbers in one field, a TCCS standard.
+assert.equal(normalizeRegNo("QLÐB-624-17"), "QLĐB-624-17");
+assert.deepEqual(regNoCandidates("VN-9352-05, VN-9794-10"), ["VN-9352-05", "VN-9794-10"]);
+assert.deepEqual(regNoCandidates("VD-1234-20"), ["VD-1234-20"]);
+assert.deepEqual(regNoCandidates(""), []);
+{
+  const st = new Map<string, RegStatus>([["VN-9794-10", { reg_no: "VN-9794-10", license_status: "HIEU_LUC", license_expires: "2027-01-01", dav_product: "Amlor 5mg", status_source: "dav_registry" }]]);
+  const out = auditProducts([
+    { code: "AMLOR-001", name: "AMLOR 5 TAB (Viên)", onHand: 1, regNo: "VN-9352-05, VN-9794-10" },
+    { code: "ORAL--001", name: "Oral-B (Cuộn 50m) (Cuộn)", onHand: 1, regNo: "TCCS 01 :2009/PG" },
+    { code: "OPEDU-001", name: "Opedulox 40 (Viên)", onHand: 1, regNo: "QLÐB-624-17" },
+  ], st);
+  const [amlor, oral, opedu] = ["AMLOR-001", "ORAL--001", "OPEDU-001"].map((c) => out.find((r) => r.code === c)!);
+  assert.equal(amlor.flag, "OK");
+  assert.equal(amlor.normalized, "VN-9794-10");             // the one DAV holds as valid
+  assert.match(amlor.detail, /2 số/);
+  assert.equal(oral.flag, "MALFORMED");
+  assert.match(oral.detail, /TCCS/);
+  assert.equal(opedu.category, "DRUG");                     // no longer "sai mẫu"
+}
+
+// The number the box probably carries now: same name, same strengths, no variant.
+const dav: DavCandidate[] = [
+  { reg_no: "893110123626", product: "Clopistad plus", strength: "75mg; 100mg", expires: "2031-06-16" },
+  { reg_no: "VN-20549-17", product: "Diamicron MR", strength: "30mg", expires: "2027-09-23" },
+  { reg_no: "VN-20796-17", product: "Diamicron MR 60mg", strength: "60mg", expires: "2027-09-23" },
+  { reg_no: "VN-20517-17", product: "Augmentin 1g", strength: "875mg; 125mg", expires: "2027-12-30" },
+  { reg_no: "VN-20169-16", product: "Augmentin 625mg tablet", strength: "500mg; 125mg", expires: "2027-12-30" },
+  { reg_no: "001110227726", product: "Crestor 10mg", strength: "10mg", expires: "2031-11-20" },
+  { reg_no: "VN-18151-14", product: "Crestor 20mg", strength: "20mg", expires: "2027-04-19" },
+  { reg_no: "VD-1-24", product: "Metformin Stella 850", strength: "850mg", expires: "2029-01-01" },
+  { reg_no: "VD-2-24", product: "Metformin 850", strength: "850mg", expires: "2030-01-01" },
+];
+const regs = (name: string, not: string[] = []) => pickSuggestions(name, dav, not).map((s) => s.regNo);
+assert.equal(suggestKeyword("DIAMICRON MR 30 (Viên)"), "diamicron");
+assert.equal(suggestKeyword("5 TAB"), "");
+assert.deepEqual(regs("Clopistad 75 (Viên)"), []);                    // "plus" is another product
+assert.deepEqual(regs("DIAMICRON MR 30 (Viên)"), ["VN-20549-17"]);
+assert.deepEqual(regs("AUGMENTIN 1G (Viên)"), ["VN-20517-17"]);
+assert.deepEqual(regs("AUGMENTIN 625 (Viên)"), ["VN-20169-16"]);
+assert.deepEqual(regs("CRESTOR 10 (Viên)"), ["001110227726"]);
+assert.deepEqual(regs("CRESTOR 10 (Viên)", ["001110227726"]), []);   // its own number is no suggestion
+assert.deepEqual(regs("Metformin STELLA 850 (Viên)"), ["VD-1-24", "VD-2-24"]); // the maker's own first
+assert.deepEqual(regs("Cegaric 80 (Viên)"), []);
 
 console.log("pharmacy-reg-audit: ok");
