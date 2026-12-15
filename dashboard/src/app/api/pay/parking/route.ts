@@ -15,8 +15,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { sbRpc, sbSelectAll, supabaseConfigured } from "@/lib/supabase-rest";
 import { runningPayMonth } from "@/lib/pay-period";
 import { peopleAccounts } from "@/lib/pay-days";
-import { loadParkingVisits } from "@/lib/parking-visits";
-import type { ClientRow, ParkingDeclaration } from "@/lib/parking-fee";
+import { loadParkingVisits, loadPlaceRows } from "@/lib/parking-visits";
+import { pooledVisits, type ClientRow, type ParkingDeclaration } from "@/lib/parking-fee";
 import { vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -49,6 +49,10 @@ export async function GET(req: NextRequest) {
     const places = ids.length === 0 ? [] : await sbSelectAll<ClientRow>("master_clients",
       `select=customer_id,customer_name,address_line_1,parking_fee_vnd&customer_id=in.(${ids.join(",")})`, "customer_id.asc");
     const byId = new Map(places.map((p) => [p.customer_id, p]));
+    // A building's records are one place (samePlace): its visits are all of theirs.
+    const { place } = pending.length ? await loadPlaceRows([...visits.values()].flatMap((v) => [...v.times.keys()]))
+      : { place: new Map<string, string>() };
+    const pooled = new Map([...visits].map(([d, v]) => [d, pooledVisits(v.times, place)]));
     const waiting: Record<string, number> = {};
     for (const w of waitingRows) waiting[w.pay_month] = (waiting[w.pay_month] ?? 0) + 1;
     return NextResponse.json({
@@ -58,7 +62,7 @@ export async function GET(req: NextRequest) {
         const p = byId.get(r.lines[0].place_id), v = visits.get(r.driver_id);
         return { ...r, evidence: {
           address: p?.address_line_1 ?? "", fee_vnd: p?.parking_fee_vnd ?? null,
-          visits: v?.times.get(r.lines[0].place_id) ?? [], today_missing: !!v?.todayMissing,
+          visits: pooled.get(r.driver_id)?.get(r.lines[0].place_id) ?? v?.times.get(r.lines[0].place_id) ?? [], today_missing: !!v?.todayMissing,
         } };
       }),
     });

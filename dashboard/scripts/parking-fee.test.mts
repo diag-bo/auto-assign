@@ -47,3 +47,44 @@ assert.ok(badLines([{ place_id: "unknown", amount_vnd: 6000, times: 1 }], byId))
 assert.deepEqual(openPayMonths("2026-11-19"), ["2026-12", "2026-11"]);
 assert.deepEqual(openPayMonths("2026-11-26"), ["2026-12"]);
 console.log("parking-fee: ok");
+
+// One building, several records (2026-12-15): visits pool onto one place.
+{
+  const { samePlace, pooledVisits, pooledClaims } = await import("../src/lib/parking-fee");
+  const row = (id: string, name: string, fee: number | null, lat: number | null, lng: number | null, is_active = true) =>
+    ({ customer_id: id, customer_name: name, address_line_1: "", parking_fee_vnd: fee, latitude: lat, longitude: lng, is_active });
+  const place = samePlace([
+    row("tm-ndtp", "NDTP - BChanh - DK3 - BV Truyền Máu Huyết Học", 5000, 10.709293, 106.576039),
+    row("tm-s20", "SENDOUT20 - BChanh - DK3 - BV Truyền máu huyết học", 5000, 10.709293, 106.576039),
+    row("tm-s15", "SENDOUT15 - BChanh - DK3 - BV TMHH", null, 10.709293, 106.576039),
+    row("py-s17", "SENDOUT17 - BChanh - YT3 - Trung tâm Pháp Y", 5000, 10.710995, 106.576522),  // 197 m away
+    row("py-ndtp", "NDTP - BChanh - YT3 - Trung Tâm Pháp Y", 5000, 10.711246, 106.57675),     // 37 m from py-s17
+    row("yd-s16", "SENDOUT16 - D5 - HBang - BV Đại học Y Dược", 4000, 10.75524, 106.664471),
+    row("yd-new", "44677545 - D5 - HBang - Bệnh Viện Đại Học Y Dược", 4000, 10.755358, 106.664485), // 13 m
+    row("yd-217", "NDTP - D5 - HBang - BV Đại Học Y Dược", null, 10.754367, 106.663313),     // 160 m: another building
+    row("bra", "BRA - D010", null, 10.709293, 106.576039),
+    row("off", "X - D1 - A - Off", 9000, 10.8, 106.7, false),
+    row("off2", "X - D1 - A - Off twin", null, 10.8, 106.7, false),
+    row("nogeo", "X - D1 - A - No geocode", 3000, null, null),
+  ]);
+  assert.equal(place.get("tm-s15"), "tm-ndtp");
+  assert.equal(place.get("tm-s20"), "tm-ndtp");
+  assert.equal(place.get("py-ndtp"), place.get("py-s17"));
+  assert.notEqual(place.get("py-s17"), "tm-ndtp");
+  assert.equal(place.get("yd-new"), place.get("yd-s16"));
+  assert.equal(place.get("yd-217"), "yd-217");
+  assert.equal(place.has("bra"), false);   // a branch is never a place
+  assert.equal(place.has("off"), false);   // a building with no active record is dropped
+  assert.equal(place.get("nogeo"), "nogeo");
+
+  // La Quốc Lợi: 2 visits on SENDOUT20 + 2 on SENDOUT15 = 4 at BV Truyền máu Huyết học.
+  const times = new Map([["tm-s20", ["2026-12-11T07:05:24+00:00", "2026-12-01T03:38:13+00:00"]], ["tm-s15", ["2026-12-02T03:29:23+00:00", "2026-12-14T03:12:18+00:00"]]]);
+  const pooled = pooledVisits(times, place);
+  assert.equal(pooled.get("tm-ndtp")!.length, 4);
+  assert.equal(pooled.get("tm-ndtp")![0], "2026-12-01T03:38:13+00:00");
+  // A claim filed under a record that no longer stands for the place still counts.
+  const claims = new Map([["tm-s20", 1], ["tm-ndtp", 2]]);
+  assert.equal(pooledClaims(claims, place).get("tm-ndtp"), 3);
+  assert.equal(pooledClaims(claims, place, true).get("tm-ndtp"), 1);
+}
+console.log("parking-fee places: ok");

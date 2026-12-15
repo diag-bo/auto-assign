@@ -22,6 +22,8 @@ import { payrollPeriod, runningPayMonth } from "./pay-period";
 export interface ClientRow {
   customer_id: string; customer_name: string | null; address_line_1: string | null; parking_fee_vnd: number | null;
 }
+/** A client as the Gửi xe form reads it: where it is, and whether it may be listed. */
+export interface PlaceRow extends ClientRow { latitude: number | null; longitude: number | null; is_active: boolean | null }
 /** fee_vnd null = a new place: no price recorded yet, so a claim there waits. */
 export interface ParkingPlace { id: string; name: string; address: string; fee_vnd: number | null }
 export interface ParkingLineInput { place_id: string; amount_vnd: number; times: number }
@@ -47,6 +49,74 @@ export function toPlaces(rows: ClientRow[]): ParkingPlace[] {
     id: r.customer_id, name: shortName(r.customer_name ?? ""),
     address: cleanAddress(r.address_line_1 ?? ""), fee_vnd: r.parking_fee_vnd,
   })).sort((a, b) => a.name.localeCompare(b.name, "vi") || a.address.localeCompare(b.address, "vi"));
+}
+
+/** Records this close are one parking: the same building geocoded twice. */
+export const SAME_PLACE_M = 40;
+
+/** One building, several client records: a hospital holds a record per department
+ *  or doctor. BV Truyền máu Huyết học (1 DK3) is three records on one geocode, two
+ *  of them both reading "BV Truyền máu huyết học"; BV Đại học Y Dược (215 Hồng
+ *  Bàng) is two records 13 m apart, Trung tâm Pháp Y (DK3) two 37 m apart. A
+ *  driver's visits land on whichever record the job named, so per record they
+ *  were split and the form refused an honest total (La Quốc Lợi, Lý Chánh Hùng,
+ *  2026-12-15). Records within SAME_PLACE_M of each
+ *  other (chained) are therefore ONE place: each id → the record standing for it,
+ *  the active one with the highest price, then the smallest id. A group with no
+ *  active record is dropped, as an inactive record always was. Branches (BRA) with
+ *  no price are never a place and never join one; rows with no geocode stand alone.
+ *  Pooling never counts more than the records did separately. */
+export function samePlace(rows: PlaceRow[]): Map<string, string> {
+  const usable = rows.filter((r) => r.parking_fee_vnd != null || !/^BRA\s+-/.test(r.customer_name ?? ""));
+  const up = usable.map((_, i) => i);
+  const find = (i: number): number => (up[i] === i ? i : (up[i] = find(up[i])));
+  const CELL = 0.0005; // ~55 m, so a neighbour within SAME_PLACE_M is in this cell or the next
+  const grid = new Map<string, number[]>();
+  const located = (r: PlaceRow) => r.latitude != null && r.longitude != null && (r.latitude !== 0 || r.longitude !== 0);
+  usable.forEach((r, i) => {
+    if (!located(r)) return;
+    const cy = Math.floor(r.latitude! / CELL), cx = Math.floor(r.longitude! / CELL);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      for (const j of grid.get(`${cy + dy},${cx + dx}`) ?? []) {
+        const o = usable[j];
+        const m = 111_320 * Math.hypot(r.latitude! - o.latitude!, (r.longitude! - o.longitude!) * Math.cos(r.latitude! * Math.PI / 180));
+        if (m <= SAME_PLACE_M) up[find(i)] = find(j);
+      }
+    }
+    grid.set(`${cy},${cx}`, [...(grid.get(`${cy},${cx}`) ?? []), i]);
+  });
+  const groups = new Map<number, PlaceRow[]>();
+  usable.forEach((r, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), r]));
+  const out = new Map<string, string>();
+  for (const g of groups.values()) {
+    const head = g.filter((r) => r.is_active !== false).sort((a, b) =>
+      (b.parking_fee_vnd ?? -1) - (a.parking_fee_vnd ?? -1) || a.customer_id.localeCompare(b.customer_id))[0];
+    if (head) for (const r of g) out.set(r.customer_id, head.customer_id);
+  }
+  return out;
+}
+
+/** Visit times moved onto the record that stands for their place. */
+export function pooledVisits(times: Map<string, string[]>, place: Map<string, string>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [id, at] of times) {
+    const head = place.get(id);
+    if (head) out.set(head, [...(out.get(head) ?? []), ...at]);
+  }
+  for (const at of out.values()) at.sort();
+  return out;
+}
+
+/** Claimed times, per place; `othersOnly` counts only claims filed under a record
+ *  that no longer stands for its place (the database already counts its own id). */
+export function pooledClaims(claimed: Map<string, number>, place: Map<string, string>, othersOnly = false): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [id, n] of claimed) {
+    const head = place.get(id) ?? id;
+    if (othersOnly && head === id) continue;
+    out.set(head, (out.get(head) ?? 0) + n);
+  }
+  return out;
 }
 
 interface VisitJob {

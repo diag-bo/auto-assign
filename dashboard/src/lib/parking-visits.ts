@@ -6,8 +6,8 @@
  * trip cannot count twice.
  */
 import { storedDriversJobs } from "./day-snapshot";
-import { payrollPeriod, visitsFromJobs } from "./parking-fee";
-import { sbRpc } from "./supabase-rest";
+import { payrollPeriod, samePlace, visitsFromJobs, type PlaceRow } from "./parking-fee";
+import { sbRpc, sbSelectAll } from "./supabase-rest";
 import { addDays, vnDate } from "./time";
 
 export async function loadParkingVisits(driverIds: string[], month: string) {
@@ -23,4 +23,25 @@ export async function loadParkingVisits(driverIds: string[], month: string) {
     for (const [place, at] of visitsFromJobs(stored?.get(id) ?? [])) times.set(place, [...(times.get(place) ?? []), ...at]);
   }
   return { times, todayMissing: open && stored === null, period: { from, to } };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COLUMNS = "select=customer_id,customer_name,address_line_1,parking_fee_vnd,latitude,longitude,is_active";
+
+/** The clients a driver may claim at: every active one with a recorded price, plus
+ *  the ones they visited (any state, so a visit to a record since switched off still
+ *  counts toward its building's place). `place` maps each id to the record standing
+ *  for its building (samePlace). */
+export async function loadPlaceRows(visitedIds: Iterable<string>) {
+  const visited = [...new Set(visitedIds)].filter((id) => UUID.test(id));
+  // Chunked: a month's visited clients would not fit in one URL.
+  const chunks: string[][] = [];
+  for (let i = 0; i < visited.length; i += 100) chunks.push(visited.slice(i, i + 100));
+  const fetched = (await Promise.all([
+    sbSelectAll<PlaceRow>("master_clients", `${COLUMNS}&is_active=eq.true&parking_fee_vnd=not.is.null`, "customer_id.asc"),
+    ...chunks.map((ids) => sbSelectAll<PlaceRow>("master_clients",
+      `${COLUMNS}&customer_id=in.(${ids.join(",")})`, "customer_id.asc")),
+  ])).flat();
+  const rows = [...new Map(fetched.map((r) => [r.customer_id, r])).values()];
+  return { rows, place: samePlace(rows) };
 }
