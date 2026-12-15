@@ -329,7 +329,19 @@ export interface KiotProduct {
   cost: number;       // KiotViet Cost = latest purchase price
   basePrice: number;  // sale price
   active: boolean;
+  /** Số đăng ký as KiotViet keeps it ("" when none). KiotViet's own create form writes it to
+   *  RegistrationNo, MedicineCode and DrugCode alike (lib/kiotviet-drug.ts); the first one set wins. */
+  regNo: string;
 }
+
+const REG_FIELDS = ["RegistrationNo", "MedicineCode", "DrugCode"] as const;
+const regNoOf = (d: Record<string, unknown>): string => {
+  for (const k of REG_FIELDS) {
+    const v = typeof d[k] === "string" ? (d[k] as string).trim() : "";
+    if (v && v.toUpperCase() !== "NULL") return v;
+  }
+  return "";
+};
 
 /** Every product of the branch with its on-hand count — the list the KiotViet web UI's
  *  Hàng hoá page reads. ~200 SKUs, two pages. */
@@ -367,6 +379,7 @@ export async function listProducts(): Promise<KiotProduct[]> {
           cost: Number(d.Cost ?? 0),
           basePrice: Number(d.BasePrice ?? 0),
           active: d.isActive !== false && d.IsActive !== false,
+          regNo: regNoOf(d),
         }))
       );
       if (rows.length < 100) return out;

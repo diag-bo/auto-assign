@@ -11,6 +11,7 @@ import { PharmacyImport, type RowSeed } from "@/components/pharmacy-import";
 import { PharmacyVendors } from "@/components/pharmacy-vendors";
 import { PharmacyRevenue } from "@/components/pharmacy-revenue";
 import { PharmacyRestock } from "@/components/pharmacy-restock";
+import { RegAudit } from "@/components/pharmacy-reg-audit";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy, signed in: three tabs, one per job — new drugs to KiotViet + ERP +
@@ -265,6 +266,7 @@ export function PharmacyDrugs() {
 
           {/* 3. The catalogue, to check before adding. */}
           <section {...panel("danh-muc")}>
+            <RegAudit />
             <div className="rounded-lg border border-slate-200 bg-white p-3">
               <span className="relative block">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-slate-400" />
