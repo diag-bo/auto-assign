@@ -24,8 +24,9 @@ export function mergeMap<V>(base: Record<string, V>, mine: Record<string, V>, th
 }
 
 // ── Đặt hàng draft: drugs put on it, boxes typed, KiotViet product picked ──
-export interface RestockDraft { added: number[]; typed: Record<number, string>; sku: Record<number, string> }
-export const emptyRestockDraft = (): RestockDraft => ({ added: [], typed: {}, sku: {} });
+// pack = units per box a person picked or typed for a drug whose KiotViet packaging names several sizes or none (2026-12-15).
+export interface RestockDraft { added: number[]; typed: Record<number, string>; sku: Record<number, string>; pack: Record<number, string> }
+export const emptyRestockDraft = (): RestockDraft => ({ added: [], typed: {}, sku: {}, pack: {} });
 
 const strMap = (v: unknown): Record<number, string> => {
   const out: Record<number, string> = {};
@@ -38,7 +39,7 @@ export function cleanRestockDraft(v: unknown): RestockDraft {
   const d = (v && typeof v === "object" ? v : {}) as Partial<Record<keyof RestockDraft, unknown>>;
   return {
     added: [...new Set((Array.isArray(d.added) ? d.added : []).filter((x): x is number => Number.isSafeInteger(x)))],
-    typed: strMap(d.typed), sku: strMap(d.sku),
+    typed: strMap(d.typed), sku: strMap(d.sku), pack: strMap(d.pack),
   };
 }
 const asSet = (xs: number[]) => Object.fromEntries(xs.map((x) => [x, true]));
@@ -46,7 +47,7 @@ export function mergeRestockDraft(base: RestockDraft, mine: RestockDraft, theirs
   const added = mergeMap(asSet(base.added), asSet(mine.added), asSet(theirs.added));
   // theirs' order first, then what was added here
   const order = [...theirs.added, ...mine.added].filter((x, i, a) => a.indexOf(x) === i && String(x) in added);
-  return { added: order, typed: mergeMap(base.typed, mine.typed, theirs.typed), sku: mergeMap(base.sku, mine.sku, theirs.sku) };
+  return { added: order, typed: mergeMap(base.typed, mine.typed, theirs.typed), sku: mergeMap(base.sku, mine.sku, theirs.sku), pack: mergeMap(base.pack ?? {}, mine.pack ?? {}, theirs.pack ?? {}) };
 }
 /** A browser's draft from before sharing, joined in once: its drugs, boxes and picks where the shared one has none. */
 export function adoptRestockDraft(shared: RestockDraft, local: RestockDraft): RestockDraft {
@@ -54,6 +55,7 @@ export function adoptRestockDraft(shared: RestockDraft, local: RestockDraft): Re
     added: [...new Set([...shared.added, ...local.added])],
     typed: { ...local.typed, ...shared.typed },
     sku: { ...local.sku, ...shared.sku },
+    pack: { ...(local.pack ?? {}), ...(shared.pack ?? {}) },
   };
 }
 

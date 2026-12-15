@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Building2, CalendarClock, History, CircleCheck, Download, Info, Loader2, PackageCheck, PackageSearch, Link2, PackageX, Plus, RefreshCw, Search, ShoppingCart, Truck, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
-import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, lineValue, orderFileName, stockWarnings, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
+import { COVER_WEEKS, MIN_WEEKS, REORDER_WEEKS, WINDOW_WEEKS, orderFileName, packLabel, stockWarnings, withPack, withSku, type MissingDrug, type OrderLine, type RestockLine } from "@/lib/pharmacy-restock";
 import { vnDate, addDays } from "@/lib/time";
 import type { OpenOrder, UnlinkedSku } from "@/app/api/pharmacy/restock/route";
 import { adoptRestockDraft, cleanRestockDraft, emptyRestockDraft, mergeRestockDraft, type RestockDraft } from "@/lib/pharmacy-shared";
@@ -82,10 +82,10 @@ export function PharmacyRestock() {
     initial: emptyRestockDraft(), clean: cleanRestockDraft, merge: mergeRestockDraft,
     local: { key: DRAFT_KEY, adopt: adoptRestockDraft },
   });
-  const { typed, added, sku: skuPick } = draft;
+  const { typed, added, sku: skuPick, pack: packPick } = draft;
   const part = <K extends keyof Draft>(k: K) => (f: SetStateAction<Draft[K]>) =>
     setDraft((d) => ({ ...d, [k]: typeof f === "function" ? (f as (v: Draft[K]) => Draft[K])(d[k]) : f }));
-  const setTyped = part("typed"), setAdded = part("added"), setSkuPick = part("sku");
+  const setTyped = part("typed"), setAdded = part("added"), setSkuPick = part("sku"), setPackPick = part("pack");
   const [suggest, setSuggest] = useState(() => typeof window !== "undefined" && localStorage.getItem(SUGGEST_KEY) === "1");
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
@@ -101,8 +101,14 @@ export function PharmacyRestock() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { try { localStorage.setItem(SUGGEST_KEY, suggest ? "1" : "0"); } catch { /* ignore */ } }, [suggest]);
 
-  /** The line as it will be ordered: with the KiotViet product picked for it. */
-  const eff = useCallback((l: RestockLine) => (skuPick[l.drug_id] ? withSku(l, skuPick[l.drug_id]) : l), [skuPick]);
+  /** The line as it will be ordered: with the KiotViet product and the box picked for it. */
+  const eff = useCallback((l: RestockLine) => {
+    const x = skuPick[l.drug_id] ? withSku(l, skuPick[l.drug_id]) : l;
+    const p = Number(packPick[l.drug_id]);
+    return p > 0 ? withPack(x, p) : x;
+  }, [skuPick, packPick]);
+  /** Units per box unknown (KiotViet names several sizes or none): the line waits for a pick. */
+  const needsPack = (l: RestockLine) => !l.unit_mismatch && !(l.per_box > 0);
   const boxesOf = (l: RestockLine) => {
     const t = typed[l.drug_id];
     if (t !== undefined) return Math.max(0, Math.floor(Number(t) || 0));
@@ -189,23 +195,23 @@ export function PharmacyRestock() {
   };
 
   const orderLines = (lines: RestockLine[]): OrderLine[] => lines
-    .filter((l) => l.sku && boxesOf(l) > 0)
+    .filter((l) => l.sku && boxesOf(l) > 0 && !needsPack(l))
     .map((l) => ({ drug_id: l.drug_id, sku_code: l.sku!.code, product: l.sku!.name, boxes: boxesOf(l), per_box: l.per_box, box_word: l.box_word, unit_cost: l.sku!.cost }));
 
   // Every line with a quantity and a vendor, one order per vendor, one sheet.
   const ready = useMemo(() => {
-    if (!data) return { orders: [] as { vendor_id: number; lines: OrderLine[] }[], lines: 0, noVendor: 0, value: 0 };
+    if (!data) return { orders: [] as { vendor_id: number; lines: OrderLine[] }[], lines: 0, noVendor: 0, noPack: 0 };
     const by = new Map<number, OrderLine[]>();
-    let noVendor = 0;
+    let noVendor = 0, noPack = 0;
     for (const l of data.lines.map(eff)) {
+      if (l.sku && boxesOf(l) > 0 && needsPack(l)) { noPack++; continue; }
       const [ol] = orderLines([l]);
       if (!ol) continue;
       if (l.vendor_id === null) { noVendor++; continue; }
       by.set(l.vendor_id, [...(by.get(l.vendor_id) ?? []), ol]);
     }
     const orders = [...by.entries()].map(([vendor_id, lines]) => ({ vendor_id, lines }));
-    const value = orders.reduce((a, o) => a + o.lines.reduce((b, l) => b + lineValue(l), 0), 0);
-    return { orders, lines: orders.reduce((a, o) => a + o.lines.length, 0), noVendor, value };
+    return { orders, lines: orders.reduce((a, o) => a + o.lines.length, 0), noVendor, noPack };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, typed, added, suggest, eff]);
 
@@ -406,7 +412,8 @@ export function PharmacyRestock() {
         <Button disabled={!ready.lines || busy === "order"} onClick={() => void placeAll()} title="Lưu một đơn cho mỗi nhà cung cấp và tải sheet hôm nay theo mẫu Order thuoc">
           {busy === "order" ? <Loader2 aria-hidden="true" className="motion-safe:animate-spin" /> : <ShoppingCart aria-hidden="true" />} Tạo phiếu đặt hàng
         </Button>
-        <span className="text-sm text-slate-600">{ready.lines ? `${ready.lines} thuốc · ${ready.orders.length} nhà cung cấp${ready.value ? ` · ≈ ${num(ready.value)} đ` : ""}` : "Chưa có dòng nào có số lượng"}</span>
+        <span className="text-sm text-slate-600">{ready.lines ? `${ready.lines} thuốc · ${ready.orders.length} nhà cung cấp` : "Chưa có dòng nào có số lượng"}</span>
+        {ready.noPack > 0 && <span className="flex items-center gap-1 text-sm text-amber-800"><TriangleAlert aria-hidden="true" className="size-4" /> {ready.noPack} dòng chưa chọn quy cách, không vào phiếu</span>}
         {ready.noVendor > 0 && <span className="flex items-center gap-1 text-sm text-amber-800"><TriangleAlert aria-hidden="true" className="size-4" /> {ready.noVendor} dòng chưa có nhà cung cấp, không vào phiếu</span>}
       </div>
 
@@ -428,7 +435,6 @@ export function PharmacyRestock() {
                 {vendor === null ? "Chưa chọn nhà cung cấp" : v?.name ?? `#${vendor}`}
                 {v?.code && <span className="font-normal text-slate-500">{v.code}</span>}
                 <span className="font-normal text-slate-500">· {lines.length} thuốc</span>
-                {(() => { const v = orderLines(lines).reduce((a, l) => a + lineValue(l), 0); return v > 0 && <span className="font-normal text-slate-600" title="Ước tính theo giá vốn KiotViet gần nhất">· ≈ {num(v)} đ</span>; })()}
               </h2>
               {vendor === null && <span className="text-xs text-amber-900">Chọn nhà cung cấp ở từng dòng — lần sau sẽ nhớ.</span>}
             </header>
@@ -441,6 +447,7 @@ export function PharmacyRestock() {
                     <th className="px-2 py-1.5 text-right font-medium">Đang về</th>
                     <th className="px-2 py-1.5 text-right font-medium">Kê / tuần <Hint text={`Trung bình theo tuần, ${WINDOW_WEEKS} tuần gần nhất, mọi đơn Labcenter`} /></th>
                     <th className="px-2 py-1.5 font-medium">Còn</th>
+                    <th className="px-2 py-1.5 font-medium">Quy cách <Hint text="Hộp đặt từ nhà cung cấp. KiotViet ghi nhiều cỡ hộp (hoặc không ghi) thì chọn hoặc nhập số đơn vị / hộp; số viên trong phiếu tính theo đây." /></th>
                     <th className="px-2 py-1.5 font-medium">Đặt</th>
                     <th className="px-3 py-1.5 font-medium">Nhà cung cấp</th>
                   </tr>
@@ -458,11 +465,11 @@ export function PharmacyRestock() {
                           </div>
                           {l.skus.length > 1
                             ? <select className="mt-0.5 h-6 max-w-full rounded border border-slate-200 bg-white text-xs text-slate-600" value={l.sku?.code ?? ""} aria-label={`Sản phẩm KiotViet cần đặt cho ${l.drug}`}
-                                onChange={(e) => setSkuPick((p) => ({ ...p, [l.drug_id]: e.target.value }))}>
+                                onChange={(e) => { setSkuPick((p) => ({ ...p, [l.drug_id]: e.target.value })); setPackPick((p) => { const n = { ...p }; delete n[l.drug_id]; return n; }); }}>
                                 {l.skus.map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name} (tồn {num(x.on_hand)})</option>)}
                               </select>
                             : null}
-                          <div className="text-xs text-slate-500">{l.sku?.code} · {l.drug}{l.sku?.packaging ? ` · ${l.sku.packaging}` : ""}</div>
+                          <div className="text-xs text-slate-500">{l.sku?.code} · {l.drug}</div>
                           {l.unit_mismatch && <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> KiotViet tính theo {unit}: tự nhập số cần đặt</div>}
                           {l.short > 0 && <div className="text-xs text-red-800" title="Số dòng kê đơn trong 8 tuần mà sáng hôm đó tồn kho không đủ">{l.short} đơn thiếu hàng / {l.lines} đơn</div>}
                         </td>
@@ -471,6 +478,9 @@ export function PharmacyRestock() {
                         <td className="px-2 py-1.5 text-right tabular-nums">{l.weekly ? num(l.weekly, 1) : "—"} <span className="text-xs text-slate-500">{unit}</span></td>
                         <td className="px-2 py-1.5"><Left w={l.weeks_left} /></td>
                         <td className="px-2 py-1.5">
+                          <PackCell l={l} value={packPick[l.drug_id] ?? ""} onChange={(v) => setPackPick((p) => { const n = { ...p }; if (v) n[l.drug_id] = v; else delete n[l.drug_id]; return n; })} />
+                        </td>
+                        <td className="px-2 py-1.5">
                           <div className="flex items-center gap-1.5">
                             <input id={`restock-boxes-${l.drug_id}`} className={`${input} w-16 text-right tabular-nums`} inputMode="numeric" aria-label={`Số ${l.box_word} cần đặt: ${l.sku?.name ?? l.drug}`}
                               value={typed[l.drug_id] ?? (boxes ? String(boxes) : "")} placeholder="0"
@@ -478,6 +488,7 @@ export function PharmacyRestock() {
                             <span className="text-xs text-slate-600">{l.box_word}</span>
                           </div>
                           {boxes > 0 && l.per_box > 1 && <div className="mt-0.5 text-xs text-slate-500 tabular-nums">= {num(boxes * l.per_box)} {unit}</div>}
+                          {boxes > 0 && needsPack(l) && <div className="mt-0.5 text-xs text-amber-800">chọn quy cách trước</div>}
                         </td>
                         <td className="px-3 py-1.5">
                           <select className={`${input} w-56`} value={l.vendor_id ?? ""} disabled={busy === `v:${l.drug_id}`} aria-label={`Nhà cung cấp của ${l.sku?.name ?? l.drug}`}
@@ -541,6 +552,40 @@ export function PharmacyRestock() {
         ))}
       </details>
     </div>
+  );
+}
+
+/** "Quy cách": the box this line is ordered in. One size in KiotViet's packaging =
+ *  shown and kept; several = a pick list (none guessed); none = type the units in
+ *  one box. "Khác…" types one anyway. A product KiotViet counts in boxes is one
+ *  unit a box, so nothing to pick. */
+function PackCell({ l, value, onChange }: { l: RestockLine; value: string; onChange: (v: string) => void }) {
+  const [other, setOther] = useState(false);
+  if (l.unit_mismatch) return <span className="text-xs text-slate-600">{packLabel(l) || "—"}</span>;
+  const sizes = l.packs.filter((p, i, a) => a.findIndex((x) => x.n === p.n) === i);
+  const picked = sizes.find((p) => p.n === l.per_box);
+  const typing = other || sizes.length === 0 || (value !== "" && !picked);
+  const missing = !(l.per_box > 0);
+  const unit = l.sku?.unit?.trim().toLowerCase() || "đv";
+  if (typing) {
+    return (
+      <div className="flex items-center gap-1">
+        <input className={`${input} w-16 text-right tabular-nums ${missing ? "border-amber-400 bg-amber-50" : ""}`} inputMode="numeric" placeholder="?" value={value}
+          aria-label={`Số ${unit} trong một ${l.box_word}: ${l.sku?.name ?? l.drug}`}
+          onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 5))} />
+        <span className="whitespace-nowrap text-xs text-slate-600">{unit} / {l.box_word}</span>
+        {sizes.length > 0 && <button type="button" className="text-xs text-sky-700 underline" onClick={() => { setOther(false); onChange(""); }}>chọn</button>}
+      </div>
+    );
+  }
+  return (
+    <select className={`${input} w-48 ${missing ? "border-amber-400 bg-amber-50 text-amber-950" : ""}`} value={picked ? String(picked.n) : ""}
+      aria-label={`Quy cách đặt: ${l.sku?.name ?? l.drug}`}
+      onChange={(e) => { if (e.target.value === "other") { setOther(true); onChange(""); } else onChange(e.target.value); }}>
+      {!picked && <option value="">— Chọn hộp —</option>}
+      {sizes.map((p) => <option key={p.n} value={String(p.n)}>{p.label}</option>)}
+      <option value="other">Khác…</option>
+    </select>
   );
 }
 

@@ -24,9 +24,9 @@ assert.ok(!isSharedKey("anything") && !isSharedKey(""));
   const base: RestockDraft = { added: [1], typed: { 1: "2" }, sku: {} };
   const mine: RestockDraft = { added: [1, 5], typed: { 1: "2", 5: "3" }, sku: { 5: "ABC-001" } };
   const theirs: RestockDraft = { added: [1, 7], typed: { 1: "4", 7: "1" }, sku: {} };
-  assert.deepEqual(mergeRestockDraft(base, mine, theirs), { added: [1, 7, 5], typed: { 1: "4", 5: "3", 7: "1" }, sku: { 5: "ABC-001" } });
+  assert.deepEqual(mergeRestockDraft(base, mine, theirs), { added: [1, 7, 5], typed: { 1: "4", 5: "3", 7: "1" }, sku: { 5: "ABC-001" }, pack: {} });
   // someone made the order (draft emptied) while nothing changed here: empty
-  assert.deepEqual(mergeRestockDraft(base, base, { added: [], typed: {}, sku: {} }), { added: [], typed: {}, sku: {} });
+  assert.deepEqual(mergeRestockDraft(base, base, { added: [], typed: {}, sku: {} }), { added: [], typed: {}, sku: {}, pack: {} });
   // ...while I added a drug: only mine is left
   assert.deepEqual(mergeRestockDraft(base, { ...base, added: [1, 9] }, { added: [], typed: {}, sku: {} }).added, [9]);
   // I removed a drug they did not touch
@@ -34,13 +34,15 @@ assert.ok(!isSharedKey("anything") && !isSharedKey(""));
 }
 
 // cleaning: junk out
-assert.deepEqual(cleanRestockDraft({ added: [1, "2", 1, 3.5], typed: { 1: "5", x: "1", 2: 3 }, sku: null }), { added: [1], typed: { 1: "5" }, sku: {} });
-assert.deepEqual(cleanRestockDraft(undefined), { added: [], typed: {}, sku: {} });
+assert.deepEqual(cleanRestockDraft({ added: [1, "2", 1, 3.5], typed: { 1: "5", x: "1", 2: 3 }, sku: null }), { added: [1], typed: { 1: "5" }, sku: {}, pack: {} });
+assert.deepEqual(cleanRestockDraft(undefined), { added: [], typed: {}, sku: {}, pack: {} });
+// A box picked on one computer and another picked elsewhere both survive.
+assert.deepEqual(mergeRestockDraft({ added: [], typed: {}, sku: {}, pack: {} }, { added: [], typed: {}, sku: {}, pack: { 1: "30" } }, { added: [], typed: {}, sku: {}, pack: { 2: "100" } }).pack, { 1: "30", 2: "100" });
 
 // a browser's old draft joins in: union of drugs, shared values win
 assert.deepEqual(
   adoptRestockDraft({ added: [1], typed: { 1: "2" }, sku: {} }, { added: [1, 3], typed: { 1: "9", 3: "1" }, sku: { 3: "X" } }),
-  { added: [1, 3], typed: { 1: "2", 3: "1" }, sku: { 3: "X" } },
+  { added: [1, 3], typed: { 1: "2", 3: "1" }, sku: { 3: "X" }, pack: {} },
 );
 
 // DAV resume point
