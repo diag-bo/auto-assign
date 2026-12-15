@@ -5,7 +5,7 @@
 // Nothing is fetched from a government site. Pure, so
 // scripts/pharmacy-reg-audit.test.mts pins it offline.
 
-import { categoryLabel, classifyRegNo, type Category } from "@/lib/pharmacy-decree163";
+import { categoryLabel, classifyRegNo, regNoCandidates, type Category } from "@/lib/pharmacy-decree163";
 
 export type AuditFlag = "EXPIRED" | "NOT_IN_DAV" | "MALFORMED" | "NAME_DIFFERS" | "MISSING" | "OK";
 
@@ -44,30 +44,99 @@ export interface AuditRow {
   detail: string;
   davProduct: string | null;
   expires: string | null;
+  /** Valid DAV numbers for a product of the same name and strength: the number the
+   *  box probably carries now. A hint for a person to check, never written anywhere. */
+  suggest: Suggestion[];
 }
+
+/** A still-valid row of the DAV copy (pharmacy_dav_registry). */
+export interface DavCandidate { reg_no: string; product: string; strength: string; expires: string | null }
+export interface Suggestion { regNo: string; product: string; expires: string | null }
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
 const words = (s: string) => fold(s).replace(/\([^()]*\)\s*$/, "").split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-/** KiotViet's name and DAV's share no first word: "Cegaric 80" vs "Febuxostat SPM 80". */
+const compact = (s: string) => fold(s).replace(/\([^()]*\)\s*$/, "").replace(/[^a-z0-9]/g, "");
+const sharedPrefix = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
+
+/** KiotViet's name and DAV's share no first word: "Cegaric 80" vs "Febuxostat SPM 80".
+ *  Spacing and short forms are not a difference: "LevoDHG 500" = "LevoDHG500",
+ *  "Alphachoay" = "Alphachymotrypsine choay" (7+ letters alike from the start). */
 export function namesDiffer(kiot: string, dav: string): boolean {
   const a = words(kiot), b = words(dav);
   if (!a.length || !b.length) return false;
-  return !b.includes(a[0]) && !a.includes(b[0]);
+  if (b.includes(a[0]) || a.includes(b[0])) return false;
+  return sharedPrefix(compact(kiot), compact(dav)) < 7;
 }
+
+// ── The number the box probably carries now ──────────────────────────────────
+// An old number (VN-0465-06) or an expired one usually means the drug was
+// registered again under a new number. Found by NAME in the DAV copy: same first
+// word, same strengths, no variant word KiotViet's name lacks (Clopistad 75 is not
+// "Clopistad plus").
+
+const VARIANTS = new Set(["plus", "forte", "mr", "xr", "sr", "er", "od", "ez", "hct", "duo", "kid", "kids", "extra", "max", "new", "fort", "comp", "am", "co"]);
+const nums = (s: string) => new Set((fold(s).match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(",", ".")));
+const alpha = (s: string) => fold(s).replace(/\([^()]*\)\s*$/, "").split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !/\d/.test(w));
+const wordMatch = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 5 && (a.startsWith(b) || b.startsWith(a)));
+
+/** The word a product is searched by: its first word of 4+ letters, "" if none. */
+export function suggestKeyword(name: string): string {
+  return alpha(name).find((w) => w.length >= 4) ?? "";
+}
+
+export function pickSuggestions(name: string, dav: DavCandidate[], not: string[] = []): Suggestion[] {
+  const kw = alpha(name);
+  const key = suggestKeyword(name);
+  if (!key) return [];
+  const want = nums(name.replace(/\([^()]*\)\s*$/, ""));
+  const scored: { c: DavCandidate; extra: number; hit: number }[] = [];
+  for (const c of dav) {
+    if (not.includes(c.reg_no.trim().toUpperCase())) continue;
+    const dw = alpha(c.product);
+    if (!dw.length || (!wordMatch(dw[0], key) && !dw.includes(key))) continue;
+    if (dw.some((w) => VARIANTS.has(w) && !kw.includes(w))) continue;
+    const have = nums(`${c.product} ${c.strength}`);
+    if ([...want].some((n) => !have.has(n))) continue;
+    const hit = kw.filter((w) => dw.some((d) => wordMatch(w, d))).length;
+    scored.push({ c, hit, extra: dw.filter((d) => !kw.some((w) => wordMatch(w, d))).length });
+  }
+  scored.sort((a, b) => b.hit - a.hit || a.extra - b.extra || (b.c.expires ?? "9999").localeCompare(a.c.expires ?? "9999"));
+  const seen = new Set<string>();
+  return scored.filter((x) => !seen.has(x.c.reg_no) && seen.add(x.c.reg_no)).slice(0, 2)
+    .map((x) => ({ regNo: x.c.reg_no.trim(), product: x.c.product, expires: x.c.expires }));
+}
+
+/** A tiêu chuẩn cơ sở ("TCCS 01:2009/PG", "03:2020/BBT"): a quality standard number
+ *  printed on consumables, not a registration number. */
+const STANDARD = /TCCS|^\d+\s*:\s*\d{4}\//i;
 
 const ddmmyyyy = (iso: string | null) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 
-export function auditProducts(products: AuditProduct[], statuses: Map<string, RegStatus>): AuditRow[] {
+/** Which of several numbers in one field to judge: one DAV holds as valid, else one
+ *  DAV holds, else the first that has a known shape, else the first. */
+function pickNumber(raw: string, statuses: Map<string, RegStatus>) {
+  const all = regNoCandidates(raw).map((n) => classifyRegNo(n));
+  if (all.length <= 1) return { c: classifyRegNo(raw), others: 0 };
+  const c = all.find((x) => statuses.get(x.regNo)?.license_status === "HIEU_LUC")
+    ?? all.find((x) => statuses.has(x.regNo)) ?? all.find((x) => x.category !== "UNKNOWN") ?? all[0];
+  return { c, others: all.length - 1 };
+}
+
+export function auditProducts(products: AuditProduct[], statuses: Map<string, RegStatus>, dav: DavCandidate[] = []): AuditRow[] {
   const rows = products.map((p): AuditRow => {
-    const c = classifyRegNo(p.regNo);
+    const { c, others } = pickNumber(p.regNo, statuses);
     const st = c.regNo ? statuses.get(c.regNo) : undefined;
     const base = {
       code: p.code, name: p.name, onHand: p.onHand, regNo: p.regNo, normalized: c.regNo, category: c.category,
-      label: categoryLabel(c), davProduct: st?.dav_product ?? null, expires: st?.license_expires ?? null,
+      label: categoryLabel(c), davProduct: st?.dav_product ?? null, expires: st?.license_expires ?? null, suggest: [] as Suggestion[],
     };
     if (c.form === "EMPTY") return { ...base, flag: "MISSING", detail: "KiotViet không ghi số đăng ký" };
-    if (c.category === "UNKNOWN") return { ...base, flag: "MALFORMED", detail: `"${p.regNo}" không khớp mẫu số đăng ký nào` };
+    if (c.category === "UNKNOWN") {
+      return { ...base, flag: "MALFORMED", detail: STANDARD.test(p.regNo)
+        ? `"${p.regNo}" là số tiêu chuẩn cơ sở (TCCS), không phải số đăng ký. Vật tư y tế ghi số công bố (…/PCBA-…)`
+        : `"${p.regNo}" không khớp mẫu số đăng ký nào` };
+    }
     if (st?.license_status === "HET_HIEU_LUC") {
       const on = ddmmyyyy(st.license_expires);
       return { ...base, flag: "EXPIRED", detail: `${st.status_source === "dav_registry" ? "DAV" : "Đã kiểm tra"}: hết hiệu lực${on ? ` từ ${on}` : ""}${st.dav_product ? ` (DAV ghi: ${st.dav_product})` : ""}` };
@@ -79,9 +148,17 @@ export function auditProducts(products: AuditProduct[], statuses: Map<string, Re
     if (c.category === "DRUG" && st?.dav_product && namesDiffer(p.name, st.dav_product)) {
       return { ...base, flag: "NAME_DIFFERS", detail: `DAV ghi số này cho "${st.dav_product}"` };
     }
+    if (others) {
+      const ok = st?.license_status === "HIEU_LUC" ? `Hiệu lực${st.license_expires ? ` đến ${ddmmyyyy(st.license_expires)}` : ""}` : "";
+      return { ...base, flag: "OK", detail: `${ok ? `${ok}. ` : ""}Ô SĐK ghi ${others + 1} số, đã xét ${c.regNo}: nên chỉ giữ một số` };
+    }
     const checked = st?.license_status === "HIEU_LUC" ? `Hiệu lực${st.license_expires ? ` đến ${ddmmyyyy(st.license_expires)}` : ""}` : c.category === "DRUG" ? "" : "Không phải thuốc: chưa có tra cứu lưu sẵn";
     return { ...base, flag: "OK", detail: checked };
   });
+  for (const r of rows) {
+    if (r.flag === "OK" || (r.category !== "DRUG" && r.category !== "UNKNOWN")) continue;
+    r.suggest = pickSuggestions(r.name, dav, [r.normalized]);
+  }
   const rank = (f: AuditFlag) => FLAG_ORDER.indexOf(f);
   return rows.sort((a, b) => rank(a.flag) - rank(b.flag) || b.onHand - a.onHand || a.code.localeCompare(b.code));
 }

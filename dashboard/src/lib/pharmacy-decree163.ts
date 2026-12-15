@@ -52,7 +52,9 @@ function legacyCanonical(s: string): string | null {
 
 /** One canonical spelling of a registration number. "" for nothing usable. */
 export function normalizeRegNo(raw: string | null | undefined): string {
-  let s = (raw ?? "").normalize("NFC").replace(SPACES, " ").replace(DASHES, "-").trim().toUpperCase();
+  // Ð/ð (Icelandic eth, U+00D0/U+00F0) looks like Đ and turns up in typed numbers
+  // (KiotViet "QLÐB-624-17", 2026-12-15).
+  let s = (raw ?? "").normalize("NFC").replace(/[Ðð]/g, "Đ").replace(SPACES, " ").replace(DASHES, "-").trim().toUpperCase();
   s = s.replace(LABEL, "");
   s = s.replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim();
   // The 12-digit number, however it was grouped.
@@ -62,6 +64,13 @@ export function normalizeRegNo(raw: string | null | undefined): string {
   s = s.replace(/\/DKSP$/, "/ĐKSP").replace(/^QLDB(?=[\s\-/\d]|$)/, "QLĐB").replace(/DKLH/g, "ĐKLH");
   s = s.replace(/\/ATTP[ -]?XNCB$/, "/ATTP-XNCB");
   return legacyCanonical(s) ?? s;
+}
+
+/** A field holding several numbers ("VN-9352-05, VN-9794-10": an old and a new
+ *  one) split into each, normalised. A ĐKSP number keeps its "/" parts. */
+export function regNoCandidates(raw: string | null | undefined): string[] {
+  const parts = (raw ?? "").split(/[,;\n]|\s+(?:và|hoặc)\s+/i).map((x) => normalizeRegNo(x)).filter(Boolean);
+  return [...new Set(parts)];
 }
 
 // ── 2. Classification ────────────────────────────────────────────────────────

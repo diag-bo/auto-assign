@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, CircleAlert, CircleCheck, ExternalLink, FileQuestion, Info, Loader2, ShieldAlert, ShieldX, type LucideIcon } from "lucide-react";
+import { BadgeCheck, CircleAlert, CircleCheck, ExternalLink, FileQuestion, Info, Lightbulb, Loader2, ShieldAlert, ShieldX, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { classifyRegNo, verificationLinks } from "@/lib/pharmacy-decree163";
 import { FLAG_LABEL, FLAG_ORDER, type AuditFlag, type AuditRow } from "@/lib/pharmacy-reg-audit";
@@ -28,6 +28,7 @@ const MARK: Record<AuditFlag, { icon: LucideIcon; tone: string; why: string }> =
   OK: { icon: CircleCheck, tone: "text-emerald-700", why: "Đúng mẫu, và thuốc thì có trên DAV, còn hiệu lực." },
 };
 
+const dmy = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso);
 const at = (iso: string) => new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
 
 function Rows({ rows }: { rows: AuditRow[] }) {
@@ -59,6 +60,14 @@ function Rows({ rows }: { rows: AuditRow[] }) {
               <td className="py-1 pr-2 text-xs text-slate-600">{r.regNo ? r.label : ""}</td>
               <td className={`py-1 text-xs ${m.tone}`}>
                 <span className="inline-flex items-start gap-1" title={m.why}><m.icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />{r.detail || FLAG_LABEL[r.flag]}</span>
+                {r.suggest?.map((g) => (
+                  <button key={g.regNo} type="button" onClick={() => navigator.clipboard?.writeText(g.regNo).catch(() => {})}
+                    title={`DAV có số còn hiệu lực cho "${g.product}". Bấm để chép số, đối chiếu vỏ hộp rồi sửa trong KiotViet.`}
+                    className="mt-0.5 flex items-center gap-1 text-left text-emerald-800 hover:underline">
+                    <Lightbulb aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span><span className="font-mono">{g.regNo}</span> · {g.product}{g.expires ? `, đến ${dmy(g.expires)}` : ""}</span>
+                  </button>
+                ))}
               </td>
             </tr>
           );

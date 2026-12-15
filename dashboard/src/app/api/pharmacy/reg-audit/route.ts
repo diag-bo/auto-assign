@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { KiotAuthError, listProducts } from "@/lib/kiotviet";
-import { classifyRegNo } from "@/lib/pharmacy-decree163";
-import { auditProducts, countFlags, inList, type RegStatus } from "@/lib/pharmacy-reg-audit";
+import { regNoCandidates } from "@/lib/pharmacy-decree163";
+import { auditProducts, countFlags, inList, suggestKeyword, type DavCandidate, type RegStatus } from "@/lib/pharmacy-reg-audit";
 import { sbSelect } from "@/lib/supabase-rest";
 
 // ── GET /api/pharmacy/reg-audit — Danh mục → "Kiểm tra SĐK" ──────────────────
 // Every ACTIVE KiotViet product's số đăng ký, classified and looked up in what the
 // pharmacy database already holds (lib/pharmacy-reg-audit.ts). Cost per click: the
-// same KiotViet product read the morning sync makes (~3 pages) plus one or two
-// Supabase reads. Nothing is stored, nothing scheduled, no government site called.
+// same KiotViet product read the morning sync makes (~3 pages) plus a few
+// Supabase reads (statuses, then the DAV copy by name for flagged products only). Nothing is stored, nothing scheduled, no government site called.
 
 export const maxDuration = 60;
 
@@ -40,12 +40,28 @@ async function statusesFor(regs: string[]): Promise<{ map: Map<string, RegStatus
   }
 }
 
+/** Still-valid DAV rows whose name holds one of the words: candidates for "Số mới".
+ *  5 words a read (Supabase answers at most 1,000 rows); a missing table or a failed read only means no suggestions. */
+async function davByName(keys: string[]): Promise<DavCandidate[]> {
+  const reads: Promise<DavCandidate[]>[] = [];
+  for (let i = 0; i < keys.length; i += 5) {
+    const or = keys.slice(i, i + 5).map((k) => `search.ilike.*${k}*`).join(",");
+    reads.push(sbSelect<DavCandidate>("pharmacy_dav_registry",
+      `select=reg_no,product,strength,expires&expired=is.false&or=(${or})&limit=1000`).catch(() => []));
+  }
+  return (await Promise.all(reads)).flat();
+}
+
 export async function GET() {
   try {
     const products = (await listProducts()).filter((p) => p.active);
-    const regs = [...new Set(products.map((p) => classifyRegNo(p.regNo).regNo).filter(Boolean))];
+    const regs = [...new Set(products.flatMap((p) => regNoCandidates(p.regNo)))];
     const { map, source } = regs.length ? await statusesFor(regs) : { map: new Map<string, RegStatus>(), source: "view" as const };
-    const rows = auditProducts(products.map((p) => ({ code: p.code, name: p.name, onHand: p.onHand, regNo: p.regNo })), map);
+    const items = products.map((p) => ({ code: p.code, name: p.name, onHand: p.onHand, regNo: p.regNo }));
+    // First pass finds what is flagged; only those names are looked up for a new number.
+    const flagged = auditProducts(items, map).filter((r) => r.flag !== "OK" && (r.category === "DRUG" || r.category === "UNKNOWN"));
+    const keys = [...new Set(flagged.map((r) => suggestKeyword(r.name)).filter(Boolean))];
+    const rows = auditProducts(items, map, keys.length ? await davByName(keys) : []);
     return NextResponse.json({
       rows, counts: countFlags(rows), products: products.length, with_reg: products.filter((p) => p.regNo).length,
       source, checked_at: new Date().toISOString(),
