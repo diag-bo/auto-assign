@@ -23,6 +23,10 @@ for (const [month, dates] of [
 assert.equal(runningPayMonth('2026-11-14'), '2026-11');
 assert.equal(runningPayMonth('2026-11-15'), '2026-12');
 assert.equal(runningPayMonth('2026-12-17'), '2027-01');
+// Thu Nhập opens on the period of the last sealed day (yesterday): on the 15th
+// that is the period that just closed, not the empty one starting today.
+assert.equal(runningPayMonth('2026-12-14'), '2026-12');
+assert.equal(runningPayMonth('2027-01-14'), '2027-01');
 for (const d of ['2026-11-01', '2026-11-14', '2026-11-15', '2026-11-30', '2026-12-31']) {
   const { from, to } = payrollPeriod(runningPayMonth(d));
   assert.ok(d >= from && d <= to, d);
