@@ -38,7 +38,7 @@ import { KINDS, parseBooking } from "@/lib/kqvt-request";
 import { LAB_CUSTOMER_ID } from "@/lib/job-filters";
 import { repClients, salesUser, type SalesUser } from "@/lib/sales-session";
 import { adminUser } from "@/lib/admin-session";
-import { sbSelect } from "@/lib/supabase-rest";
+import { sbSelect, sbSelectAll } from "@/lib/supabase-rest";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
@@ -85,7 +85,10 @@ function directory(): Promise<Map<string, Indexed>> {
  *  their alternate drop-off in a config rule, or D001 for every client (supervisor,
  *  2026-11-20; the reverse of /qr's rule). Read from Supabase: no Cartrack directory.
  *  `email` null = the dashboard: every client, whoever owns it. */
-async function salesCustomers(email: string | null, psc: string): Promise<Customer[]> {
+async function salesCustomers(email: string | null, psc: string, only?: string[]): Promise<Customer[]> {
+  // `only`: the booking's own clients — the send check needs just those rows, so it
+  // reads a handful instead of the whole list (~2,100 rows for D001, ~1 s).
+  const onlyIds = only ? `&customer_id=in.(${only.join(",")})` : "";
   let scope = "";
   if (psc !== LAB_CUSTOMER_ID) {
     const alt = await sbSelect<{ pickup_customer_id: string }>("master_rules_read",
@@ -95,9 +98,11 @@ async function salesCustomers(email: string | null, psc: string): Promise<Custom
   }
   const select = "customer_id,client_code,customer_name:cartrack->>customer_name,address_line_1:cartrack->>address_line_1";
   type Row = { customer_id: string; customer_name: string | null; address_line_1: string | null };
+  // Paged: PostgREST stops at 1,000 rows without saying so, and D001's scope is every
+  // active client (~2,140) — the dashboard's search missed half of them (2026-12-16).
   const rows: Row[] = email == null
-    ? await sbSelect<Row>("master_clients_read", `select=${select}&is_active=eq.true${scope}&limit=5000`)
-    : await repClients<{ customer_name: string | null; address_line_1: string | null }>(email, `is_active=eq.true${scope}`, select);
+    ? await sbSelectAll<Row>("master_clients_read", `select=${select}&is_active=eq.true${scope}${onlyIds}`, "customer_id.asc")
+    : await repClients<{ customer_name: string | null; address_line_1: string | null }>(email, `is_active=eq.true${scope}${onlyIds}`, select);
   return rows.filter((r) => r.customer_name).map((r) => ({ customer_id: r.customer_id, customer_name: codeLabel(r.customer_name!), address_line_1: r.address_line_1 }));
 }
 
@@ -188,8 +193,9 @@ export async function POST(req: NextRequest) {
   if (rep === "denied") return NextResponse.json({ error: "Chưa đăng nhập" }, { status: 401 });
   // Only the PSC's own clients (supervisor, 2026-11-03); the search shows no others.
   // From /sales: the rep's own clients for whom this PSC is allowed (salesCustomers).
+  const asked = [...new Set(deliveries.map((d) => d.customer_id))];
   const mine = rep
-    ? await (rep.admin ? salesCustomers(null, route.pickup) : salesCustomers(rep.email, route.pickup)).then((l) => new Set(l.map((c) => c.customer_id))).catch(() => null)
+    ? await salesCustomers(rep.admin ? null : rep.email, route.pickup, asked).then((l) => new Set(l.map((c) => c.customer_id))).catch(() => null)
     : await pscClients(route.pickup).catch(() => null);
   if (!mine) return NextResponse.json({ error: "Không kiểm tra được khách hàng. Thử lại sau." }, { status: 502 });
   if (deliveries.some((d) => !mine.has(d.customer_id))) {
