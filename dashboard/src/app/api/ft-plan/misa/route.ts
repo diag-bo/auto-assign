@@ -1,30 +1,32 @@
 /**
  * Lịch ca năm → "Đẩy lên MISA": the plan through MISA's own "Bảng phân ca tổng
  * hợp" import, one file per month, a run of months in one call (≤6; user,
- * 2026-12-09: "push March and April in 1 go" — one MISA code for the run).
+ * 2026-12-09: "push March and April in 1 go" — one press for the run).
  *
  *   POST {month: "YYYY-MM", to?: "YYYY-MM"}    MISA checks each month's file; nothing is written
- *   POST {month, to?, apply: true, code}       each month in order: check, import, read back.
+ *   POST {month, to?, apply: true}       each month in order: check, import, read back.
  *                                              Stops at the first month MISA did not take
  *                                              (conflicts, a refused row, an error); later
  *                                              months are listed as not sent
  *   POST {…, skip_conflicts: true}             every month of the call goes past MISA's
  *                                              non-blocking warnings (its screen's "Tiếp tục":
  *                                              shifts already there, vượt công chuẩn) — one
- *                                              "Vẫn đẩy" and one code for the rest of the run
- *                                              (user 2026-12-16: a code a month was clunky).
+ *                                              "Vẫn đẩy" for the rest of the run
+ *                                              (user 2026-12-16: a press a month was clunky).
  *                                              Shifts identical to MISA's go on without it.
  *
  * Answers {months: [one result per month]}.
  *
- * Writes MISA in the MISA login's name, so the import takes the same gate as
- * approving overtime: that login's authenticator code (lib/approve-code), one run
- * at a time. A blank cell CLEARS the day in MISA (supervisor, 2026-12-09: MISA
+ * Writes MISA in the MISA login's name, one run at a time (the overtime lock). No
+ * authenticator code since 2026-12-16 (user: "by pass the code", chosen knowing any
+ * signed-in delivery-admin can then write or clear MISA shifts); the dashboard
+ * sign-in is the gate and the admin's name is on every log line. Overtime approval
+ * keeps its code. A blank cell CLEARS the day in MISA (supervisor, 2026-12-09: MISA
  * must match the plan), so whole months must not have started; a mid-month change
  * goes through `only` below.
  * What is sent is logged to master_action_logs before the import.
  *
- *   POST {only: [codes], from_date, apply, code}
+ *   POST {only: [codes], from_date, apply}
  *                                              JUST these people (a Giao ca, Đổi ca, Ngừng
  *                                              saved in Lịch ca năm), from from_date (never
  *                                              before today) through the last month ever
@@ -40,7 +42,7 @@ import { clearedCodes, comparePlan, monthBounds, misaWorkbook } from "@/lib/ft-p
 import { activeFtCodes, holidayDates, loadPlansFor } from "@/lib/ft-plan-store";
 import { shiftDrivers } from "@/lib/driver-shifts";
 import { pushMisaShiftPlan } from "@/lib/misa-native";
-import { checkApproverCode, lockApprove, unlockApprove } from "@/lib/approve-code";
+import { lockApprove, unlockApprove } from "@/lib/approve-code";
 import { adminName } from "@/lib/admin-session";
 import { sbInsert, sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
@@ -124,8 +126,6 @@ export async function POST(req: NextRequest) {
   if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào${empty.noCode.length ? " có mã MISA" : ""} trong lịch năm`, 400);
 
   if (apply) {
-    const code = await checkApproverCode(String(body?.code ?? "").trim());
-    if (!code.ok) return fail(code.error, code.status);
     if (!(await lockApprove(maxDuration + 10).catch(() => false))) return fail("MISA đang có lượt ghi khác — chờ xong rồi thử lại", 409);
   }
   const by = adminName(req) || "dashboard";

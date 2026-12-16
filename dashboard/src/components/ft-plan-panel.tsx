@@ -148,7 +148,7 @@ export function FtPlanPanel() {
   const [query, setQuery] = useState("");
   const editorRef = useRef<HTMLElement>(null);
   // "Ghi luôn vào MISA": the saved change, for just the people it touches, straight to MISA.
-  const [misaCode, setMisaCode] = useState("");
+  const [writeMisa, setWriteMisa] = useState(true);
   const [sync, setSync] = useState<Sync | null>(null);
   // "Ghi lên MISA" on one person of the Lệch ca list: that person, from a date, any month.
   const [fix, setFix] = useState<{ code: string; name: string; from: string; misa: string } | null>(null);
@@ -188,7 +188,6 @@ export function FtPlanPanel() {
 
   const save = async () => {
     if (!data || !edit) return;
-    if (misaCode && !/^\d{6}$/.test(misaCode)) { toast.error("Mã MISA gồm 6 số — hoặc để trống để chỉ lưu lịch"); return; }
     setBusy(true);
     let touched: { codes: string[]; from: string; label: string } | null = null;
     try {
@@ -210,14 +209,12 @@ export function FtPlanPanel() {
         if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
         touched = { codes: done.codes, from: edit.from, label: `${done.name} nhận ca của ${edit.name} từ ${dmy(edit.from)}` };
       }
-      toast.success(misaCode ? "Đã lưu lịch ca năm — đang ghi vào MISA…" : "Đã lưu lịch ca năm — chưa ghi MISA (không nhập mã)");
+      toast.success(writeMisa ? "Đã lưu lịch ca năm — đang ghi vào MISA…" : "Đã lưu lịch ca năm — chưa ghi MISA");
       setEdit(null);
       await reload();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); setBusy(false); return; }
     setBusy(false);
-    const code = misaCode;
-    setMisaCode("");
-    if (touched && code) await pushTargeted(touched.codes, touched.from, touched.label, code);
+    if (touched && writeMisa) await pushTargeted(touched.codes, touched.from, touched.label, "");
   };
 
   const exportMonth = () => {
@@ -306,15 +303,14 @@ export function FtPlanPanel() {
           {edit.mode === "end" ? "Ngày làm cuối cùng" : "Áp dụng từ ngày"}
           <input type="date" className={`${input} ml-2`} value={edit.from} onChange={(e) => e.target.value && setEdit({ ...edit, from: e.target.value })} />
         </label>
-        {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Nhập mã MISA bên dưới để ghi ngay, kể cả giữa tháng: ca của {edit.name} từ ngày này được xoá và người nhận được ghi ca.</p>}
+        {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Với “Ghi luôn vào MISA”, ghi ngay kể cả giữa tháng: ca của {edit.name} từ ngày này được xoá và người nhận được ghi ca.</p>}
         <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={writeMisa} onChange={(e) => setWriteMisa(e.target.checked)} />
           <Upload className="h-4 w-4" />Ghi luôn vào MISA
-          <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-            value={misaCode} onChange={(e) => setMisaCode(e.target.value.replace(/\D/g, ""))} />
-          <span className="text-slate-500">{edit.mode === "handoff" ? `xoá ca của ${edit.name} và ghi ca người nhận` : "chỉ tài xế này"}, từ ngày áp dụng (không trước hôm nay) tới tháng cuối đã đẩy. Để trống = chỉ lưu lịch.</span>
+          <span className="text-slate-500">{edit.mode === "handoff" ? `xoá ca của ${edit.name} và ghi ca người nhận` : "chỉ tài xế này"}, từ ngày áp dụng (không trước hôm nay) tới tháng cuối đã đẩy. Bỏ chọn = chỉ lưu lịch.</span>
         </label>
         <div className="flex gap-2">
-          <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{misaCode ? "Lưu + ghi MISA" : "Lưu"}</button>
+          <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{writeMisa ? "Lưu + ghi MISA" : "Lưu"}</button>
           <button className={btn} disabled={busy} onClick={() => setEdit(null)}>Huỷ</button>
         </div>
       </div>
@@ -351,9 +347,7 @@ export function FtPlanPanel() {
       {!sync.busy && syncStopped && (syncCanSkip || syncStopped.skipped) && syncResumeFrom && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span>{syncCanSkip ? "Giống nút \"Tiếp tục\" của MISA, cho tháng này và các tháng sau:" : `Đẩy tiếp từ tháng ${monthLabel(syncStopped.month)}:`}</span>
-          <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-            value={sync.code} onChange={(e) => setSync({ ...sync, code: e.target.value.replace(/\D/g, "") })} />
-          <button className={primary} disabled={sync.code.length !== 6}
+          <button className={primary}
             onClick={() => void pushTargeted(sync.codes, syncResumeFrom, sync.label, sync.code, { skipConflicts: syncCanSkip, resume: true })}>
             <Upload className="h-4 w-4" />{syncCanSkip ? "Vẫn đẩy, bỏ qua cảnh báo" : "Đẩy tiếp"}
           </button>
@@ -390,7 +384,7 @@ export function FtPlanPanel() {
             </label>
             <button className={primary} onClick={exportMonth} title={`Tải file MISA tháng ${monthLabel(month)}`}><Download className="h-4 w-4" />Tải file MISA</button>
             <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
-              {push.busy && !push.code ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
+              {push.busy && !push.applied ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
             </button>
             <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong Lệch ca MISA.</span>
             <span className="text-sm text-slate-600">
@@ -451,9 +445,7 @@ export function FtPlanPanel() {
                 {checkClean && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
                     <span>Ô trống sẽ <b>xoá</b> ca trong MISA ngày đó.</span>
-                    <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-                    value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
-                    <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true)}>
+                    <button className={primary} disabled={push.busy} onClick={() => void pushToMisa(true)}>
                       {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                       Đẩy lên MISA{results.length > 1 ? ` (${results.length} tháng)` : ""}
                     </button>
@@ -461,10 +453,8 @@ export function FtPlanPanel() {
                 )}
                 {canResume && stopped && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
-                    <span>{stopped.skipped ? `Đẩy tiếp từ tháng ${monthLabel(stopped.month)}:` : `Từ tháng ${monthLabel(stopped.month)}: giống nút "Tiếp tục" trên màn hình MISA, một mã cho các tháng còn lại:`}</span>
-                    <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-                    value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
-                    <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true, !stopped.skipped, stopped.month)}>
+                    <span>{stopped.skipped ? `Đẩy tiếp từ tháng ${monthLabel(stopped.month)}:` : `Từ tháng ${monthLabel(stopped.month)}: giống nút "Tiếp tục" trên màn hình MISA, cho các tháng còn lại:`}</span>
+                    <button className={primary} disabled={push.busy} onClick={() => void pushToMisa(true, !stopped.skipped, stopped.month)}>
                       {push.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                       {stopped.skipped ? "Đẩy tiếp" : "Vẫn đẩy, bỏ qua cảnh báo"}
                     </button>
@@ -504,10 +494,8 @@ export function FtPlanPanel() {
                         <label className="text-slate-700">Từ ngày
                           <input type="date" className={`${input} ml-1`} min={today()} value={fix.from} onChange={(e) => e.target.value && setFix({ ...fix, from: e.target.value })} />
                         </label>
-                        <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
-                          value={fix.misa} onChange={(e) => setFix({ ...fix, misa: e.target.value.replace(/\D/g, "") })} />
-                        <button className={primary} disabled={fix.misa.length !== 6 || fix.from < today() || !!sync?.busy}
-                          onClick={() => { const f = fix; setFix(null); void pushTargeted([f.code], f.from, `${shortName(f.name)} từ ${dmy(f.from)}`, f.misa); }}>
+                        <button className={primary} disabled={fix.from < today() || !!sync?.busy}
+                          onClick={() => { const f = fix; setFix(null); void pushTargeted([f.code], f.from, `${shortName(f.name)} từ ${dmy(f.from)}`, ""); }}>
                           <Upload className="h-4 w-4" />Ghi
                         </button>
                         <button className={btn} onClick={() => setFix(null)}>Huỷ</button>
