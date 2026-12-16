@@ -1,6 +1,6 @@
 // The MISA shift push, offline: the order of calls, what stops it, and the body.
 import assert from "node:assert/strict";
-import { importShiftFile, importConflicts, cookiePage } from "../lib/misa.mjs";
+import { importShiftFile, importConflicts, nextImportParam, cookiePage } from "../lib/misa.mjs";
 
 const calls = [];
 let validate = { Success: 2, Error: 0, Total: 2, Data: [] };
@@ -15,7 +15,9 @@ globalThis.fetch = async (url, opt) => {
     mappingFails--;
     return { status: 200, text: async () => JSON.stringify({ Success: false, UserMessage: "Có lỗi trong quá trình xử lý" }) };
   }
-  if (path === "api/BaseImport" && importReply) return { status: 200, text: async () => JSON.stringify(importReply) };
+  // importReply: one body for every import call, or a list answered in turn (then Success)
+  const reply = path !== "api/BaseImport" ? null : Array.isArray(importReply) ? importReply.shift() : importReply;
+  if (reply) return { status: 200, text: async () => JSON.stringify(reply) };
   return { status: 200, text: async () => JSON.stringify({ Success: true, Data: data }) };
 };
 const page = cookiePage("c=1");
@@ -76,6 +78,46 @@ r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
 assert.equal(r.imported, true);
 assert.equal(calls[2].body.CustomParam.SkipConflictCheck, undefined);
 assert.deepEqual(calls[3].body.CustomParam, { ...calls[2].body.CustomParam, SkipConflictCheck: true });
+
+// pure duplicates of what MISA holds go on by themselves (no "Vẫn đẩy", no second code)
+const dup = { Code: "IMPORT_EXISTING_OVERLAP", AdditionInfo: { ExistingConflicts: { DuplicateCount: 14, OverlapCount: 0, EmployeeConflicts: [{ EmployeeCode: "DC1" }] } } };
+const over = { Code: "OVER_RANGE_STANDARD", AdditionInfo: { IsBlockSave: false, Data: [{ EmployeeCode: "DC1" }] } };
+calls.length = 0;
+importReply = [{ Success: false, ValidateInfo: [dup] }];
+r = await importShiftFile(page, { ...args, apply: true });
+assert.equal(r.imported, true);
+assert.deepEqual(r.passed, ["IMPORT_EXISTING_OVERLAP"]);
+assert.deepEqual(calls.filter((c) => c.path === "api/BaseImport").map((c) => c.body.CustomParam.SkipConflictCheck), [undefined, true]);
+
+// then "vượt công chuẩn" without the go-ahead: stops and asks
+calls.length = 0;
+importReply = [{ Success: false, ValidateInfo: [dup] }, { Success: false, ValidateInfo: [over] }];
+r = await importShiftFile(page, { ...args, apply: true });
+assert.equal(r.imported, false);
+assert.deepEqual(r.conflicts.map((c) => c.code), ["OVER_RANGE_STANDARD"]);
+
+// with it ("Vẫn đẩy"): CheckValidateImport false, as MISA's own onContinue (typeWarning 4)
+calls.length = 0;
+importReply = [{ Success: false, ValidateInfo: [over] }];
+r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
+assert.equal(r.imported, true);
+assert.deepEqual(calls.filter((c) => c.path === "api/BaseImport").map((c) => [c.body.CustomParam.SkipConflictCheck, c.body.CustomParam.CheckValidateImport]),
+  [[true, true], [true, false]]);
+
+// a blocking one never goes on, and nothing is sent more than three times
+calls.length = 0;
+importReply = [{ Success: false, ValidateInfo: [{ ...over, AdditionInfo: { IsBlockSave: true } }] }];
+r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
+assert.equal(r.imported, false);
+assert.equal(calls.filter((c) => c.path === "api/BaseImport").length, 1);
+calls.length = 0;
+importReply = { Success: false, ValidateInfo: [dup] };
+r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
+assert.equal(r.imported, false);
+assert.ok(calls.filter((c) => c.path === "api/BaseImport").length <= 3);
+// overlaps (not duplicates) wait for the person
+assert.equal(nextImportParam({ CheckValidateImport: true }, importConflicts([{ ...dup, AdditionInfo: { ExistingConflicts: { DuplicateCount: 2, OverlapCount: 1 } } }]), false), null);
+importReply = null;
 
 // 200 with no reason at all still says what MISA sent
 importReply = { Success: false };

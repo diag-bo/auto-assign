@@ -8,16 +8,20 @@
  *                                              Stops at the first month MISA did not take
  *                                              (conflicts, a refused row, an error); later
  *                                              months are listed as not sent
- *   POST {…, skip_conflicts: true}             the FIRST month goes past the conflicts MISA
- *                                              listed last time (its screen's "Tiếp tục");
- *                                              later months are checked as usual
+ *   POST {…, skip_conflicts: true}             every month of the call goes past MISA's
+ *                                              non-blocking warnings (its screen's "Tiếp tục":
+ *                                              shifts already there, vượt công chuẩn) — one
+ *                                              "Vẫn đẩy" and one code for the rest of the run
+ *                                              (user 2026-12-16: a code a month was clunky).
+ *                                              Shifts identical to MISA's go on without it.
  *
  * Answers {months: [one result per month]}.
  *
  * Writes MISA in the MISA login's name, so the import takes the same gate as
  * approving overtime: that login's authenticator code (lib/approve-code), one run
  * at a time. A blank cell CLEARS the day in MISA (supervisor, 2026-12-09: MISA
- * must match the plan), so only whole months that have not started are accepted.
+ * must match the plan), so whole months must not have started; a mid-month change
+ * goes through `only` below.
  * What is sent is logged to master_action_logs before the import.
  *
  *   POST {only: [codes], from_date, apply, code}
@@ -69,6 +73,8 @@ const nextMonth = (m: string) => {
 type MonthResult = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: unknown; code: unknown; message: string }[]; imported: boolean; import_error: string | null;
   conflicts: unknown[]; findings: unknown[] | null; skipped?: string;
+  /** MISA warnings the import went past (duplicates always; the rest on "Vẫn đẩy"). */
+  passed?: string[];
   /** Left out: planned drivers with no MISA code yet. Sent blank: ended plans being cleared. */
   no_code: string[]; cleared: string[] };
 
@@ -97,7 +103,7 @@ export async function POST(req: NextRequest) {
   if (months.length > MAX_MONTHS) return fail(`Tối đa ${MAX_MONTHS} tháng một lần`, 400);
   if (!only && monthBounds(first).from <= vnDate()) return fail("Nút này đẩy cả tháng, chỉ cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với \"Ghi luôn vào MISA\", hoặc \"Ghi lên MISA\" cạnh một người trong Lệch ca MISA", 400);
   const apply = body?.apply === true;
-  const skipFirst = apply && body?.skip_conflicts === true;
+  const skipAll = apply && body?.skip_conflicts === true;
 
   const [drivers, holidays] = await Promise.all([shiftDrivers(), holidayDates()]);
   const plans = await loadPlansFor(drivers);
@@ -126,7 +132,7 @@ export async function POST(req: NextRequest) {
   const started = Date.now();
   const results: MonthResult[] = [];
   try {
-    for (const [i, f] of files.entries()) {
+    for (const f of files) {
       const extra = { no_code: f.noCode, cleared: f.rows.filter((r) => r.cleared).map((r) => r.name) };
       const notSent = (why: string): MonthResult => ({ month: f.month, drivers: f.rows.length, total: null, valid: null, invalid: null,
         errors: [], imported: false, import_error: null, conflicts: [], findings: null, skipped: why, ...extra });
@@ -134,7 +140,7 @@ export async function POST(req: NextRequest) {
       if (apply && results.some((r) => !r.imported)) { results.push(notSent("Chưa đẩy — tháng trước chưa xong")); continue; }
       if (Date.now() - started > START_BUDGET_MS) { results.push(notSent("Chưa làm — hết thời gian, bấm lại cho tháng này")); continue; }
       if (!f.rows.length) { results.push({ ...notSent("Không có ai gửi được tháng này"), imported: true }); continue; }
-      const skipConflicts = skipFirst && i === 0;
+      const skipConflicts = skipAll;
       const log = (details: Record<string, unknown>) => sbInsert("master_action_logs", [{ action: "Đẩy ca MISA Log",
         occurred_at: new Date().toISOString(), driver_id: null, job_id: null, details: { month: f.month, by, ...(only ? { only, from: f.from } : {}), ...details } }]);
       let out;
@@ -149,14 +155,14 @@ export async function POST(req: NextRequest) {
       }
       // What MISA answered, beside what was sent: a refusal used to leave only "HTTP 200".
       if (apply && out.check && !Number(out.check.Error) && Number(out.check.Success)) {
-        await log({ result: { imported: out.imported, error: out.error ?? null, conflicts: out.conflicts ?? [], raw: out.imported ? undefined : out.raw } })
+        await log({ result: { imported: out.imported, error: out.error ?? null, conflicts: out.conflicts ?? [], passed: out.passed ?? [], raw: out.imported ? undefined : out.raw } })
           .catch((e) => console.error("[ft-plan/misa] result log failed:", e));
       }
       const errors = (out.check?.Data ?? []).filter((r) => r.Success === false || r.IsError === true || r.ErrorMessage)
         .slice(0, 50).map((r) => ({ row: r.RowIndex ?? null, code: r.EmployeeCode ?? null, message: String(r.ErrorMessage ?? r.Message ?? JSON.stringify(r).slice(0, 200)) }));
       results.push({ month: f.month, drivers: f.rows.length, total: out.check?.Total ?? null, valid: out.check?.Success ?? null,
         invalid: out.check?.Error ?? null, errors, imported: out.imported, import_error: out.error ?? null,
-        conflicts: out.conflicts ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()).filter((x) => !onlySet || onlySet.has(x.employee_code)) : null, ...extra });
+        conflicts: out.conflicts ?? [], passed: out.passed ?? [], findings: out.records ? comparePlan(plans, out.records, holidays, f.from, f.to, new Set()).filter((x) => !onlySet || onlySet.has(x.employee_code)) : null, ...extra });
     }
     return NextResponse.json({ months: results });
   } catch (e) {
