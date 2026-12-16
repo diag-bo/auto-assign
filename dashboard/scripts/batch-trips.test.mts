@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/batch-trips.test.mts
  */
 import assert from "node:assert/strict";
-import { replayDay, summarize, type RouteRef } from "../src/lib/batch-trips";
+import { batchTripDecision, isBatchTripPsc, replayDay, summarize, type RouteRef } from "../src/lib/batch-trips";
 import type { Job } from "../src/lib/types";
 
 const routes: RouteRef[] = [
@@ -55,4 +55,35 @@ assert.equal(s.engine_trips, 2);
 assert.equal(s.rides, 1);
 assert.equal(s.later_count, 1);
 assert.equal(s.median_earlier, 2);
+
+// ── Live booking decision (pilot) ──
+const r6 = routes[0];
+const live = (code: string, utc: string, status = "created") => ({ batch_code: code, status, created_at: `${D}T${utc}:00.000Z` });
+const tj = (id: number, pickupStatus: number, done: string | null, codes: string[]): Job => ({
+  job_id: id, job_status_id: 4, item_tracking_numbers: codes,
+  stops: [
+    { stop_type_id: 1, customer_id: "P6", stop_status_id: pickupStatus, activity_completed_ts: done ? `${D} ${done}:00` : null },
+    { stop_type_id: 2, customer_id: "P1", stop_status_id: 1 },
+  ],
+} as Job);
+// No batch → nothing.
+assert.deepEqual(batchTripDecision(r6, [], []), { book: false, pending: [], reason: "none" });
+// A new batch, no trip → book.
+assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00")], []).book, true);
+// A trip already waiting for its pickup → the batch rides it.
+const ride = batchTripDecision(r6, [live("B006261208090000", "02:00")], [tj(9, 1, null, [])]);
+assert.equal(ride.book, false); assert.equal(ride.book === false && ride.reason, "open");
+// Collected and scanned → nothing pending.
+assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00", "transferred")], [tj(9, 4, "09:30", ["B006261208090000"])]).pending.length, 0);
+// Made before the last pickup but never scanned → assumed taken, no phantom trip.
+assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00")], [tj(9, 4, "09:30", [])]).book, false);
+// Made after the last pickup → book the next trip.
+assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [tj(9, 4, "09:30", [])]).book, true);
+// Cancelled / completed batches never book.
+assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "cancelled"), live("B006261208100100", "03:01", "completed")], []).book, false);
+// A cancelled trip is no trip.
+assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [{ ...tj(9, 1, null, []), job_status_id: 7 }]).book, true);
+// Pilot list.
+assert.equal(isBatchTripPsc("BRA - D015"), true);
+assert.equal(isBatchTripPsc("BRA - D006"), false);
 console.log("batch-trips: ok");
