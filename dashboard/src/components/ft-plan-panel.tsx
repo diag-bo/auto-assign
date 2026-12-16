@@ -144,6 +144,8 @@ export function FtPlanPanel() {
   // "Ghi luôn vào MISA": the saved change, for just the people it touches, straight to MISA.
   const [misaCode, setMisaCode] = useState("");
   const [sync, setSync] = useState<Sync | null>(null);
+  // "Ghi lên MISA" on one person of the Lệch ca list: that person, from a date, any month.
+  const [fix, setFix] = useState<{ code: string; name: string; from: string; misa: string } | null>(null);
   const syncRef = useRef<HTMLElement>(null);
 
   const reload = useCallback(async (compare = false) => {
@@ -298,7 +300,7 @@ export function FtPlanPanel() {
           {edit.mode === "end" ? "Ngày làm cuối cùng" : "Áp dụng từ ngày"}
           <input type="date" className={`${input} ml-2`} value={edit.from} onChange={(e) => e.target.value && setEdit({ ...edit, from: e.target.value })} />
         </label>
-        {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Đẩy lại MISA các tháng chưa bắt đầu để xoá ca của {edit.name} sau ngày đó; tháng đang chạy sửa trực tiếp trong MISA.</p>}
+        {edit.mode === "handoff" && <p className="text-sm text-blue-950">Tài xế nhận ca lấy nguyên tuần làm việc của {edit.name} từ ngày này; lịch của {edit.name} kết thúc ngày hôm trước. Nhập mã MISA bên dưới để ghi ngay, kể cả giữa tháng: ca của {edit.name} từ ngày này được xoá và người nhận được ghi ca.</p>}
         <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
           <Upload className="h-4 w-4" />Ghi luôn vào MISA
           <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
@@ -381,6 +383,7 @@ export function FtPlanPanel() {
             <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
               {push.busy && !push.code ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
             </button>
+            <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong Lệch ca MISA.</span>
             <span className="text-sm text-slate-600">
               {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Chưa có ngày lễ nào trong Ngày lễ cho các tháng này"}
             </span>
@@ -477,7 +480,31 @@ export function FtPlanPanel() {
               <ul className="mt-2 divide-y divide-amber-200 text-sm">
                 {byPerson.map((fs) => (
                   <li key={fs[0].employee_code} className="py-1.5">
-                    <span className="font-medium text-slate-900">{fs[0].full_name}</span> {hasMisaCode(fs[0].employee_code) && <span className="text-slate-500">{fs[0].employee_code}</span>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-slate-900">{fs[0].full_name}</span> {hasMisaCode(fs[0].employee_code) && <span className="text-slate-500">{fs[0].employee_code}</span>}
+                      {hasMisaCode(fs[0].employee_code) && fix?.code !== fs[0].employee_code && (
+                        <button className={`${btn} ml-auto`} title="Ghi lịch năm của người này lên MISA từ một ngày — được cả giữa tháng"
+                          onClick={() => setFix({ code: fs[0].employee_code, name: fs[0].full_name, misa: "",
+                            from: [today(), ...fs.map((f) => f.date).filter((d): d is string => !!d)].sort().find((d) => d >= today()) ?? today() })}>
+                          <Upload className="h-4 w-4" />Ghi lên MISA
+                        </button>
+                      )}
+                    </div>
+                    {fix?.code === fs[0].employee_code && (
+                      <div className="my-1 flex flex-wrap items-center gap-2 rounded-md border border-blue-200 bg-blue-50 p-2">
+                        <label className="text-slate-700">Từ ngày
+                          <input type="date" className={`${input} ml-1`} min={today()} value={fix.from} onChange={(e) => e.target.value && setFix({ ...fix, from: e.target.value })} />
+                        </label>
+                        <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
+                          value={fix.misa} onChange={(e) => setFix({ ...fix, misa: e.target.value.replace(/\D/g, "") })} />
+                        <button className={primary} disabled={fix.misa.length !== 6 || fix.from < today() || !!sync?.busy}
+                          onClick={() => { const f = fix; setFix(null); void pushTargeted([f.code], f.from, `${shortName(f.name)} từ ${dmy(f.from)}`, f.misa); }}>
+                          <Upload className="h-4 w-4" />Ghi
+                        </button>
+                        <button className={btn} onClick={() => setFix(null)}>Huỷ</button>
+                        <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo lịch năm — ngày lịch năm nghỉ hoặc đã hết lịch được xoá trong MISA. Người khác không bị đụng.</span>
+                      </div>
+                    )}
                     <ul className="ml-4 list-disc text-slate-700">
                       {fs.slice(0, 8).map((f, i) => (
                         <li key={i}>{f.date ? `${dmy(f.date)}: ` : ""}{FINDING_TEXT[f.kind]}{f.date ? ` — lịch năm ${f.plan}, MISA ${f.misa}` : ""}
