@@ -86,6 +86,18 @@ console.log("pharmacy-import: ok");
 }
 console.log("pick over another drug: ok");
 
+{ // Kê đơn from the number (user, 2026-12-16)
+  const dav = (reg_no: string, otc: boolean | null = null) => ({ reg_no, product: "X", ingredient: "", strength: "", active: "", dosage_form: "",
+    packaging: "", maker: "", company: "", country: "", expires: null, expired: false, otc });
+  assert.equal(pickIntoRow(emptyRow(), dav("890100221626")).rx, false);            // digit 5 = 0: không kê đơn
+  assert.equal(pickIntoRow({ ...emptyRow(), rx: false }, dav("893110157026")).rx, true);   // digit 5 = 1: kê đơn
+  assert.equal(pickIntoRow(emptyRow(), dav("VD-35087-21", true)).rx, false);       // old number on DAV's OTC list
+  assert.equal(pickIntoRow(emptyRow(), dav("VD-35087-21")).rx, true);             // not listed: the default stays
+  const kept = { ...emptyRow(), reg_no: "VD-35087-21", rx: false };
+  assert.equal(pickIntoRow(kept, dav("VD-35087-21")).rx, false);                  // same drug, nothing said: the tick a person set stays
+}
+console.log("kê đơn from SĐK: ok");
+
 { // a DAV pick keeps DAV's full packaging to pick a box from; re-picking the same drug keeps the box picked
   const it = { product: "X", reg_no: "VD-1-23", packaging: "Hộp 3 vỉ, 10 vỉ x 10 viên", ingredient: "", strength: "", company: "", country: "", active: "" } as unknown as Parameters<typeof pickIntoRow>[1];
   const r = pickIntoRow(emptyRow(), it);

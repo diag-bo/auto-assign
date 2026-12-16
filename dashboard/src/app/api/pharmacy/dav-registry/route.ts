@@ -9,7 +9,12 @@ import { sbSelect } from "@/lib/supabase-rest";
 interface Row {
   reg_no: string; product: string; ingredient: string; strength: string; dosage_form: string; active: string;
   packaging: string; company: string; country: string; expires: string | null; expired: boolean;
+  continued?: boolean; renewal_no?: string; renewal_received?: string | null; withdrawn?: boolean; otc?: boolean | null;
 }
+
+const BASE = "reg_no,product,ingredient,strength,active,dosage_form,packaging,company,country,expires,expired";
+/** Added by migration 20261216090000; read without them until it is run. */
+const RENEWAL = ",continued,renewal_no,renewal_received,withdrawn,otc";
 
 export async function GET(req: NextRequest) {
   const q = (req.nextUrl.searchParams.get("q") ?? "").slice(0, 80);
@@ -20,8 +25,8 @@ export async function GET(req: NextRequest) {
     }
     const filter = registryFilter(q);
     if (!filter) return NextResponse.json({ items: [] });
-    const rows = await sbSelect<Row>("pharmacy_dav_registry",
-      `select=reg_no,product,ingredient,strength,active,dosage_form,packaging,company,country,expires,expired&${filter}&order=expired.asc,product.asc&limit=20`);
+    const read = (cols: string) => sbSelect<Row>("pharmacy_dav_registry", `select=${cols}&${filter}&order=expired.asc,product.asc&limit=20`);
+    const rows = await read(BASE + RENEWAL).catch(() => read(BASE));
     const items: DavItem[] = rows.map((r) => ({
       ...r, maker: [r.company, r.country].filter(Boolean).join(", "), expires: r.expires,
     }));

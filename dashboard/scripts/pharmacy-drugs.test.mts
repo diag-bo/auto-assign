@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, licenceValid, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -36,7 +36,30 @@ const items = parseDavItems({ result: { totalCount: 1, items: [{
 }] } });
 assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg", active: "Fenofibrate 200mg",
   dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", company: "Recipharm Fontaine", country: "France",
-  expires: "2027-12-30", expired: false }]);
+  expires: "2027-12-30", expired: false, continued: false, renewal_no: "", renewal_received: null, withdrawn: false }]);
+
+// Cegaric 80's number as DAV answered on 2026-12-16: past its date, renewal filed,
+// "được tiếp tục sử dụng" ticked (isDuocPhep) — still valid.
+const [renewing] = parseDavItems({ result: { items: [{
+  soDangKy: "VD-35087-21", tenThuoc: "Febuxostat SPM 80", isHetHan: true, isDuocPhep: true, isDaRutSoDangKy: null,
+  maSoHoSoGiaHan: "127195/TT90", ngayTiepNhanHSGiaHan: "2026-08-23T13:21:47.11+07:00",
+  thongTinDangKyThuoc: { ngayHetHanSoDangKy: "2026-06-03T00:00:00+07:00" }, thongTinThuocCoBan: {}, congTySanXuat: {},
+}] } });
+assert.equal(renewing.expired, true);
+assert.equal(renewing.continued, true);
+assert.equal(renewing.renewal_no, "127195/TT90");
+assert.equal(renewing.renewal_received, "2026-08-23");
+assert.equal(licenceValid(renewing), true);
+assert.equal(licenceValid({ expired: true, continued: false }), false);
+assert.equal(licenceValid({ expired: false, withdrawn: true }), false);
+assert.equal(licenceValid({ expired: false }), true);
+const [rowRenewing] = davRegistryRows([renewing], "2026-12-16T00:00:00.000Z");
+assert.equal(rowRenewing.continued, true);
+assert.equal(rowRenewing.renewal_received, "2026-08-23");
+assert.equal("otc" in rowRenewing, false);   // a registry page never touches the OTC mark
+assert.equal(davRegistryRows([renewing], "2026-12-16T00:00:00.000Z", true)[0].otc, true);
+// The OTC list = the same endpoint, filtered the way DAV's /congbothuockhongkedon page does.
+assert.deepEqual(davPageBody(500, 500, "otc").SoDangKyThuoc, { thongTinThuocCoBan_LoaiThuocId: 1 });
 
 // KiotViet's unit = the innermost unit named in the packaging.
 assert.equal(sellingUnit("Hộp 3 vỉ x 10 viên nang cứng"), "viên");

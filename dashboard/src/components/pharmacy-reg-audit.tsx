@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, CircleAlert, CircleCheck, ExternalLink, FileQuestion, Info, Lightbulb, Loader2, ShieldAlert, ShieldX, type LucideIcon } from "lucide-react";
+import { BadgeCheck, CircleAlert, CircleCheck, ExternalLink, FileQuestion, Hourglass, Info, Lightbulb, Loader2, ShieldAlert, ShieldX, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { classifyRegNo, verificationLinks } from "@/lib/pharmacy-decree163";
 import { FLAG_LABEL, FLAG_ORDER, type AuditFlag, type AuditRow } from "@/lib/pharmacy-reg-audit";
@@ -25,6 +25,7 @@ const MARK: Record<AuditFlag, { icon: LucideIcon; tone: string; why: string }> =
   MALFORMED: { icon: CircleAlert, tone: "text-amber-700", why: "Không khớp mẫu SĐK nào (thuốc, TPCN, thiết bị y tế, mỹ phẩm). Thường là gõ nhầm." },
   NAME_DIFFERS: { icon: CircleAlert, tone: "text-amber-700", why: "DAV ghi số này cho một tên khác. Kiểm tra lại số trên vỏ hộp." },
   MISSING: { icon: FileQuestion, tone: "text-slate-600", why: "KiotViet không ghi số đăng ký. Thuốc phải có; hàng không phải thuốc có thể không cần." },
+  RENEWING: { icon: Hourglass, tone: "text-sky-700", why: "Số đã qua ngày hết hạn nhưng công ty đã nộp hồ sơ gia hạn: DAV cho tiếp tục sử dụng (Luật Dược 44/2024, Điều 56 khoản 8 điểm c). Vẫn bán được; nhập mới thì hỏi nhà cung cấp kết quả gia hạn." },
   OK: { icon: CircleCheck, tone: "text-emerald-700", why: "Đúng mẫu, và thuốc thì có trên DAV, còn hiệu lực." },
 };
 

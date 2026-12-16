@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DAV_API, davPageBody, davRegistryRows, parseDavItems, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
+import { DAV_API, davPageBody, davRegistryRows, parseDavItems, RENEWAL_COLUMNS, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
 import { sbUpsert } from "@/lib/supabase-rest";
 
 // ── POST /api/pharmacy/dav-registry/refresh?skip=N&at=<iso> — copy ONE DAV page ─
@@ -8,11 +8,15 @@ import { sbUpsert } from "@/lib/supabase-rest";
 // single call runs long. Rows are upserted by số đăng ký; `at` (the run's start,
 // the same on every page) stamps them, so the copy says when it was last taken.
 // Nothing is deleted: a registration DAV stops listing simply stops being refreshed.
+// `list=otc` reads DAV's "Danh mục thuốc không kê đơn" instead (~11 pages, after the
+// registry) and marks those rows `otc`. Before migration 20261216090000 the registry
+// pages are stored without the renewal columns and the OTC pages refuse.
 
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   const skip = Math.max(0, Number(req.nextUrl.searchParams.get("skip")) || 0);
+  const list = req.nextUrl.searchParams.get("list") === "otc" ? "otc" : "all";
   const atRaw = req.nextUrl.searchParams.get("at") ?? "";
   const at = Number.isNaN(Date.parse(atRaw)) ? new Date().toISOString() : new Date(atRaw).toISOString();
   const ac = new AbortController();
@@ -22,7 +26,7 @@ export async function POST(req: NextRequest) {
     const res = await fetch(DAV_API, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(davPageBody(skip, REFRESH_PAGE)),
+      body: JSON.stringify(davPageBody(skip, REFRESH_PAGE, list)),
       signal: ac.signal,
       cache: "no-store",
     });
@@ -37,10 +41,23 @@ export async function POST(req: NextRequest) {
   /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
   const total = Number((json as any)?.result?.totalCount ?? 0);
   const items = parseDavItems(json);
+  const rows = davRegistryRows(items, at, list === "otc");
   try {
-    const stored = await sbUpsert("pharmacy_dav_registry", davRegistryRows(items, at), "reg_no");
+    const stored = await sbUpsert("pharmacy_dav_registry", rows, "reg_no");
     return NextResponse.json({ got: items.length, stored, total, next: skip + items.length });
   } catch (e) {
-    return NextResponse.json({ error: `Không lưu được: ${e instanceof Error ? e.message : String(e)}` }, { status: 502 });
+    const msg = e instanceof Error ? e.message : String(e);
+    const noColumns = RENEWAL_COLUMNS.some((c) => msg.includes(`'${c}'`)) || /column .* does not exist|schema cache/i.test(msg);
+    if (noColumns && list === "all") {
+      try {   // migration 20261216090000 not run yet: keep copying what the table holds
+        const legacy = rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !(RENEWAL_COLUMNS as readonly string[]).includes(k))));
+        const stored = await sbUpsert("pharmacy_dav_registry", legacy, "reg_no");
+        return NextResponse.json({ got: items.length, stored, total, next: skip + items.length, migration: false });
+      } catch (e2) {
+        return NextResponse.json({ error: `Không lưu được: ${e2 instanceof Error ? e2.message : String(e2)}` }, { status: 502 });
+      }
+    }
+    if (noColumns) return NextResponse.json({ error: "Chưa chạy migration 20261216090000 — chưa lưu được danh mục không kê đơn", migration: false }, { status: 409 });
+    return NextResponse.json({ error: `Không lưu được: ${msg}` }, { status: 502 });
   }
 }

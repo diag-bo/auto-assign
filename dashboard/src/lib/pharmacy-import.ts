@@ -4,6 +4,7 @@
 // 2026-12-09: "Create inventory item for new vendor Pharma 1311.csv"). Pure helpers
 // only, so scripts/pharmacy-import.test.mts can pin the file offline.
 
+import { prescriptionFromReg } from "@/lib/pharmacy-decree163";
 import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
 export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string }
@@ -62,6 +63,8 @@ export function pickIntoRow<R extends ImportRow>(row: R, it: DavItem): R {
     // the vendor's sheet; DAV's full text is kept beside it to pick from
     packaging: same && base.packaging.trim() ? base.packaging : it.packaging || base.packaging, pack_all: it.packaging,
     ingredient: it.ingredient, strength: it.strength, company: it.company, country: it.country, dosage_form: it.dosage_form,
+    // Kê đơn from the number: digit 5 of a 12-digit SĐK, else DAV's OTC list (user, 2026-12-16)
+    rx: prescriptionFromReg(it.reg_no, it.otc) ?? base.rx,
   };
 }
 
