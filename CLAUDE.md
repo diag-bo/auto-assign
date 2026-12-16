@@ -577,7 +577,10 @@ These are the things most likely to burn a future agent working on this codebase
     handover into his driving shift, not driving) —
     payroll's part-time file does not carry it — unless a file shift already
     covers those hours (holiday driving); after 15:00 and on Sundays he is a
-    driver at the normal rate.
+    driver at the normal rate. An APPROVED cập nhật công reaching into
+    06:00–15:00 stands in for the D001 check-in (it replaces the taps, so a
+    wrong place picked at check-in no longer costs the BO rate — 14/12/2026,
+    D002); leaving D001 in the window and Sundays still rule.
 
     **The shift comes from Lịch ca tài xế (`driver_shifts`), fed by payroll's
     file.** Lịch ca alone matched payroll on only half the days (2026-10-08), so

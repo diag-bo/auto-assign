@@ -234,6 +234,16 @@ check("BO minutes at 35.000đ, the rest at 30.000đ", hoursPayFor(tuDay.minutes,
 // Only when he checked in at D001 and ran no trip inside 06:00–15:00.
 const tuD019 = paidDay(tuTaps.map((p) => ({ ...p, location_name: "BRA - D019" })), tu, "PT101705");
 check("BO needs the check-in at D001", tuD019.bo_minutes === 0 && tuD019.minutes === 390, `${tuD019.minutes}/${tuD019.bo_minutes}`);
+// 14/12: check-in picked at D002, an approved correction 06:00–21:30 → BO again.
+const tuVouched = paidDay(tuTaps.map((p) => ({ ...p, location_name: "BRA - D002" })),
+  { ...tu, correction: { start: "06:00", end: "21:30" } }, "PT101705");
+check("an approved correction over the window stands in for the D001 check-in",
+  tuVouched.bo_minutes === 540 && tuVouched.minutes === 930, `${tuVouched.minutes}/${tuVouched.bo_minutes}`);
+const tuEvening = paidDay(tuTaps.map((p) => ({ ...p, location_name: "BRA - D002" })),
+  { ...tu, correction: { start: "15:00", end: "21:30" } }, "PT101705");
+check("a correction for the evening alone does not make the morning BO", tuEvening.bo_minutes === 0, `${tuEvening.bo_minutes}`);
+const tuDroveVouched = paidDay(tuTaps, { ...tu, correction: { start: "06:00", end: "21:30" }, firstTaskAt: "2026-08-17T10:15:00+07:00", firstAwayAt: "2026-08-17T10:40:00+07:00" }, "PT101705");
+check("a correction does not make a driving morning BO", tuDroveVouched.bo_minutes === 0, `${tuDroveVouched.bo_minutes}`);
 const tuDrove = paidDay(tuTaps, { ...tu, firstTaskAt: "2026-08-17T10:15:00+07:00", firstAwayAt: "2026-08-17T10:40:00+07:00" }, "PT101705");
 check("left D001 inside the window: no BO, driving", tuDrove.bo_minutes === 0, `${tuDrove.bo_minutes}`);
 // 18/08: picked up the K Labtech sendout AT D001 at 14:49, delivered 15:32 —
