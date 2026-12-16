@@ -1,7 +1,8 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
+import { Popover } from "radix-ui";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
@@ -832,17 +833,8 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <Building2 aria-hidden="true" className="size-4 text-sky-700" />
-      <select className={`${small} w-96 font-semibold ${v ? "" : "border-amber-400 bg-amber-50"}`} value={value ?? ""} disabled={disabled}
-        aria-label="Nhà cung cấp của nhóm" onChange={(e) => {
-          if (e.target.value === "new") { setAdding({ name: "", code: "" }); return; }
-          setFix(""); onChange(Number(e.target.value) || null);
-        }}>
-        <option value="">— chọn nhà cung cấp —</option>
-        {sorted.map((x) => (
-          <option key={x.id} value={x.id}>{x.name}{x.code ? ` · ${x.code}` : " · chưa có mã"}{taken.includes(x.id) ? " (gộp vào nhóm đã có)" : ""}</option>
-        ))}
-        <option value="new">+ Thêm nhà cung cấp mới…</option>
-      </select>
+      <VendorPicker vendors={sorted} value={v} taken={taken} disabled={disabled}
+        onPick={(id) => { setFix(""); onChange(id); }} onNew={() => setAdding({ name: "", code: "" })} />
       {v && !v.code && (
         <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void saveCode(); }}>
           <TriangleAlert aria-hidden="true" className="size-3.5 text-amber-700" />
@@ -852,6 +844,74 @@ function VendorBox({ vendors, value, taken, disabled, onChange, onChanged }: {
         </form>
       )}
     </div>
+  );
+}
+
+/** The group's vendor, picked from a list you can SEARCH (user, 2026-12-16: the native
+ *  <select> could not be searched, and with a dozen long company names it read as no
+ *  list at all). Code and name, accents folded; arrows + Enter; the list is portalled
+ *  so the sticky header cell does not clip it. Last line adds a new vendor. */
+function VendorPicker({ vendors, value, taken, disabled, onPick, onNew }: {
+  vendors: Vendor[]; value: Vendor | null; taken: number[]; disabled: boolean;
+  onPick: (id: number | null) => void; onNew: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const t = fold(q.trim());
+  const matches = vendors.filter((x) => !t || fold(`${x.code ?? ""} ${x.name}`).includes(t));
+  const total = matches.length + 1;   // + "Thêm nhà cung cấp mới…"
+  const choose = (i: number) => {
+    setOpen(false); setQ("");
+    if (i < matches.length) onPick(matches[i].id); else onNew();
+  };
+  const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % total); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => (i - 1 + total) % total); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(Math.min(active, total - 1)); }
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (o) { setQ(""); setActive(0); } }}>
+      <Popover.Trigger asChild>
+        <button type="button" disabled={disabled} aria-label="Nhà cung cấp của nhóm" aria-haspopup="listbox" aria-expanded={open}
+          className={`flex h-8 w-96 items-center gap-1 rounded border px-2 text-left text-xs font-semibold disabled:opacity-60 ${value ? "border-slate-300 bg-white" : "border-amber-400 bg-amber-50"}`}>
+          <span className="min-w-0 flex-1 truncate">{value ? `${value.name}${value.code ? ` · ${value.code}` : " · chưa có mã"}` : "— chọn nhà cung cấp —"}</span>
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-slate-500" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={2} collisionPadding={8}
+          className="z-50 flex w-[28rem] max-w-[calc(100vw-16px)] flex-col rounded-md border border-slate-200 bg-white shadow-lg">
+          <div className="relative border-b border-slate-200 p-1.5">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+            <input autoFocus type="text" role="combobox" aria-expanded aria-controls={listId} aria-autocomplete="list"
+              aria-activedescendant={`${listId}-${active}`} aria-label="Tìm nhà cung cấp"
+              value={q} placeholder="Tìm tên hoặc mã nhà cung cấp…" onKeyDown={onKey}
+              onChange={(e) => { setQ(e.target.value); setActive(0); }}
+              className="w-full rounded border border-slate-300 py-1 pl-7 pr-2 text-xs outline-none focus:ring-2 focus:ring-sky-400/50" />
+          </div>
+          <ul id={listId} role="listbox" aria-label="Nhà cung cấp" className="max-h-72 overflow-y-auto py-1"
+            style={{ maxHeight: "min(18rem, var(--radix-popover-content-available-height))" }}>
+            {matches.length === 0 && <li className="px-2 py-1 text-xs text-slate-500">Không có nhà cung cấp nào khớp.</li>}
+            {matches.map((x, i) => (
+              <li key={x.id} id={`${listId}-${i}`} role="option" aria-selected={value?.id === x.id}
+                onMouseEnter={() => setActive(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}
+                className={`flex cursor-pointer items-baseline gap-1.5 px-2 py-1 text-xs ${i === active ? "bg-sky-50" : ""} ${value?.id === x.id ? "font-semibold" : ""}`}>
+                <span className="min-w-0 flex-1">{x.name}</span>
+                <span className={`shrink-0 ${x.code ? "text-slate-500" : "text-amber-700"}`}>{x.code ?? "chưa có mã"}</span>
+                {taken.includes(x.id) && <span className="shrink-0 text-slate-400">gộp vào nhóm đã có</span>}
+              </li>
+            ))}
+            <li id={`${listId}-${matches.length}`} role="option" aria-selected={false}
+              onMouseEnter={() => setActive(matches.length)} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(matches.length)}
+              className={`flex cursor-pointer items-center gap-1 border-t border-slate-100 px-2 py-1.5 text-xs font-medium text-sky-700 ${active === matches.length ? "bg-sky-50" : ""}`}>
+              <Plus aria-hidden="true" className="size-3.5" /> Thêm nhà cung cấp mới…
+            </li>
+          </ul>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
