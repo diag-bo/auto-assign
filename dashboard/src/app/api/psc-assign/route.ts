@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
     const fromEngine = !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
     if (isBatchTripPsc(psc_pickup) && !fromEngine) {
       return NextResponse.json({
-        error: `${shortCode(psc_pickup)} không cần đề nghị giao mẫu: chuyến tự tạo khi chi nhánh tạo batch trên Labcenter.`,
+        error: `${shortCode(psc_pickup)} không cần đề nghị giao mẫu: chuyến tự tạo khi chi nhánh chuyển batch (transferred) trên Labcenter.`,
         code: "batch_trip_psc",
       }, { status: 409 });
     }

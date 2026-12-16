@@ -58,7 +58,7 @@ assert.equal(s.median_earlier, 2);
 
 // ── Live booking decision (pilot) ──
 const r6 = routes[0];
-const live = (code: string, utc: string, status = "created") => ({ batch_code: code, status, created_at: `${D}T${utc}:00.000Z` });
+const live = (code: string, utc: string, status = "transferred") => ({ batch_code: code, status, created_at: `${D}T${utc}:00.000Z` });
 const tj = (id: number, pickupStatus: number, done: string | null, codes: string[]): Job => ({
   job_id: id, job_status_id: 4, item_tracking_numbers: codes,
   stops: [
@@ -79,6 +79,8 @@ assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00", "transferr
 assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00")], [tj(9, 4, "09:30", [])]).book, false);
 // Made after the last pickup → book the next trip.
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [tj(9, 4, "09:30", [])]).book, true);
+// Only created, not yet transferred → wait.
+assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "created")], [tj(9, 4, "09:30", [])]).book, false);
 // Cancelled / completed batches never book.
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "cancelled"), live("B006261208100100", "03:01", "completed")], []).book, false);
 // A cancelled trip is no trip.

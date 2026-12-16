@@ -227,7 +227,9 @@ export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs:
   const carried = new Set(done.flatMap((j) => j.item_tracking_numbers ?? []));
   const lastPickup = Math.max(0, ...done.map((j) => tsMs(j.stops.find((s) => s.stop_type_id === 1)?.activity_completed_ts) ?? 0));
   const pending = batches
-    .filter((b) => !!b.batch_code && b.status !== "cancelled" && b.status !== "completed" && !b.cancelled_at && !b.completed_at)
+    // Only a TRANSFERRED batch books (user, 2026-12-16): the branch hands it over in Labcenter.
+    .filter((b) => !!b.batch_code && (b.status === "transferred" || (!!b.transferred_at && b.status !== "created"))
+      && b.status !== "cancelled" && b.status !== "completed" && !b.cancelled_at && !b.completed_at)
     .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.created_at) ?? 0) > lastPickup)
     .map((b) => b.batch_code!);
   if (!pending.length) return { book: false, pending, reason: "none" };

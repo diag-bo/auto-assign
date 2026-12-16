@@ -1772,7 +1772,7 @@ export default function QrPage() {
             <Boxes aria-hidden className="w-6 h-6 shrink-0 text-blue-700" />
             <div>
               <p className="text-[15px] font-bold text-slate-900">Không cần đề nghị giao mẫu</p>
-              <p className="mt-0.5 text-[13px] text-slate-600">Tạo batch trên Labcenter là hệ thống tự gọi xe trong vài phút. Chuyến hiện ở danh sách bên dưới.</p>
+              <p className="mt-0.5 text-[13px] text-slate-600">Chuyển batch (transferred) trên Labcenter là hệ thống tự gọi xe trong vài phút. Chuyến hiện ở danh sách bên dưới.</p>
             </div>
           </div>
         )}
