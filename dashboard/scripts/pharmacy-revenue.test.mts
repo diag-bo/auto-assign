@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import ExcelJS from "exceljs";
-import { amount, buildWorkbook, fileName, parseCsv, parseReport, reportQuery } from "../src/lib/pharmacy-revenue";
+import { amount, buildWorkbook, dayTotals, fileName, parseCsv, parseReport, reportQuery } from "../src/lib/pharmacy-revenue";
 
 const HEADER = `"STT","NGÀY","PSC","VID","TÊN BỆNH NHÂN","TIỀN MẶT (Cash)","QUẸT THẺ (Credit/Debit Card)","CHUYỂN KHOẢN (Bank transfer)","BÁO CÁO THU TIỀN HẰNG NGÀY (Daily Cash Collection Report / VN)","TÍN DỤNG BÁN LẺ (Credit To Sale)","NGƯỜI BÁN LẺ (Saler)","COUPON (Gotit)","COUPON (Urbox)","COUPON (DIAGSPECIAL10)","COUPON (DIAG_SUBSCRIPTION)","MOMO (E-wallet)","VNPay (E-wallet)","PAY ONLINE","REFUND","SỐ TIỀN THỰC NHẬN","NOTE","NGƯỜI THU"`;
 const csv = [
@@ -32,6 +32,10 @@ assert.equal(lines[1].note, "khách quen · DIAGSPECIAL10: 15,000");
 assert.equal(lines[2].pay.vnpay, 120000);
 assert.equal(lines[2].pay.bank, 441420);
 assert.equal(lines[2].note, "REFUND: -5,000");
+
+// Day totals for the cash-deposit QR.
+assert.deepEqual(dayTotals(lines).map((d) => [d.date, d.lines, d.totals.cash, d.totals.card, d.totals.bank]),
+  [["2026-12-09", 1, 255087, 0, 0], ["2026-12-10", 2, 0, 53155, 441420]]);
 
 // A column Labcenter drops fails loudly instead of leaving a blank column.
 assert.throws(() => parseReport(csv.replace(`"CHUYỂN KHOẢN (Bank transfer)",`, "")), /CHUYỂN KHOẢN/);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pharmacistFetch } from "@/lib/labcenter";
 import { pharmacyUser } from "@/lib/pharmacy-session";
-import { buildWorkbook, fileName, MAX_DAYS, parseReport, REPORT_URL, reportQuery } from "@/lib/pharmacy-revenue";
+import { buildWorkbook, dayTotals, fileName, MAX_DAYS, parseReport, REPORT_URL, reportQuery } from "@/lib/pharmacy-revenue";
 import { addDays, vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -44,6 +44,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const lines = parseReport(await res.text());
+    // ?summary=1: each day's totals by payment column, for the cash-deposit QR (no file).
+    if (req.nextUrl.searchParams.get("summary") === "1") {
+      return NextResponse.json({ days: dayTotals(lines) }, { headers: { "Cache-Control": "no-store" } });
+    }
     const file = await buildWorkbook(lines);
     if (!file) return err("Không có doanh thu nào trong khoảng ngày này", 404);
     const name = fileName(from, to);
