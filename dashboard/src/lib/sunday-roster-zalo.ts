@@ -14,7 +14,7 @@ import crypto from "crypto";
 import { sbRpc, sbSelect, sbSelectAll } from "./supabase-rest";
 import { invalidateConfigCache } from "./config";
 import { loadLeaveEntries, leaveEntriesOnDate, resignationOn, type LeaveEntry } from "./leave-config";
-import { notifyAdminGroup, sendZaloMessage } from "./zalo";
+import { notifyAdminGroup, sendZaloMessage, sendZaloPhoto } from "./zalo";
 import { getRedis } from "./tat-archive";
 import { vnDate, vnMinutesSinceMidnight } from "./time";
 import { averageRoster, rosterSunday, TEMPLATE_WEEKS, type RosterLine } from "./sunday-roster";
@@ -162,19 +162,6 @@ export async function preparedImage(date: string, kind: ImageKind, v: string | n
   if (!v || !/^\d+$/.test(v)) return null;
   const b64 = await getRedis()?.get<string>(imageKey(date, kind, v)).catch(() => null);
   return typeof b64 === "string" && b64 ? Buffer.from(b64, "base64") : null;
-}
-
-async function sendZaloPhoto(botToken: string, chatId: string, photo: string, caption?: string): Promise<boolean> {
-  try {
-    const res = await fetch(`https://bot-api.zaloplatforms.com/bot${botToken}/sendPhoto`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, photo, ...(caption ? { caption } : {}) }),
-    });
-    // Zalo refuses with HTTP 200 and ok:false in the body.
-    return res.ok && (await res.json().catch(() => null))?.ok === true;
-  } catch {
-    return false;
-  }
 }
 
 /** The drivers' groups — ZALO_DRIVER_CHAT_ID is comma-separated (there are two). */
