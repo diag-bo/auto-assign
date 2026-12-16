@@ -21,6 +21,12 @@
  */
 import type { Job } from "./types";
 
+/** PSCs whose trips the ENGINE books from their Labcenter batches (lib/batch-trip-engine.ts).
+ *  Their /qr page has no "Đề Nghị Giao Mẫu" button and /api/psc-assign refuses a page
+ *  booking for them. Pilot: D015 (user, 2026-12-16). */
+export const BATCH_TRIP_PSCS: ReadonlySet<string> = new Set(["D015"]);
+export const isBatchTripPsc = (pscPickup: string) => BATCH_TRIP_PSCS.has(`D${/D(\d{3})/.exec(pscPickup)?.[1] ?? ""}`);
+
 /** One assign cycle: the engine sees a new batch at the next cycle after it appears. */
 export const ENGINE_LAG_MIN = 3;
 const MIN = 60_000;
@@ -112,7 +118,7 @@ const publicRef = ({ job_id, ref, source, driver, requested, arrived, collected 
   ({ job_id, ref, source, driver, requested, arrived, collected });
 
 /** The route the engine would book for a branch, or why it would not book one. */
-function routeFor(branch: string, routes: RouteRef[]): RouteRef | string {
+export function routeFor(branch: string, routes: RouteRef[]): RouteRef | string {
   if (branch === HBC) return "HBC — đi theo chuyến chi nhánh";
   const own = routes.filter((r) => code3(r.psc_pickup) === branch);
   if (!own.length) return "Không có tuyến PSC";
@@ -200,3 +206,35 @@ export function summarize(days: BatchTripDay[]): BatchTripSummary {
     median_transfer_vs_pickup: median(transfer), transfer_samples: transfer.length,
   };
 }
+
+/* ── Live booking (lib/batch-trip-engine.ts): the decision, pure ─────────────── */
+
+export type BatchTripDecision =
+  | { book: true; pending: string[] }
+  | { book: false; pending: string[]; reason: "none" | "open"; open_job?: number };
+
+const isPickupDone = (j: Job) => {
+  const p = j.stops.find((s) => s.stop_type_id === 1);
+  return !!p && (p.stop_status_id === 4 || p.stop_status_id === 5 || !!p.activity_completed_ts);
+};
+
+/** Does this route need a trip now? See lib/batch-trip-engine.ts for the rule. */
+export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs: Job[]): BatchTripDecision {
+  const own = jobs.filter((j) => j.job_status_id !== 3 && j.job_status_id !== 7
+    && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup)
+    && j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
+  const done = own.filter(isPickupDone);
+  const carried = new Set(done.flatMap((j) => j.item_tracking_numbers ?? []));
+  const lastPickup = Math.max(0, ...done.map((j) => tsMs(j.stops.find((s) => s.stop_type_id === 1)?.activity_completed_ts) ?? 0));
+  const pending = batches
+    // Only a TRANSFERRED batch books (user, 2026-12-16): the branch hands it over in Labcenter.
+    .filter((b) => !!b.batch_code && (b.status === "transferred" || (!!b.transferred_at && b.status !== "created"))
+      && b.status !== "cancelled" && b.status !== "completed" && !b.cancelled_at && !b.completed_at)
+    .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.created_at) ?? 0) > lastPickup)
+    .map((b) => b.batch_code!);
+  if (!pending.length) return { book: false, pending, reason: "none" };
+  const open = own.find((j) => !isPickupDone(j));
+  if (open) return { book: false, pending, reason: "open", open_job: open.job_id };
+  return { book: true, pending };
+}
+

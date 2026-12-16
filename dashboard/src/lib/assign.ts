@@ -2,6 +2,7 @@ import type { Config, Driver, FailedJob, Job, LogEntry, LogLevel, Mapping, Picku
 import { getDrivers, getActiveDriversFast, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
 import { publishSnapshot } from "./day-snapshot";
 import { maybeCheckBatchArrivals } from "./batch-arrival";
+import { maybeBookBatchTrips } from "./batch-trip-engine";
 import { getDueTomorrowJobs } from "./scheduled-dispatch";
 import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL, loadSchedulePreassignments, scheduleReferenceBase } from "./schedule-job";
@@ -2671,6 +2672,9 @@ export async function autoAssignCycle(
       }
       // D001 drop-offs vs Labcenter receipt — off this same timeline, gated to ~10 min.
       if (!onlyJobIds && env === "prod") await maybeCheckBatchArrivals(timelineJobs);
+      // Batch-trip PSCs (pilot D015): book their trip from today's Labcenter batches,
+      // judged off these same lists — one small Labcenter read, no Cartrack call.
+      if (!onlyJobIds && env === "prod") await maybeBookBatchTrips([...s2Jobs, ...s4Jobs, ...s5Jobs]);
       // Proxy release, timeline-sourced: the proxy driver's parked jobs are
       // already in the s4 partition (it's a driver on the timeline), so the
       // old per-cycle REST list is skipped. ONCE A DAY, on the first armed cycle,

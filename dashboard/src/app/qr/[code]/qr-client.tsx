@@ -8,9 +8,10 @@ import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
   Hourglass, CalendarClock, Truck, CircleCheck, Package, MapPinCheck,
-  MapPin, Route, ArrowUpRight, ArrowDownLeft,
+  MapPin, Route, ArrowUpRight, ArrowDownLeft, Boxes,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
+import { isBatchTripPsc } from "@/lib/batch-trips";
 import { placeLabel } from "@/lib/place-label";
 import { Photos, Timeline, TodoNotes, TODO_ICON, type TlEvent } from "@/components/trip-sheet";
 import type { StopNotes } from "@/lib/stop-notes";
@@ -1749,6 +1750,7 @@ export default function QrPage() {
     : done;
 
   const isToday = date === todayVN();
+  const batchTrips = isBatchTripPsc(route.psc_pickup);
 
   return (
     <div className="min-h-screen bg-slate-100 flex justify-center">
@@ -1763,7 +1765,18 @@ export default function QrPage() {
 
         <div className={isLab ? "" : "lg:grid lg:grid-cols-[400px_minmax(0,1fr)] lg:gap-8 lg:items-start"}>
         <div>
-        {!route.no_request && isToday && noDriverFor(route.pickup, route.dropoff) && (
+        {/* Batch-trip PSCs (pilot D015): no request button — the engine books the trip
+            from the batch they make in Labcenter (lib/batch-trip-engine.ts). */}
+        {!route.no_request && batchTrips && (
+          <div className="bg-white rounded-2xl shadow-sm p-4 mb-5 flex items-start gap-3">
+            <Boxes aria-hidden className="w-6 h-6 shrink-0 text-blue-700" />
+            <div>
+              <p className="text-[15px] font-bold text-slate-900">Không cần đề nghị giao mẫu</p>
+              <p className="mt-0.5 text-[13px] text-slate-600">Chuyển batch (transferred) trên Labcenter là hệ thống tự gọi xe trong vài phút. Chuyến hiện ở danh sách bên dưới.</p>
+            </div>
+          </div>
+        )}
+        {!route.no_request && !batchTrips && isToday && noDriverFor(route.pickup, route.dropoff) && (
           // Every on-duty driver for this route is on leave: book and hand to Grab in one go.
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
             <p className="mb-2.5 text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này.</p>
@@ -1773,7 +1786,7 @@ export default function QrPage() {
             </button>
           </div>
         )}
-        {!route.no_request && !(isToday && noDriverFor(route.pickup, route.dropoff)) && (
+        {!route.no_request && !batchTrips && !(isToday && noDriverFor(route.pickup, route.dropoff)) && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
             <button
               onClick={handleAssign}
