@@ -7,7 +7,7 @@
  */
 import crypto from "crypto";
 import type { NextRequest } from "next/server";
-import { sbSelect } from "./supabase-rest";
+import { sbSelectAll } from "./supabase-rest";
 
 export const SALES_COOKIE = "sales_session";
 // Renewed every time the page opens or comes back to the screen (GET /api/sales/login), so a
@@ -107,10 +107,12 @@ export async function repClients<T extends object = object>(email: string, filte
   const me = email.trim().toLowerCase();
   if (!me || me.includes('"')) return [];
   const admin = isSalesAdmin(me);
-  const rows = await sbSelect<T & { customer_id: string; client_code: string | null; sales_email: string | null; supervisor_email: string | null }>(
+  // Paged by customer_id: PostgREST stops at 1,000 rows without saying so, and an
+  // admin's "every client" is ~2,200 (2026-12-16). A rep's own list is one page.
+  const rows = await sbSelectAll<T & { customer_id: string; client_code: string | null; sales_email: string | null; supervisor_email: string | null }>(
     "master_clients_read",
     `select=${select},sales_email,supervisor_email&${filter}` +
-      (admin ? "" : `&and=(or(${accessEmails(me).flatMap((e) => ["sales_email", "supervisor_email"].map((c) => `${c}.ilike.${encodeURIComponent(`"${e}"`)}`)).join(",")}))`) +
-      "&limit=5000");
+      (admin ? "" : `&and=(or(${accessEmails(me).flatMap((e) => ["sales_email", "supervisor_email"].map((c) => `${c}.ilike.${encodeURIComponent(`"${e}"`)}`)).join(",")}))`),
+    "customer_id.asc");
   return rows.filter((r) => ownsClient(me, r.sales_email, r.supervisor_email));
 }

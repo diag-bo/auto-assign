@@ -243,8 +243,11 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           why = (await res.json().catch(() => ({}))).error ?? "Không gửi được yêu cầu.";
           throw new Error(why);
         }
-        // The trips are made in the background; give them a moment before reading back.
-        setTimeout(() => void loadBooked(), 5000);
+        // The trips are made in the background — measured 2026-12-16 at ~6 s from the
+        // request to the Cartrack job (photo upload, then the create), plus a few seconds
+        // per further client. Read back ONCE, after they exist: at 5 s the list came back
+        // without the new trip and the booking looked stuck until a manual refresh.
+        setTimeout(() => void loadBooked(), 10_000 + 4_000 * (snapshot.length - 1));
       } catch {
         // The booking itself did not go: put it back so nothing is lost without a word.
         setRows((cur) => [...snapshot, ...cur]);
@@ -278,6 +281,7 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
         <div role="status" className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-xl p-3 space-y-1">
           <p className="font-bold flex items-center gap-1.5"><Check aria-hidden className="w-4 h-4" />Đã gửi {sent.length} yêu cầu</p>
           {sent.map((n, i) => <p key={i} className="pl-5.5">{n}</p>)}
+          {!sales && <p className="pl-5.5 text-xs text-green-700">Chuyến hiện ở danh sách bên dưới sau khoảng 10 giây.</p>}
         </div>
         <button onClick={() => setSent([])}
           className="w-full min-h-[48px] rounded-xl bg-blue-700 text-white font-bold inline-flex items-center justify-center gap-2">
