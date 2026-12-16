@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
   const months = [first];
   while (months[months.length - 1] < last) months.push(nextMonth(months[months.length - 1]));
   if (months.length > MAX_MONTHS) return fail(`Tối đa ${MAX_MONTHS} tháng một lần`, 400);
-  if (!only && monthBounds(first).from <= vnDate()) return fail("Chỉ đẩy được tháng chưa bắt đầu — tháng đã chạy sửa trực tiếp trong MISA", 400);
+  if (!only && monthBounds(first).from <= vnDate()) return fail("Nút này đẩy cả tháng, chỉ cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với \"Ghi luôn vào MISA\", hoặc \"Ghi lên MISA\" cạnh một người trong Lệch ca MISA", 400);
   const apply = body?.apply === true;
   const skipFirst = apply && body?.skip_conflicts === true;
 
