@@ -29,12 +29,13 @@
  *   POST {only: [codes], from_date, apply}
  *                                              JUST these people (a Giao ca, Đổi ca, Ngừng
  *                                              saved in Lịch ca năm), from from_date (never
- *                                              before today) through the last month ever
+ *                                              before today; with past: true, never before
+ *                                              the open pay period — openRange) through the last month ever
  *                                              pushed — so a Giao ca clears the replaced
  *                                              driver's shifts at once (user, 2026-12-15),
  *                                              the running month included: only those rows
  *                                              and only those dates are in the file, so
- *                                              nobody else's days and no past day is touched.
+ *                                              nobody else's days are touched (past days only with past).
  */
 import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
@@ -46,6 +47,7 @@ import { lockApprove, unlockApprove } from "@/lib/approve-code";
 import { adminName } from "@/lib/admin-session";
 import { sbInsert, sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
 import { vnDate } from "@/lib/time";
+import { openRange } from "@/lib/pay-corrections";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -83,14 +85,17 @@ type MonthResult = { month: string; drivers: number; total: number | null; valid
 export async function POST(req: NextRequest) {
   if (!supabaseConfigured()) return fail("Supabase chưa cấu hình", 503);
   const body = await req.json().catch(() => null) as { month?: unknown; to?: unknown; apply?: unknown; code?: unknown; skip_conflicts?: unknown;
-    only?: unknown; from_date?: unknown } | null;
+    only?: unknown; from_date?: unknown; past?: unknown } | null;
   // Targeted: a few people, from a date, through the last month we ever pushed.
   const only = Array.isArray(body?.only) ? body.only.filter((c): c is string => typeof c === "string" && !!c.trim()).slice(0, 4) : null;
   let start: string | null = null;
   let first: string, last: string;
   if (only) {
     if (!only.length || typeof body?.from_date !== "string" || !DATE.test(body.from_date)) return fail("Thiếu tài xế hoặc ngày áp dụng", 400);
-    start = body.from_date < vnDate() ? vnDate() : body.from_date;
+    // Past days only when asked ("Ghi lên MISA" in Lệch ca), and only inside the pay
+    // period payroll can still touch; an editor save never rewrites a day gone by.
+    const floor = body?.past === true ? openRange(vnDate()).from : vnDate();
+    start = body.from_date < floor ? floor : body.from_date;
     first = start.slice(0, 7);
     const pushed = await lastPushedMonth();
     if (!pushed || pushed < first) return NextResponse.json({ months: [], nothing: "Chưa đẩy tháng nào từ ngày này lên MISA — đẩy tháng đó như thường khi tới lượt" });

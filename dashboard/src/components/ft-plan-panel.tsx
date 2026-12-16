@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, Search, Upload, UserMinus, X } from "lucide-react";
+import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RefreshCw, Save, History, Search, Upload, UserMinus, X } from "lucide-react";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/lib/ft-plan";
 import { employmentOf } from "@/lib/driver-label";
 import { foldName } from "@/lib/driver-cell";
+import { openRange } from "@/lib/pay-corrections";
 import { PatternTimeSelect } from "./pattern-time-select";
 import { DriverCombobox } from "./driver-combobox";
 
@@ -46,11 +47,13 @@ const conflictText = (c: MisaConflict) =>
   : `MISA báo ${c.code}${c.message ? `: ${c.message}` : ""}`;
 
 /** A saved change being written to MISA for just the people it touched. */
-type Sync = { codes: string[]; from: string; label: string; busy: boolean; code: string; result: MisaPush[] | null; nothing: string | null; error: string | null };
+type Sync = { codes: string[]; from: string; past?: boolean; label: string; busy: boolean; code: string; result: MisaPush[] | null; nothing: string | null; error: string | null };
 
 type Data = { plans: FtPlan[]; drivers: FtDriver[]; holidays: { date: string; name: string }[]; check: Check | null };
 
 const today = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+/** Earliest day "Ghi lên MISA" may rewrite: the pay period payroll can still touch (previous one until the 25th). */
+const openFrom = () => openRange(today()).from;
 const input = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600";
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 const primary = "inline-flex h-9 items-center gap-1.5 rounded-md bg-blue-700 px-3 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50";
@@ -171,11 +174,11 @@ export function FtPlanPanel() {
 
   /** Send the people a change touched to MISA, from `from`, through the last month
    *  pushed. `resume` keeps the months already done on screen ("Đẩy tiếp"). */
-  const pushTargeted = async (codes: string[], from: string, label: string, code: string, opts: { skipConflicts?: boolean; resume?: boolean } = {}) => {
-    setSync((s) => ({ codes, from, label, busy: true, code: "", result: opts.resume ? s?.result ?? null : null, nothing: null, error: null }));
+  const pushTargeted = async (codes: string[], from: string, label: string, code: string, opts: { skipConflicts?: boolean; resume?: boolean; past?: boolean } = {}) => {
+    setSync((s) => ({ codes, from, past: opts.past, label, busy: true, code: "", result: opts.resume ? s?.result ?? null : null, nothing: null, error: null }));
     try {
       const r = await fetch("/api/ft-plan/misa", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ only: codes, from_date: from, apply: true, code, ...(opts.skipConflicts ? { skip_conflicts: true } : {}) }) });
+        body: JSON.stringify({ only: codes, from_date: from, apply: true, code, ...(opts.skipConflicts ? { skip_conflicts: true } : {}), ...(opts.past ? { past: true } : {}) }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       const got = (j.months ?? []) as MisaPush[];
@@ -348,7 +351,7 @@ export function FtPlanPanel() {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <span>{syncCanSkip ? "Giống nút \"Tiếp tục\" của MISA, cho tháng này và các tháng sau:" : `Đẩy tiếp từ tháng ${monthLabel(syncStopped.month)}:`}</span>
           <button className={primary}
-            onClick={() => void pushTargeted(sync.codes, syncResumeFrom, sync.label, sync.code, { skipConflicts: syncCanSkip, resume: true })}>
+            onClick={() => void pushTargeted(sync.codes, syncResumeFrom, sync.label, sync.code, { skipConflicts: syncCanSkip, resume: true, past: sync.past })}>
             <Upload className="h-4 w-4" />{syncCanSkip ? "Vẫn đẩy, bỏ qua cảnh báo" : "Đẩy tiếp"}
           </button>
         </div>
@@ -484,7 +487,7 @@ export function FtPlanPanel() {
                       {hasMisaCode(fs[0].employee_code) && fix?.code !== fs[0].employee_code && (
                         <button className={`${btn} ml-auto`} title="Ghi lịch năm của người này lên MISA từ một ngày — được cả giữa tháng"
                           onClick={() => setFix({ code: fs[0].employee_code, name: fs[0].full_name, misa: "",
-                            from: [today(), ...fs.map((f) => f.date).filter((d): d is string => !!d)].sort().find((d) => d >= today()) ?? today() })}>
+                            from: [today(), ...fs.map((f) => f.date).filter((d): d is string => !!d)].sort().find((d) => d >= openFrom()) ?? today() })}>
                           <Upload className="h-4 w-4" />Ghi lên MISA
                         </button>
                       )}
@@ -492,14 +495,15 @@ export function FtPlanPanel() {
                     {fix?.code === fs[0].employee_code && (
                       <div className="my-1 flex flex-wrap items-center gap-2 rounded-md border border-blue-200 bg-blue-50 p-2">
                         <label className="text-slate-700">Từ ngày
-                          <input type="date" className={`${input} ml-1`} min={today()} value={fix.from} onChange={(e) => e.target.value && setFix({ ...fix, from: e.target.value })} />
+                          <input type="date" className={`${input} ml-1`} min={openFrom()} value={fix.from} onChange={(e) => e.target.value && setFix({ ...fix, from: e.target.value })} />
                         </label>
-                        <button className={primary} disabled={fix.from < today() || !!sync?.busy}
-                          onClick={() => { const f = fix; setFix(null); void pushTargeted([f.code], f.from, `${shortName(f.name)} từ ${dmy(f.from)}`, ""); }}>
+                        <button className={primary} disabled={fix.from < openFrom() || !!sync?.busy}
+                          onClick={() => { const f = fix; setFix(null); void pushTargeted([f.code], f.from, `${shortName(f.name)} từ ${dmy(f.from)}`, "", { past: f.from < today() }); }}>
                           <Upload className="h-4 w-4" />Ghi
                         </button>
                         <button className={btn} onClick={() => setFix(null)}>Huỷ</button>
                         <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo lịch năm — ngày lịch năm nghỉ hoặc đã hết lịch được xoá trong MISA. Người khác không bị đụng.</span>
+                        {fix.from < today() && <span className="flex w-full items-center gap-1 text-xs font-medium text-amber-800"><History className="h-3.5 w-3.5" />Có cả ngày đã qua (kỳ lương chưa chốt, sớm nhất {dmy(openFrom())}): ca trong MISA những ngày đó sẽ thay theo lịch năm.</span>}
                       </div>
                     )}
                     <ul className="ml-4 list-disc text-slate-700">
