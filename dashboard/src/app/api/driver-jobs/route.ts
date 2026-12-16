@@ -8,6 +8,12 @@ import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { appendNhanViecLog } from "@/lib/action-log";
 import { vnDate, vnTimestamp } from "@/lib/time";
 import type { Job, Stop, TimelineStop } from "@/lib/types";
+import { PSC_ROUTES } from "@/lib/psc-routes-data";
+import { isBatchTripPsc } from "@/lib/batch-trips";
+
+// Trips from a batch-trip PSC (pilot D015, user 2026-12-16) are booked and assigned by
+// the engine from Labcenter batches, so no driver can take one over from Nhận việc.
+const NO_CLAIM_PICKUPS = new Set(PSC_ROUTES.filter((r) => isBatchTripPsc(r.psc_pickup)).map((r) => r.pickup));
 
 // Jobs a driver may claim: mapped to their smart_driver_id, pickup still open.
 // "Open pickup" = pickup stop status is NOT 4 (Hoàn thành) or 5 (Từ chối).
@@ -86,6 +92,7 @@ export async function GET(req: NextRequest) {
       const pickup = js.find((s) => s.stopTypeId === PICKUP);
       if (!pickup?.customerId || pickup.stopStatusId == null) continue;
       if (!customerIds.has(pickup.customerId)) continue;
+      if (NO_CLAIM_PICKUPS.has(pickup.customerId)) continue;
       if (isCompletedOrRejectedStop(pickup.stopStatusId)) continue;
 
       const dropoff = js.find((s) => s.stopTypeId === DROPOFF) ?? js.find((s) => s.stopTypeId === DELIVERY);
@@ -154,6 +161,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Không tìm thấy công việc." }, { status: 404 });
     }
     const pickup = claimPickupStop(job);
+    if (pickup?.customer_id && NO_CLAIM_PICKUPS.has(pickup.customer_id)) {
+      return NextResponse.json(
+        { ok: false, error: "Chuyến từ chi nhánh này do hệ thống phân công, không nhận việc được." },
+        { status: 403 }
+      );
+    }
     const claimable =
       !!pickup?.customer_id &&
       pickup.stop_status_id != null &&
