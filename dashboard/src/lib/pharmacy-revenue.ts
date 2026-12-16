@@ -131,6 +131,15 @@ export function groupByDay(lines: ReportLine[]): Map<string, ReportLine[]> {
   return days;
 }
 
+/** Per day: lines and the sum of each payment column (the sheet's top block). */
+export function dayTotals(lines: ReportLine[]): { date: string; lines: number; totals: Record<PayKey, number> }[] {
+  return [...groupByDay(lines)].map(([date, rows]) => ({
+    date,
+    lines: rows.length,
+    totals: Object.fromEntries(PAY_COLUMNS.map((c) => [c.key, rows.reduce((s, r) => s + r.pay[c.key], 0)])) as Record<PayKey, number>,
+  }));
+}
+
 const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 
 /** "T11.26_BẢNG KÊ DOANH THU NHÀ THUỐC.xlsx" for a month (or part of one), else the dates. */
