@@ -491,7 +491,13 @@ export function paidDay(punches: PayPunch[], day: DayFacts, staffCode: string): 
     .map((p) => ({ p, t: p.arrived_ts ?? p.started_ts ?? p.completed_ts }))
     .filter((x): x is { p: PayPunch; t: string } => x.t !== null && vnDate(new Date(x.t)) === day.date)
     .sort((a, b) => Date.parse(a.t) - Date.parse(b.t))[0];
-  const atPlace = !bo.place || (!!firstIn && placeName(firstIn.p.location_name) === bo.place);
+  // An approved "cập nhật công" reaching into the window is the supervisor's word
+  // for those hours, and it REPLACES the taps — so the place on a tap it replaced is
+  // no longer the evidence. Reading it anyway paid Anh Tú's 14/12 at 30.000đ: he
+  // picked D002 at check-in, the supervisor approved 06:00–21:30, and the BO rate
+  // still hung on the wrong pick. Driving in the window and Sundays still rule.
+  const vouched = !!day.correction && day.correction.start < win.end && day.correction.end > win.start;
+  const atPlace = !bo.place || vouched || (!!firstIn && placeName(firstIn.p.location_name) === bo.place);
   if (sunday || covered || drove || !atPlace) return { ...workedMinutes(punches, day), bo_minutes: 0 };
 
   const w = workedMinutes(punches, { ...day, shifts: [...day.shifts, win] });
