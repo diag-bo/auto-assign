@@ -915,7 +915,7 @@ export default function ChamCongPage() {
       });
       const data = await res.json().catch(() => ({}));
       setSlotNotice(res.ok
-        ? { ok: true, text: `Đã nhận ca ${e.addr} ${e.ca}. Đội điều phối và nhóm Zalo đã được báo.` }
+        ? { ok: true, text: `Đã nhận ca ${e.addr} ${e.ca}. Đội điều phối đã được báo.` }
         : { ok: false, text: data.error ?? "Không nhận được ca — thử lại sau." });
       await loadSchedule(true);
     } finally {

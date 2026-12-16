@@ -3,7 +3,8 @@ import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbRpc, sbSelect } from "@/lib/supabase-rest";
 import { invalidateConfigCache } from "@/lib/config";
 import { vnDate } from "@/lib/time";
-import { loadSunday, loadSundayLines, sendDriverGroup } from "@/lib/sunday-roster-zalo";
+import { loadSunday, loadSundayLines } from "@/lib/sunday-roster-zalo";
+import { notifyAdminGroup } from "@/lib/zalo";
 import { claimText, hoursMeet, isOpen, isPublished } from "@/lib/sunday-roster-post";
 
 export const runtime = "nodejs";
@@ -13,7 +14,9 @@ const fail = (error: string, status = 400) => NextResponse.json({ error }, { sta
 
 /** POST { id } — the signed-in driver takes an open Sunday line ("Nhận ca").
  *  The driver comes from the nv_session cookie only, never the body. First one
- *  in wins (master_claim_sunday_slot); an admin undoes it in Lịch Chủ nhật. */
+ *  in wins (master_claim_sunday_slot); an admin undoes it in Lịch Chủ nhật.
+ *  The claim is announced to the ADMIN group only (user, 2026-12-16): the
+ *  drivers' groups get the Wednesday / Friday posts, not every claim. */
 export async function POST(req: NextRequest) {
   const session = verifySession(req.cookies.get(NV_COOKIE)?.value);
   if (!session) return fail("Đăng nhập ở Tab Nhận Việc trước khi nhận ca.", 401);
@@ -44,8 +47,7 @@ export async function POST(req: NextRequest) {
     after(async () => {
       const now = await loadSundayLines(date);
       const mine = now.find((l) => l.id === newId);
-      const ok = await sendDriverGroup(claimText(date, mine?.name || session.driver_name, target, now));
-      if (!ok) console.warn("[sunday-roster] claim announcement not sent", newId);
+      await notifyAdminGroup(claimText(date, mine?.name || session.driver_name, target, now), "markdown");
     });
     return NextResponse.json({ ok: true, id: newId });
   } catch (e) {

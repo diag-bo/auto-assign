@@ -1,7 +1,7 @@
 /**
  * The Sunday roster's Zalo side: Wednesday 13:00 (draft) and Friday 13:00
  * (final) the drivers' groups get the roster picture, an open-slots picture and
- * the text; every "Nhận ca" claim is announced there; Monday 13:00 the coming
+ * the text; every "Nhận ca" claim is announced to the ADMIN group only; Monday 13:00 the coming
  * Sunday is saved as a copy of the last one if nobody saved it; on Tuesday and Thursday
  * 13:00, the day before each post, the admin group gets the open-slots picture
  * and list.
@@ -170,14 +170,6 @@ const driverGroups = () => {
   const chats = (process.env.ZALO_DRIVER_CHAT_ID ?? "").split(",").map((c) => c.trim()).filter(Boolean);
   return token && chats.length ? { token, chats } : null;
 };
-
-/** Text to every drivers' group; false when unconfigured or any group refused. */
-export async function sendDriverGroup(text: string): Promise<boolean> {
-  const g = driverGroups();
-  if (!g) return false;
-  const sent = await Promise.all(g.chats.map((c) => sendZaloMessage(g.token, c, text, "markdown")));
-  return sent.every(Boolean);
-}
 
 /** The post — Wednesday's draft or Friday's final: the roster picture, the
  *  open-slots picture (when anything is open), then the text. */
