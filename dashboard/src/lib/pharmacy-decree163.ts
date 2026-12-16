@@ -220,6 +220,19 @@ export function classifyRegNo(raw: string | null | undefined): Classification {
 }
 
 /** Short Vietnamese label for a chip. */
+/** The batch table's "Kê đơn" box, read from the number (user, 2026-12-16):
+ *  a 12-digit number says it in digit 5 (0 không kê đơn, 1 kê đơn); an older
+ *  VD-/VN- number is không kê đơn only when DAV's "Danh mục thuốc không kê đơn"
+ *  lists it (`otcListed`, from our copy). null = the number does not say; keep
+ *  what the box holds (ticked by default). Never for a non-drug. */
+export function prescriptionFromReg(regNo: string | null | undefined, otcListed?: boolean | null): boolean | null {
+  const c = classifyRegNo(regNo);
+  if (c.category !== "DRUG" || !c.drug) return null;
+  if (c.drug.prescription === "ETC") return true;
+  if (c.drug.prescription === "OTC" || otcListed === true) return false;
+  return null;
+}
+
 export function categoryLabel(c: Classification): string {
   switch (c.category) {
     case "DRUG": {

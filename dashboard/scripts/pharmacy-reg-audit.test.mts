@@ -49,7 +49,28 @@ assert.match(by("CAODC-001").detail, /YDCT/);
 // Worst first, then most stock.
 assert.deepEqual(rows.map((r) => r.flag), ["EXPIRED", "NOT_IN_DAV", "NOT_IN_DAV", "MALFORMED", "NAME_DIFFERS", "MISSING", "OK", "OK", "OK"]);
 assert.deepEqual(rows.slice(1, 3).map((r) => r.code), ["NEWVD-001", "CAODC-001"]);
-assert.deepEqual(countFlags(rows), { EXPIRED: 1, NOT_IN_DAV: 2, MALFORMED: 1, NAME_DIFFERS: 1, MISSING: 1, OK: 3 });
+assert.deepEqual(countFlags(rows), { EXPIRED: 1, NOT_IN_DAV: 2, MALFORMED: 1, NAME_DIFFERS: 1, MISSING: 1, RENEWING: 0, OK: 3 });
+
+// After migration 20261216090000 the same number reads as renewing (DAV ticks
+// "được tiếp tục sử dụng"): sellable, shown as Đang gia hạn, no "new number" hunt.
+{
+  const renew = new Map<string, RegStatus>([["VD-35087-21", { ...st("VD-35087-21", "HIEU_LUC", "Febuxostat SPM 80", "2026-06-03"),
+    renewing: true, renewal_no: "127195/TT90", renewal_received: "2026-08-23" }]]);
+  const dav: DavCandidate[] = [{ reg_no: "893110157026", product: "Cegaric 80", strength: "80mg", expires: "2031-08-20" }];
+  const [r] = auditProducts([{ code: "CEGAR-001", name: "Cegaric 80 (Viên)", onHand: 30, regNo: "VD-35087-21" }], renew, dav);
+  assert.equal(r.flag, "RENEWING");
+  assert.match(r.detail, /127195\/TT90/);
+  assert.match(r.detail, /23\/08\/2026/);
+  assert.match(r.detail, /Febuxostat SPM 80/);   // the name DAV holds, still said
+  assert.deepEqual(r.suggest, []);
+  // ranked after the problems, before OK
+  const two = auditProducts([
+    { code: "CEGAR-001", name: "Cegaric 80", onHand: 1, regNo: "VD-35087-21" },
+    { code: "DOVOC-001", name: "Dovocin 750 mg", onHand: 99, regNo: "893115383223" },
+    { code: "OXYGI-001", name: "Oxy già", onHand: 0, regNo: "" },
+  ], new Map([...statuses, ...renew]));
+  assert.deepEqual(two.map((x) => x.flag), ["MISSING", "RENEWING", "OK"]);
+}
 
 // Name comparison: first word either way, accents and short words aside.
 assert.equal(namesDiffer("Cegaric 80", "Febuxostat SPM 80"), true);

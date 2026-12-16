@@ -61,7 +61,20 @@ export interface DavItem {
   active: string;   // DAV's raw "Hoạt chất chính": ingredients WITH amounts, as written
   packaging: string; maker: string; company: string; country: string;
   expires: string | null; expired: boolean;
+  /** DAV's "Được tiếp tục sử dụng GĐKLH" tick (isDuocPhep): the licence date has
+   *  passed but a renewal was filed, so the drug may still be sold (Luật Dược
+   *  44/2024, Điều 56 khoản 8 điểm c). The page shows such a number as "Hiệu lực". */
+  continued?: boolean;
+  renewal_no?: string;              // mã hồ sơ gia hạn, "127195/TT90"
+  renewal_received?: string | null; // ngày tiếp nhận hồ sơ gia hạn, YYYY-MM-DD
+  withdrawn?: boolean;              // isDaRutSoDangKy: the licence was withdrawn
+  /** On DAV's "Danh mục thuốc không kê đơn" (our copy only; unknown on a live lookup). */
+  otc?: boolean | null;
 }
+
+/** May the drug be sold on this licence: not withdrawn, and in date or renewing. */
+export const licenceValid = (it: Pick<DavItem, "expired" | "continued" | "withdrawn">) =>
+  !it.withdrawn && (!it.expired || !!it.continued);
 
 /** DAV often repeats the ingredient inside the strength ("Fenofibrate 200mg") and the
  *  strength inside the ingredient. Strength keeps everything from its first digit;
@@ -91,6 +104,10 @@ export function parseDavItems(json: any): DavItem[] {
       country: String(mk.nuocSanXuat ?? "").trim(),
       expires: exp ? exp.slice(0, 10) : null,
       expired: Boolean(x?.isHetHan),
+      continued: x?.isDuocPhep === true,
+      renewal_no: String(x?.maSoHoSoGiaHan ?? "").trim(),
+      renewal_received: typeof x?.ngayTiepNhanHSGiaHan === "string" ? x.ngayTiepNhanHSGiaHan.slice(0, 10) : null,
+      withdrawn: x?.isDaRutSoDangKy === true,
     };
   }).filter((d) => d.reg_no || d.product);
 }
@@ -138,13 +155,28 @@ export function readRefreshState(raw: string | null): RefreshState | null {
   } catch { return null; }
 }
 
-/** The request for one page of the WHOLE registry: no name, no number. */
-export function davPageBody(skip: number, max = REFRESH_PAGE) {
-  return { KichHoat: true, skipCount: Math.max(0, Math.floor(skip)), maxResultCount: max, sorting: null, SoDangKyThuoc: {} };
+/** Which DAV list a refresh page reads: the whole registry, or its "Danh mục thuốc
+ *  không kê đơn" (~5,200 rows) — the same endpoint, filtered the way DAV's own
+ *  /congbothuockhongkedon page filters it (captured 2026-12-16). */
+export type DavList = "all" | "otc";
+
+/** The request for one page of the WHOLE registry (no name, no number), or of the OTC list. */
+export function davPageBody(skip: number, max = REFRESH_PAGE, list: DavList = "all") {
+  return {
+    KichHoat: true, skipCount: Math.max(0, Math.floor(skip)), maxResultCount: max, sorting: null,
+    SoDangKyThuoc: list === "otc" ? { thongTinThuocCoBan_LoaiThuocId: 1 } : {},
+  };
 }
 
-export function davRegistryRow(it: DavItem, at: string) {
+/** The columns migration 20261216090000 added; a copy without them drops these. */
+export const RENEWAL_COLUMNS = ["continued", "renewal_no", "renewal_received", "withdrawn", "otc"] as const;
+
+/** `otc` is written ONLY by the OTC list's pages, so a registry page never clears it. */
+export function davRegistryRow(it: DavItem, at: string, otc = false) {
+  const day = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
   return {
+    continued: !!it.continued, renewal_no: it.renewal_no ?? "", renewal_received: day(it.renewal_received), withdrawn: !!it.withdrawn,
+    ...(otc ? { otc: true } : {}),
     reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength, active: it.active,
     dosage_form: it.dosage_form, packaging: it.packaging, company: it.company, country: it.country,
     expires: it.expires && /^\d{4}-\d{2}-\d{2}$/.test(it.expires) ? it.expires : null, expired: it.expired,
@@ -155,9 +187,9 @@ export function davRegistryRow(it: DavItem, at: string) {
 /** Rows to store from one DAV page: no registration number = nothing to key on;
  *  a number repeated in one page keeps its last row (Postgres refuses an upsert
  *  that touches one key twice). */
-export function davRegistryRows(items: DavItem[], at: string) {
+export function davRegistryRows(items: DavItem[], at: string, otc = false) {
   const byReg = new Map<string, ReturnType<typeof davRegistryRow>>();
-  for (const it of items) if (it.reg_no.trim()) { const r = davRegistryRow(it, at); byReg.set(r.reg_no, r); }
+  for (const it of items) if (it.reg_no.trim()) { const r = davRegistryRow(it, at, otc); byReg.set(r.reg_no, r); }
   return [...byReg.values()];
 }
 

@@ -91,7 +91,10 @@ export function DrugNameBox({ value, onChange, onPick, className, compact, disab
               onMouseDown={(e) => { e.preventDefault(); pick(it); }} onMouseEnter={() => setActive(i)}
               className={`cursor-pointer px-2.5 py-1.5 text-sm ${i === active ? "bg-sky-50" : ""}`}>
               <span className="font-medium text-slate-900">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}</span>
-              {it.expired && <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span>}
+              {it.withdrawn ? <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">đã rút số</span>
+                : it.expired && it.continued ? <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-900" title={`Hết hạn nhưng đã nộp hồ sơ gia hạn${it.renewal_no ? ` ${it.renewal_no}` : ""}: được tiếp tục sử dụng (Luật Dược 44/2024, Điều 56 khoản 8 điểm c)`}>đang gia hạn</span>
+                : it.expired ? <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span> : null}
+              {it.otc && <span className="ml-1 rounded bg-emerald-50 px-1 text-[11px] text-emerald-800">không kê đơn</span>}
               <ActiveLine it={it} />
               {it.maker && <span className="block text-xs text-slate-500">{it.maker}</span>}
             </li>
@@ -136,17 +139,34 @@ export function DavRefresh() {
   }, []);
 
   /** One DAV page, tried 1 + REFRESH_RETRY_WAITS_MS.length times. null = still failing. */
-  const page = async (skip: number, at: string, show: (note?: string) => void) => {
+  const page = async (skip: number, at: string, show: (note?: string) => void, list: "all" | "otc" = "all") => {
     for (let i = 0; ; i++) {
       try {
         return await getJson<{ got: number; total: number; next: number }>(
-          `/api/pharmacy/dav-registry/refresh?skip=${skip}&at=${encodeURIComponent(at)}`, { method: "POST" });
+          `/api/pharmacy/dav-registry/refresh?skip=${skip}&at=${encodeURIComponent(at)}${list === "otc" ? "&list=otc" : ""}`, { method: "POST" });
       } catch (e) {
-        if (i >= REFRESH_RETRY_WAITS_MS.length || stop.current) { console.warn(`DAV page ${skip}:`, e); return null; }
+        if (i >= REFRESH_RETRY_WAITS_MS.length || stop.current || /migration/.test(String(e))) { console.warn(`DAV page ${skip}:`, e); return null; }
         show(`trang lỗi, thử lại lần ${i + 2}…`);
         await wait(REFRESH_RETRY_WAITS_MS[i]);
       }
     }
+  };
+
+  /** After a complete copy: DAV's "Danh mục thuốc không kê đơn" (~11 pages), which
+   *  marks those rows `otc` so the batch table's Kê đơn box can be filled. Short, so
+   *  no resume point: a failure just says to press Cập nhật DAV again. */
+  const otcPass = async (at: string): Promise<number | null> => {
+    let skip = 0, total = 0;
+    do {
+      if (stop.current) return null;
+      const r = await page(skip, at, (note) => setRun({ done: skip, total, note: note ?? "danh mục không kê đơn" }), "otc");
+      if (!r) return null;
+      total = r.total; skip = r.next;
+      setRun({ done: skip, total, note: "danh mục không kê đơn" });
+      if (r.got === 0) break;
+      await wait(REFRESH_PAUSE_MS);
+    } while (skip < total);
+    return total;
   };
 
   const refresh = async (resume: boolean) => {
@@ -189,7 +209,10 @@ export function DavRefresh() {
     const doneCount = n(Math.min(s.next, s.total || s.next));
     if (refreshDone(s)) {
       setSaved(null); setLast(s.at);
-      toast.success(`Đã chép xong ${n(s.total)} thuốc từ DAV`);
+      let otc: number | null = null;
+      try { otc = await otcPass(s.at); } finally { setRun(null); }
+      if (otc === null) toast.warning(`Đã chép xong ${n(s.total)} thuốc từ DAV, nhưng chưa chép được danh mục thuốc không kê đơn — bấm Cập nhật DAV lại sau (cần chạy migration 20261216090000 trước).`);
+      else toast.success(`Đã chép xong ${n(s.total)} thuốc từ DAV, ${n(otc)} thuốc không kê đơn`);
       return;
     }
     if (s.next === 0 && s.failed.length === 0) {   // nothing was read: no point keeping a resume point

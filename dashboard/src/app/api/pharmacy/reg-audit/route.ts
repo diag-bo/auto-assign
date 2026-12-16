@@ -18,11 +18,16 @@ async function statusesFor(regs: string[]): Promise<{ map: Map<string, RegStatus
   const map = new Map<string, RegStatus>();
   const chunks: string[][] = [];
   for (let i = 0; i < regs.length; i += 80) chunks.push(regs.slice(i, i + 80));
-  try {
+  const base = "reg_no,license_status,license_expires,dav_product,status_source";
+  const view = async (cols: string) => {
     for (const c of chunks) {
-      const rows = await sbSelect<RegStatus>("pharmacy_reg_status", `select=reg_no,license_status,license_expires,dav_product,status_source&reg_no=${inList(c)}`);
+      const rows = await sbSelect<RegStatus>("pharmacy_reg_status", `select=${cols}&reg_no=${inList(c)}`);
       for (const r of rows) map.set(r.reg_no, r);
     }
+  };
+  try {
+    // renewal columns: migration 20261216090000; the view without them before it
+    await view(`${base},renewing,renewal_no,renewal_received`).catch(() => { map.clear(); return view(base); });
     return { map, source: "view" };
   } catch {
     // The 20261214110000 migration not run: read the DAV copy itself.
