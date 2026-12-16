@@ -26,7 +26,13 @@ type FtDriver = { driver_id: string; employee_code: string; name: string };
 type Check = { checked_at: string; range_from: string; range_to: string; findings: FtFinding[] };
 type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null;
-  conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string; no_code?: string[]; cleared?: string[] };
+  conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string; no_code?: string[]; cleared?: string[]; passed?: string[] };
+/** What a written month went past, in a few words ("bỏ qua: trùng ca có sẵn"). */
+const passedText = (codes?: string[]) => {
+  const words = [...new Set((codes ?? []).map((c) => c === "IMPORT_EXISTING_OVERLAP" ? "trùng ca có sẵn" : c === "OVER_RANGE_STANDARD" ? "vượt công chuẩn"
+    : c === "IMPORT_MIN_REST_HOURS" ? "nghỉ giữa ca ngắn" : c))];
+  return words.length ? ` (bỏ qua cảnh báo: ${words.join(", ")})` : "";
+};
 /** "2027-03" → "03/2027". */
 const monthLabel = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
 type MisaConflict = { code: string; blocking: boolean; employees: { code: string | null; name: string | null }[]; more: number; hours?: number; message?: string | null };
@@ -331,7 +337,7 @@ export function FtPlanPanel() {
         <div key={r.month} className="border-t border-slate-100 py-1">
           <span className="font-medium">Tháng {monthLabel(r.month)}: </span>
           {r.skipped ? <span className="text-slate-600">{r.skipped}</span>
-            : r.imported ? <span className="text-emerald-800">đã ghi{r.findings === null ? " (chưa đọc lại được)" : r.findings.length ? `, MISA đọc lại còn lệch ${r.findings.length} mục` : ", MISA đọc lại khớp"}</span>
+            : r.imported ? <span className="text-emerald-800">đã ghi{passedText(r.passed)}{r.findings === null ? " (chưa đọc lại được)" : r.findings.length ? `, MISA đọc lại còn lệch ${r.findings.length} mục` : ", MISA đọc lại khớp"}</span>
             : r.conflicts?.length ? <span className="text-amber-900">MISA chưa ghi — {r.conflicts.map(conflictText).join("; ")}</span>
             : r.import_error ? <span className="text-red-700">MISA từ chối: {r.import_error}</span>
             : <span className="text-red-700">MISA báo {r.invalid}/{r.total} dòng lỗi{r.errors[0] ? `: ${r.errors[0].message}` : ""}</span>}
@@ -339,9 +345,12 @@ export function FtPlanPanel() {
           {!!r.no_code?.length && <span className="text-amber-900"> · không gửi (chưa có mã MISA): {r.no_code.join(", ")}</span>}
         </div>
       ))}
+      {!sync.busy && sync.result?.some((r) => r.imported && !r.skipped) && (
+        <p className="mt-1 text-xs text-slate-600">Danh sách “Lệch ca MISA” chỉ đổi sau lần đồng bộ MISA tới (05:00, hoặc nút đồng bộ → MISA) rồi Kiểm tra lại.</p>
+      )}
       {!sync.busy && syncStopped && (syncCanSkip || syncStopped.skipped) && syncResumeFrom && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <span>{syncCanSkip ? "Giống nút \"Tiếp tục\" của MISA:" : `Đẩy tiếp từ tháng ${monthLabel(syncStopped.month)}:`}</span>
+          <span>{syncCanSkip ? "Giống nút \"Tiếp tục\" của MISA, cho tháng này và các tháng sau:" : `Đẩy tiếp từ tháng ${monthLabel(syncStopped.month)}:`}</span>
           <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
             value={sync.code} onChange={(e) => setSync({ ...sync, code: e.target.value.replace(/\D/g, "") })} />
           <button className={primary} disabled={sync.code.length !== 6}
@@ -401,7 +410,7 @@ export function FtPlanPanel() {
                       <p className="text-slate-600">{r.skipped}</p>
                     ) : r.imported ? (
                       <p className="font-medium text-emerald-800">
-                        Đã đẩy {r.drivers} tài xế lên MISA.{" "}
+                        Đã đẩy {r.drivers} tài xế lên MISA{passedText(r.passed)}.{" "}
                         {r.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
                           : r.findings.length ? `MISA đọc lại còn lệch ${r.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
                       </p>
@@ -452,7 +461,7 @@ export function FtPlanPanel() {
                 )}
                 {canResume && stopped && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
-                    <span>{stopped.skipped ? `Đẩy tiếp từ tháng ${monthLabel(stopped.month)}:` : `Tháng ${monthLabel(stopped.month)}: giống nút "Tiếp tục" trên màn hình MISA:`}</span>
+                    <span>{stopped.skipped ? `Đẩy tiếp từ tháng ${monthLabel(stopped.month)}:` : `Từ tháng ${monthLabel(stopped.month)}: giống nút "Tiếp tục" trên màn hình MISA, một mã cho các tháng còn lại:`}</span>
                     <input className={`${input} w-32`} inputMode="numeric" maxLength={6} placeholder="Mã MISA 6 số" aria-label="Mã xác thực MISA"
                     value={push.code} onChange={(e) => setPush((p) => ({ ...p, code: e.target.value.replace(/\D/g, "") }))} />
                     <button className={primary} disabled={push.busy || push.code.length !== 6} onClick={() => void pushToMisa(true, !stopped.skipped, stopped.month)}>

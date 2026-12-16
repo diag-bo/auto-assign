@@ -599,9 +599,19 @@ const shiftImportBody = (SUB, serverFileName, captions, keepBlank) => ({
  * the plan meets something already in MISA (a shift already assigned, too little
  * rest between shifts, over the standard hours). NOTHING is written then (checked
  * in MISA after the first February push, 2026-12-09). MISA's own screen shows
- * those as a popup and, on "Tiếp tục", sends the same body again with
- * SkipConflictCheck (TimeWorking page, proceedImportAfterConflict). Here they come
- * back as `conflicts`; `skipConflicts` is that second send.
+ * those as a popup and, on "Tiếp tục", sends the same body again: with
+ * SkipConflictCheck for shifts already there (proceedImportAfterConflict), and with
+ * CheckValidateImport false for "vượt công chuẩn" (onContinue, typeWarning 4) —
+ * read from MISA's TimeWorking page 2026-12-16. SkipConflictCheck alone does NOT
+ * pass OVER_RANGE_STANDARD: April 2027 was refused that way on every push.
+ *
+ * So the import is sent again only after MISA answered Success false with a
+ * ValidateInfo list (nothing written), at most twice, as its screen would:
+ * - shifts identical to what MISA already has (IMPORT_EXISTING_OVERLAP with no
+ *   overlap, only duplicates) always go on — writing the same shift again changes
+ *   nothing, and asking for a code each month for it was the clunk (user 2026-12-16);
+ * - with `skipConflicts` (the person's "Vẫn đẩy"), every NON-blocking conflict goes
+ *   on too. A blocking one never does. `passed` lists what was gone past.
  */
 export async function importShiftFile(page, { bytes, fileName, captions, keepBlank, apply, skipConflicts = false, beforeSend, retryWaitsMs = MAPPING_RETRY_WAITS_MS }) {
   const SUB = "ShiftPlanEmployee";
@@ -621,15 +631,31 @@ export async function importShiftFile(page, { bytes, fileName, captions, keepBla
   const check = okData(await pageFetch(page, `${URLS.shiftImport}/validate`, { method: "POST", body }), "validate");
   if (!apply || Number(check?.Error) > 0 || !Number(check?.Success)) return { check, imported: false };
   if (beforeSend) await beforeSend(check);
-  const sent = skipConflicts ? { ...body, CustomParam: { ...body.CustomParam, SkipConflictCheck: true } } : body;
-  const done = await pageFetchOnce(page, URLS.shiftImport, { method: "POST", body: sent });
-  if (done.status !== 200 || done.data?.Success !== true) {
+  let param = skipConflicts ? { ...body.CustomParam, SkipConflictCheck: true } : body.CustomParam;
+  const passed = [];
+  for (let send = 0; ; send++) {
+    const done = await pageFetchOnce(page, URLS.shiftImport, { method: "POST", body: { ...body, CustomParam: param } });
+    if (done.status === 200 && done.data?.Success === true) return { check, imported: true, conflicts: [], passed, result: done.data.Data ?? null };
     const conflicts = importConflicts(done.data?.ValidateInfo);
+    const next = done.status === 200 && send < 2 ? nextImportParam(param, conflicts, skipConflicts) : null;
+    if (next) { passed.push(...conflicts.map((c) => c.code)); param = next; continue; }
     const said = done.data?.UserMessage || done.data?.SystemMessage;
-    return { check, imported: false, conflicts, raw: String(done.text ?? "").slice(0, 4000),
+    return { check, imported: false, conflicts, passed, raw: String(done.text ?? "").slice(0, 4000),
       error: said || (conflicts.length ? null : `HTTP ${done.status}, MISA không nói lý do: ${String(done.text ?? "").slice(0, 300)}`) };
   }
-  return { check, imported: true, conflicts: [], result: done.data.Data ?? null };
+}
+
+/** MISA's "Tiếp tục" for an import it answered with `conflicts`, or null = stop and
+ *  ask. Duplicates of what MISA already holds always go on; anything else only with
+ *  the person's go-ahead (`skip`), and never a blocking one. */
+export function nextImportParam(param, conflicts, skip) {
+  if (!conflicts.length || conflicts.some((c) => c.blocking)) return null;
+  const dupOnly = (c) => c.code === "IMPORT_EXISTING_OVERLAP" && c.duplicates > 0 && !c.overlaps;
+  if (!skip && !conflicts.every(dupOnly)) return null;
+  if (conflicts.some((c) => c.code === "IMPORT_EXISTING_OVERLAP") && !param.SkipConflictCheck) return { ...param, SkipConflictCheck: true };
+  if (conflicts.every((c) => c.code === "OVER_RANGE_STANDARD" || c.code === "IMPORT_EXISTING_OVERLAP") && param.CheckValidateImport !== false)
+    return { ...param, CheckValidateImport: false };
+  return null;
 }
 
 const people = (list) => (Array.isArray(list) ? list : []).map((e) => ({
@@ -648,7 +674,8 @@ export function importConflicts(validateInfo) {
     const code = String(v?.Code ?? "");
     if (code === "IMPORT_EXISTING_OVERLAP") {
       const c = info.ExistingConflicts ?? {};
-      return { code, blocking: false, employees: people(c.EmployeeConflicts), more: Number(c.RemainingEmployeesCount) || 0 };
+      return { code, blocking: false, employees: people(c.EmployeeConflicts), more: Number(c.RemainingEmployeesCount) || 0,
+        duplicates: Number(c.DuplicateCount) || 0, overlaps: Number(c.OverlapCount) || 0 };
     }
     if (code === "IMPORT_MIN_REST_HOURS") {
       const c = info.MinRestHoursViolation ?? {};
