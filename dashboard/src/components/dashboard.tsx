@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import type { LabcenterUser } from "@/components/labcenter-gate";
-import { Activity, AlertTriangle, Banknote, Bot, Boxes, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Star, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
+import { Activity, AlertTriangle, Banknote, Bot, Boxes, Bug, CalendarClock, CalendarDays, CalendarRange, CarTaxiFront, ChevronDown, ClipboardList, Clock3, ClockAlert, Contact, Fuel, Gauge, HatGlasses, Hourglass, Images, Loader2, LogOut, MapPin, NotebookText, PartyPopper, Power, RefreshCw, Route, Search, Star, Settings, SquareParking, Tag, Truck, UserPlus, Wallet } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { RemovedCartrackClients } from "./removed-cartrack-clients";
 import { DataSourceIcon } from "./data-source-icon";
@@ -18,6 +18,7 @@ import type { StuckBatch } from "@/lib/batch-arrival";
 import { LeaveStatusPanel } from "./leave-status-panel";
 import { ConfigTodoPanel } from "./config-todo-panel";
 import { SheetAlarmBanner } from "./sheet-alarm-banner";
+import { IssueReporter } from "./issue-reporter";
 import { toast } from "sonner";
 import type { LogEntry, PickupWarning, FailedJob, ConfigDriver, SheetAlarm, UnfinishedConfigRow, CoverageGap, BranchRule } from "@/lib/types";
 import type { DeploymentBeat } from "@/lib/smart-log-kv";
@@ -29,7 +30,7 @@ import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { LabcenterMetadataReport } from "@/lib/master-sync";
 
 type Env = "prod" | "uat";
-type RightTab = "attention" | "live" | "batch" | "batchtrips" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "vip" | "newcustomer";
+type RightTab = "attention" | "live" | "batch" | "batchtrips" | "issues" | "config" | "schedule" | "distance" | "tat" | "idle" | "pay" | "overtime" | "gas" | "ridehail" | "parking" | "holidays" | "drivers" | "locations" | "shifts" | "ftplan" | "sunday" | "tpl" | "bots" | "vip" | "newcustomer";
 
 /** One tab's content: not mounted until first opened, then kept (hidden) while
  *  another tab is shown, so coming back is instant and fetches nothing again. None
@@ -48,6 +49,7 @@ function PanelLoading() {
 // Tabs other than "Cần xử lý" (the landing tab) download their code on first open,
 // so the first visit to the dashboard loads one tab's worth of script, not ~25.
 const BatchLookupPanel = dynamic(() => import("./batch-lookup-panel").then((m) => m.BatchLookupPanel), { loading: PanelLoading });
+const IssueReportsPanel = dynamic(() => import("./issue-reports-panel").then((m) => m.IssueReportsPanel), { loading: PanelLoading });
 const BatchTripsPanel = dynamic(() => import("./batch-trips-panel").then((m) => m.BatchTripsPanel), { loading: PanelLoading });
 const DistanceTab = dynamic(() => import("./distance-tab").then((m) => m.DistanceTab), { loading: PanelLoading });
 const TatTeamPanel = dynamic(() => import("./tat-team-panel").then((m) => m.TatTeamPanel), { loading: PanelLoading });
@@ -70,6 +72,17 @@ const PickupSetupPanel = dynamic(() => import("./pickup-setup-panel").then((m) =
 const ScheduleListPanel = dynamic(() => import("./schedule-list-panel").then((m) => m.ScheduleListPanel), { loading: PanelLoading });
 const LocationsPanel = dynamic(() => import("./locations-panel").then((m) => m.LocationsPanel), { loading: PanelLoading });
 const TplMappingsPanel = dynamic(() => import("./locations-panel").then((m) => m.TplMappingsPanel), { loading: PanelLoading });
+
+/** Where a right-click "Báo lỗi" was made, in the menu's own words. */
+const TAB_LABEL: Record<RightTab, string> = {
+  attention: "Cần xử lý",
+  live: "Tra cứu › Nhật ký", batch: "Tra cứu › VID / Batch", batchtrips: "Tra cứu › Batch → chuyến", issues: "Tra cứu › Báo lỗi",
+  config: "Master Setup › Config", schedule: "Master Setup › Lịch cố định", shifts: "Master Setup › Bảng ca", ftplan: "Master Setup › Lịch ca năm",
+  drivers: "Master Setup › Tài xế", sunday: "Master Setup › Lịch Chủ nhật", locations: "Master Setup › Địa điểm PSC", tpl: "Master Setup › 3PL Mapping",
+  bots: "Master Setup › Bot khách hàng", vip: "Master Setup › Khách VIP", newcustomer: "Master Setup › Tạo Mới KH",
+  distance: "Khoảng cách & Hiệu suất › Khoảng cách", tat: "Khoảng cách & Hiệu suất › Hiệu suất", idle: "Khoảng cách & Hiệu suất › Thời gian chết",
+  pay: "Lương › Lương PT", overtime: "Lương › Tăng ca", gas: "Lương › Phụ cấp xăng", ridehail: "Lương › Xe công nghệ", parking: "Lương › Gửi xe", holidays: "Lương › Ngày lễ",
+};
 
 /** 12px at ~1200px wide, 15px from ~1800px. */
 const FLUID_TEXT = "text-[clamp(12px,calc(0.5vw+6px),15px)]";
@@ -754,7 +767,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     leave.invalid.filter((r) => !r.recovered).length;
 
   const setupActive = ["config", "schedule", "shifts", "ftplan", "drivers", "sunday", "locations", "tpl", "bots", "vip", "newcustomer"].includes(rightTab);
-  const investigateActive = rightTab === "live" || rightTab === "batch" || rightTab === "batchtrips";
+  const investigateActive = rightTab === "live" || rightTab === "batch" || rightTab === "batchtrips" || rightTab === "issues";
   const operationsActive = rightTab === "distance" || rightTab === "tat" || rightTab === "idle";
   const payActive = rightTab === "pay" || rightTab === "overtime" || rightTab === "gas" || rightTab === "ridehail" || rightTab === "parking" || rightTab === "holidays";
 
@@ -800,6 +813,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
 
   return (
     <div className="flex flex-col min-h-screen lg:h-screen">
+      {/* Right-click anywhere → screenshot + drawing → "Báo lỗi" (Shift = browser menu). */}
+      <IssueReporter where={TAB_LABEL[rightTab]} />
 
       {/* Header — wraps to multiple rows on narrow screens */}
       <header className="bg-slate-900 text-white px-3 sm:px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-2 justify-between shrink-0">
@@ -953,6 +968,10 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
             <a href="/picture" target="_blank" rel="noopener" title="Chấm Đạt / Không đạt ảnh giao nhận của chuyến đã xong hôm nay" className={tabBtn(false)}>
               <Images aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Duyệt ảnh
             </a>
+            <button aria-pressed={rightTab === "issues"} onClick={() => setRightTab("issues")} className={tabBtn(rightTab === "issues")}
+              title="Báo lỗi đã gửi. Chuột phải ở bất kỳ đâu để báo lỗi mới (Shift + chuột phải = menu trình duyệt)">
+              <Bug aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Báo lỗi
+            </button>
           </nav>}
           {operationsActive && <nav aria-label="Khoảng cách và Hiệu suất" className="flex flex-wrap items-center gap-1 shrink-0">
             <button aria-pressed={rightTab === "distance"} onClick={() => setRightTab("distance")} className={tabBtn(rightTab === "distance")}><Route aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> Khoảng cách</button>
@@ -1101,6 +1120,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                 <div className="h-[72vh] lg:h-full">
                   <BatchLookupPanel />
                 </div>
+            </KeepTab>
+            <KeepTab id="issues" active={rightTab} visited={visitedTabs}>
+                <div className="h-[72vh] lg:h-full"><IssueReportsPanel /></div>
             </KeepTab>
             <KeepTab id="batchtrips" active={rightTab} visited={visitedTabs}>
                 <div className="h-[72vh] lg:h-full">

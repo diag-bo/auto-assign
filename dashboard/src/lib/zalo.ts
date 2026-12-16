@@ -61,3 +61,18 @@ export async function notifyAdminGroup(text: string, parseMode?: ZaloParseMode):
     console.error("[zalo] admin notify failed", e);
   }
 }
+
+/** One picture by its public link, with an optional caption. Zalo loads the picture
+ *  from the link on every view, so the link must stay up. */
+export async function sendZaloPhoto(botToken: string, chatId: string, photo: string, caption?: string): Promise<boolean> {
+  try {
+    const res = await fetch(`https://bot-api.zaloplatforms.com/bot${botToken}/sendPhoto`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, photo, ...(caption ? { caption } : {}) }),
+    });
+    // Zalo refuses with HTTP 200 and ok:false in the body.
+    return res.ok && (await res.json().catch(() => null))?.ok === true;
+  } catch {
+    return false;
+  }
+}
