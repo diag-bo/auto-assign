@@ -77,6 +77,8 @@ assert.equal(ride.book, false); assert.equal(ride.book === false && ride.reason,
 assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00", "transferred")], [tj(9, 4, "09:30", ["B006261208090000"])]).pending.length, 0);
 // Made before the last pickup but never scanned → assumed taken, no phantom trip.
 assert.equal(batchTripDecision(r6, [live("B006261208090000", "02:00")], [tj(9, 4, "09:30", [])]).book, false);
+// Made before the last pickup but TRANSFERRED after it → book.
+assert.equal(batchTripDecision(r6, [{ ...live("B006261208090000", "02:00"), transferred_at: `${D}T03:00:00.000Z` }], [tj(9, 4, "09:30", [])]).book, true);
 // Made after the last pickup → book the next trip.
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [tj(9, 4, "09:30", [])]).book, true);
 // Only created, not yet transferred → wait.
