@@ -230,7 +230,9 @@ export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs:
     // Only a TRANSFERRED batch books (user, 2026-12-16): the branch hands it over in Labcenter.
     .filter((b) => !!b.batch_code && (b.status === "transferred" || (!!b.transferred_at && b.status !== "created"))
       && b.status !== "cancelled" && b.status !== "completed" && !b.cancelled_at && !b.completed_at)
-    .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.created_at) ?? 0) > lastPickup)
+    // Judged by when it was TRANSFERRED (the trigger), not created: a batch made before a
+    // pickup but handed over after it still needs its own trip (B015261217114158, 17/12).
+    .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.transferred_at) ?? tsMs(b.created_at) ?? 0) > lastPickup)
     .map((b) => b.batch_code!);
   if (!pending.length) return { book: false, pending, reason: "none" };
   const open = own.find((j) => !isPickupDone(j));
