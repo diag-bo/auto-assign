@@ -26,6 +26,9 @@ import { vnDate, vnMinutesSinceMidnight, vnTimestamp } from "./time";
 /** Every PSC opens at 05:30; stop booking 10 min before it closes (as psc-closing does). */
 const OPEN_MIN = 5 * 60 + 30;
 const CLOSE_LEAD_MIN = 10;
+/** A PSC that still hands over batches after closing: book until this time instead
+ *  (user, 2026-12-17: D015's B015261217114158 was made at 18:41, past the 18:50 cutoff). */
+const BOOK_UNTIL: Record<string, string> = { D015: "19:30" };
 /** After a booking attempt on a route, let Cartrack index the trip before asking again. */
 const RETRY_MS = 5 * 60_000;
 
@@ -51,6 +54,8 @@ const lastTry = new Map<string, number>();
 export async function maybeBookBatchTrips(jobs: Job[], now = new Date()): Promise<void> {
   const minute = vnMinutesSinceMidnight(now);
   const pscs = [...BATCH_TRIP_PSCS].filter((code) => {
+    const until = BOOK_UNTIL[code];
+    if (until) { const [h, m] = until.split(":").map(Number); return minute >= OPEN_MIN && minute < h * 60 + m; }
     const close = PSC_CLOSING[code]?.close;
     const [h, m] = (close ?? "23:59").split(":").map(Number);
     return minute >= OPEN_MIN && minute < h * 60 + m - CLOSE_LEAD_MIN;
