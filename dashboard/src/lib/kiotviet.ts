@@ -1,6 +1,6 @@
 import { sharedRedis } from "./redis";
 import { vnDate, addDays } from "./time";
-import { addManyParts, type NewKiotDrug } from "./kiotviet-drug";
+import { addManyParts, type KiotCategory, type NewKiotDrug } from "./kiotviet-drug";
 
 // ── KiotViet sales stats (revenue + order count) ─────────────────────────────
 // Auth is the internal web session, obtained one of two ways:
@@ -387,6 +387,27 @@ export async function listProducts(): Promise<KiotProduct[]> {
   });
 }
 
+/** KiotViet's product groups (Nhóm hàng) — the list its own Hàng hóa page reads
+ *  (GET /api/categories, seen 2026-12-19). For creating a TPCN / TBYT in its group. */
+export async function listCategories(): Promise<KiotCategory[]> {
+  return withSession(async (token) => {
+    const res = await fetch(`${INTERNAL_API_URL}/api/categories?IncludeProductNumber=true`, { headers: kiotHeaders(token) });
+    await assertKiotOk(res);
+    const json = (await res.json()) as unknown;
+    const flat: KiotCategory[] = [];
+    const walk = (list: unknown) => {
+      if (!Array.isArray(list)) return;
+      for (const c of list as Record<string, unknown>[]) {
+        const id = Number(c?.Id ?? c?.id), name = String(c?.Name ?? c?.name ?? "").trim();
+        if (id > 0 && name) flat.push({ id, name });
+        walk(c?.Children ?? c?.children);   // sub-groups, if KiotViet nests them
+      }
+    };
+    walk(Array.isArray(json) ? json : (json as { Data?: unknown; data?: unknown })?.Data ?? (json as { data?: unknown })?.data);
+    return flat;
+  });
+}
+
 /** The retailer id inside the session JWT (kvrid), which the product form sends back. */
 function retailerIdOf(jwt: string): number {
   try {
@@ -429,7 +450,7 @@ export async function createDrugProduct(drug: NewKiotDrug): Promise<CreatedProdu
   }
   // KiotViet answers 200 and silently drops a drug block it does not accept (batch 1,
   // 14/12). The same list read shows whether the SĐK landed.
-  const warning = drug.regNo.trim() && !hit.regNo
+  const warning = (drug.kind ?? "drug") === "drug" && drug.regNo.trim() && !hit.regNo
     ? `KiotViet đã tạo ${hit.code} nhưng không lưu SĐK ${drug.regNo.trim()}: mở sản phẩm trong KiotViet, Chỉnh sửa, điền thông tin thuốc`
     : undefined;
   if (warning) console.warn("[kiotviet] drug block dropped", hit.code);

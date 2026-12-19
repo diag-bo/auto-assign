@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { kindOf, isDrug, sellPrice, displayName, batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -124,3 +124,32 @@ console.log("kê đơn from SĐK: ok");
   assert.equal(packAll({ ...emptyRow(), packaging: "Hộp 10 vỉ x 10 viên" }), "");
   console.log("old rows pick too: ok");
 }
+
+{ // TPCN / TBYT rows (user, 2026-12-19): typed price, no ingredient needed, Loại pasted
+  const vendors = [{ id: 1, code: "V001", name: "NCC" }];
+  const row = { ...emptyRow(), kind: "tbyt" as const, name: "Bông y tế", code: "BONGY-001", unit: "gói", packaging: "Túi 10 gói", per_box: "10", box_cost: "50000", vendor_id: 1 };
+  assert.deepEqual(rowProblems(row, vendors), ["giá bán 1 đv"]);
+  assert.deepEqual(rowProblems({ ...row, sell_price: "6500" }, vendors), []);
+  assert.deepEqual(rowProblems({ ...row, kind: "drug", sell_price: "6500" }, vendors), ["hoạt chất"]);   // a drug still needs it
+  assert.equal(sellPrice({ sell_price: "6500" }), 6500);
+  assert.equal(displayName(row), "Bông y tế");
+  assert.equal(displayName({ ...row, active: "cotton" }), "Bông y tế/COTTON");
+  assert.equal(isDrug(emptyRow()), true);
+  assert.equal(kindOf("TPCN"), "tpcn");
+  assert.equal(kindOf("Thực phẩm chức năng"), "tpcn");
+  assert.equal(kindOf("Vật tư y tế"), "tbyt");
+  assert.equal(kindOf("x"), "drug");
+  const pasted = setPasted(emptyRow(), "rx", "TBYT", vendors);
+  assert.equal(pasted.kind, "tbyt");
+  assert.equal(pasted.rx, false);
+  const back = setPasted(pasted, "rx", "x", vendors);
+  assert.equal(back.kind, "drug");
+  assert.equal(back.rx, true);
+  assert.equal(setPasted(emptyRow(), "sell_price", "12.000đ", vendors).sell_price, "12000");
+  // a draft saved before the column existed reads as a drug
+  assert.equal(normalizeRow({ name: "Old" }).kind, "drug");
+  // the ERP file takes it like any row
+  const csv = erpCsv([{ ...row, sell_price: "6500" }], vendors);
+  assert.match(csv, /ITEM_BONGY-001,Pharma,Pharma,BONGY-001,Bông y tế,gói,Túi 10 gói/);
+}
+console.log("tpcn / tbyt rows: ok");

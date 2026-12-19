@@ -14,8 +14,8 @@ import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import { normalizeRegNo } from "@/lib/pharmacy-decree163";
 import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
-  costExVat, costInclVat, emptyRow, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, setPasted,
-  type ImportRow, type Vendor, vendorLabel, VENDORS_CHANGED,
+  costExVat, costInclVat, emptyRow, isDrug, KIND_LABEL, normalizeRow, packAll, perBox, pickIntoRow, isBlank, parseClipboard, PASTE_COLUMNS, rowProblems, sellPrice, setPasted,
+  type ImportRow, type ItemKind, type Vendor, vendorLabel, VENDORS_CHANGED,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
 
@@ -65,7 +65,7 @@ type Sync = { state: "loading" | "local" | "saved" | "saving" | "error"; at?: st
 
 /** One header row (user, 2026-12-10): the old group words live on as an icon + hover hint on the first column of each group. */
 const COLS: { key: (typeof PASTE_COLUMNS)[number]; label: string; w: string; icon?: LucideIcon; hint?: string }[] = [
-  { key: "name", label: "Tên thuốc *", w: "min-w-52", icon: Pill, hint: "Gõ tên rồi chọn từ DAV, hoặc dán từ Excel vào ô này (cột theo thứ tự bảng)" },
+  { key: "name", label: "Tên thuốc / sản phẩm *", w: "min-w-52", icon: Pill, hint: "Thuốc: gõ tên rồi chọn từ DAV. TPCN / TBYT: gõ tên (đổi Loại ở cột Loại). Hoặc dán từ Excel vào ô này (cột theo thứ tự bảng)" },
   { key: "code", label: "Mã hàng *", w: "min-w-28" },
   { key: "active", label: "Hoạt chất, hàm lượng *", w: "min-w-64" },
   { key: "unit", label: "Đơn vị *", w: "min-w-20" },
@@ -73,8 +73,8 @@ const COLS: { key: (typeof PASTE_COLUMNS)[number]; label: string; w: string; ico
   { key: "per_box", label: "Số đv / hộp *", w: "min-w-16" },
   { key: "box_cost", label: "Giá mua 1 hộp gồm VAT *", w: "min-w-28", icon: ShoppingCart, hint: "Giá 1 hộp như nhà cung cấp báo, đã gồm VAT" },
   { key: "vat", label: "VAT % *", w: "min-w-16" },
-  { key: "reg_no", label: "SĐK", w: "min-w-28", icon: BadgeCheck },
-  { key: "rx", label: "Kê đơn", w: "min-w-14" },
+  { key: "reg_no", label: "SĐK / số công bố", w: "min-w-28", icon: BadgeCheck },
+  { key: "rx", label: "Loại", w: "min-w-32", hint: "Thuốc (kê đơn / không kê đơn): giá theo Nghị định 163. TPCN, TBYT: ngoài Nghị định 163 — tự gõ giá bán, tạo trên KiotViet là hàng hóa, không vào Danh mục thuốc" },
 ];
 
 export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { skuCodes: SkuCode[]; rxNames?: UnmappedName[]; seed?: RowSeed | null; onCreated?: () => void }) {
@@ -318,21 +318,23 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       for (const [n, i] of seq.entries()) {
         const r = list[i];
         setProgress(`Đang tạo trên KiotViet ${n + 1} / ${seq.length}: ${r.name}`);
-        const price = finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0;
+        const drugRow = isDrug(r);
+        // a TPCN / TBYT is outside Nghị định 163: its price is the one typed (user, 2026-12-19)
+        const price = drugRow ? finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0 : sellPrice(r);
         let done = "", error = "";
         try {
           const res = await getJson<{ product: { code: string; warning?: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
             code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: normalizeRegNo(r.reg_no) || r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
-            manufacturer: r.company, country: r.country, prescription: r.rx,
-            catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) },
+            manufacturer: r.company, country: r.country, prescription: drugRow && r.rx, kind: r.kind ?? "drug",
+            ...(drugRow ? { catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) } } : {}),
           }));
           done = res.product.code;
           if (res.product.warning) noReg.push(res.product.code);
-          tally(res.catalog);
+          if (drugRow) tally(res.catalog);
         } catch (e) {
           const body = (e as { body?: { code?: string; catalog?: Catalogued } }).body;
-          if ((e as { status?: number }).status === 409 && body?.code) { done = body.code; tally(body.catalog); }   // already in KiotViet: keep its code
+          if ((e as { status?: number }).status === 409 && body?.code) { done = body.code; if (drugRow) tally(body.catalog); }   // already in KiotViet: keep its code
           else error = e instanceof Error ? e.message : String(e);
         }
         list = list.map((x, j) => (j === i ? { ...x, code: done || x.code, _done: done || undefined, _error: error || undefined } : x));
@@ -344,7 +346,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       const out = await getJson<{ name: string; csv: string }>("/api/pharmacy/imports",
         post("/api/pharmacy/imports", { rows: order.map((i) => list[i]).filter((r) => !isBlank(r)).map(strip) }));
       download(out.name, out.csv);
-      toast.success(`Đã tạo ${seq.length} thuốc và tải ${out.name}`, {
+      toast.success(`Đã tạo ${seq.length} sản phẩm và tải ${out.name}`, {
         description: `Danh mục: ${cat.linked} sản phẩm đã gắn thuốc (${cat.added} thuốc mới), ${cat.names} tên kê đơn đã gắn${cat.missed ? ` · ${cat.missed} chưa gắn được, xem Cần gắn thuốc` : ""}`,
       });
       setRows(blankTable());
@@ -472,9 +474,11 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               const pending = packPending(packAll(r), r.packaging);
               const p = problems[i];
               const bg = r._done ? "bg-emerald-50" : r._error ? "bg-red-50" : "bg-white";
-              const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
+              const drugRow = isDrug(r);
+              const typedPrice = sellPrice(r);
+              const field = (k: "code" | "active" | "unit" | "packaging" | "per_box" | "box_cost" | "vat" | "reg_no" | "sell_price", extra: Partial<InputHTMLAttributes<HTMLInputElement>> = {}) => (
                 <input className={cell} value={r[k]} disabled={off} onPaste={paste(i, k)} aria-label={`${COLS.find((c) => c.key === k)?.label} dòng ${num}`}
-                  onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "box_cost" || k === "per_box" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
+                  onChange={(e) => edit(i, { [k]: k === "code" ? e.target.value.toUpperCase().replace(/\s+/g, "") : k === "box_cost" || k === "per_box" || k === "sell_price" ? e.target.value.replace(/[^\d]/g, "") : e.target.value } as Partial<Row>)}
                   {...extra} />
               );
               return (
@@ -495,13 +499,19 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                     </span>
                   </td>
                   <td className={`px-0.5 py-0.5 ${STICKY_NAME} ${bg}`}>
-                    <DrugNameBox compact className={cell} value={r.name} disabled={off} placeholder="Tên hoặc SĐK"
-                      onChange={(v) => edit(i, { name: v })} onPick={(it) => pick(i, it)} onPaste={paste(i, "name")} />
+                    {drugRow ? (
+                      <DrugNameBox compact className={cell} value={r.name} disabled={off} placeholder="Tên hoặc SĐK"
+                        onChange={(v) => edit(i, { name: v })} onPick={(it) => pick(i, it)} onPaste={paste(i, "name")} />
+                    ) : (
+                      <input className={cell} value={r.name} disabled={off} placeholder={`Tên ${r.kind === "tbyt" ? "thiết bị / vật tư" : "sản phẩm"}`}
+                        aria-label={`Tên sản phẩm dòng ${num}`} onPaste={paste(i, "name")} onChange={(e) => edit(i, { name: e.target.value })} />
+                    )}
                   </td>
                   <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
                   <td className="px-0.5 py-0.5">
                     {/* the whole text, wrapped: an ingredient list with its strengths runs long (user, 2026-12-10) */}
                     <textarea rows={1} className={`${cell.replace("h-8", "min-h-8")} block resize-none py-1.5 leading-snug [field-sizing:content]`} value={r.active} disabled={off}
+                      placeholder={drugRow ? undefined : "Thành phần (không bắt buộc)"}
                       onPaste={paste(i, "active")} aria-label={`Hoạt chất, hàm lượng dòng ${num}`}
                       title={r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined}
                       onChange={(e) => edit(i, { active: e.target.value.replace(/\n/g, " ") })} />
@@ -524,14 +534,26 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                     <RegBadge value={r.reg_no} rx={r.rx} />
                   </td>
                   <td className="px-0.5 py-0.5 text-center">
-                    <input type="checkbox" checked={r.rx} disabled={off} aria-label={`Kê đơn dòng ${num}`} onChange={(e) => edit(i, { rx: e.target.checked })} />
+                    <KindSelect kind={r.kind ?? "drug"} rx={r.rx} disabled={off} row={num} onChange={(kind, rx) => edit(i, { kind, rx })} />
                   </td>
                   <td className="px-0.5">
-                    <RxPicker names={rxNames} product={r.name} drug={drugOf(r)} value={r.rx_names} disabled={off} row={num}
-                      onChange={(v) => edit(i, { rx_names: v })} />
+                    {drugRow && (
+                      <RxPicker names={rxNames} product={r.name} drug={drugOf(r)} value={r.rx_names} disabled={off} row={num}
+                        onChange={(v) => edit(i, { rx_names: v })} />
+                    )}
                   </td>
                   <td className="px-1 text-right tabular-nums text-slate-600" title={unitCost > 0 ? `Gồm VAT: ${vnd(unitCost)} / ${r.unit || "đv"}` : undefined}>{unitCost > 0 ? vnd(costExVat(r)) : ""}</td>
-                  <td className="px-1 text-right font-semibold tabular-nums">{priced && price ? <TierCard markup={priced.markup} cost={unitCost}>{vnd(price)}</TierCard> : ""}</td>
+                  {drugRow ? (
+                    <td className="px-1 text-right font-semibold tabular-nums">{priced && price ? <TierCard markup={priced.markup} cost={unitCost}>{vnd(price)}</TierCard> : ""}</td>
+                  ) : (
+                    <td className="px-0.5 py-0.5">
+                      {/* outside Nghị định 163: the price is typed, VAT included (user, 2026-12-19) */}
+                      {field("sell_price", { inputMode: "numeric", placeholder: "Gõ giá bán", className: `${cell} text-right font-semibold tabular-nums`,
+                        value: r.sell_price ? Number(r.sell_price).toLocaleString("vi-VN") : "",
+                        title: unitCost > 0 && typedPrice > 0 ? `Giá mua gồm VAT ${vnd(unitCost)} / ${r.unit || "đv"} · lãi ${Math.round((typedPrice / unitCost - 1) * 1000) / 10}%` : "Giá bán 1 đơn vị, đã gồm VAT" })}
+                      {unitCost > 0 && typedPrice > 0 && typedPrice < unitCost && <span className="block text-right text-[11px] text-red-700">thấp hơn giá mua</span>}
+                    </td>
+                  )}
                   <td className="px-1">
                     {r._done ? <Status icon={CircleCheck} tone="text-emerald-800">Đã tạo {r._done}</Status>
                       : r._error ? <Status icon={CircleX} tone="text-red-800">{r._error}</Status>
@@ -656,12 +678,12 @@ function PastRows({ rows, vendors }: { rows: ImportRow[]; vendors: Vendor[] }) {
             return (
               <tr key={i} className="align-top">
                 <td className="px-1 tabular-nums text-slate-500">{i + 1}</td>
-                <td className="px-1 font-medium">{r.name}{r.unit ? <span className="font-normal text-slate-500"> · {r.unit}</span> : null}</td>
+                <td className="px-1 font-medium">{r.name}{r.unit ? <span className="font-normal text-slate-500"> · {r.unit}</span> : null}{!isDrug(r) && <span className="ml-1 rounded bg-violet-100 px-1 text-[11px] font-normal text-violet-900">{KIND_LABEL[r.kind]}</span>}</td>
                 <td className="px-1 font-mono">{r.code}</td>
                 <td className="px-1">{r.active}</td>
                 <td className="px-1">{r.packaging}{perBox(r) ? <span className="text-slate-500"> ({perBox(r)} đv)</span> : null}</td>
                 <td className="px-1 text-right tabular-nums">{box ? vnd(box) : ""}</td>
-                <td className="px-1 text-right tabular-nums">{priced ? <TierCard markup={priced.markup} cost={unit}>{vnd(priced.price)}</TierCard> : ""}</td>
+                <td className="px-1 text-right tabular-nums">{!isDrug(r) ? (sellPrice(r) ? vnd(sellPrice(r)) : "") : priced ? <TierCard markup={priced.markup} cost={unit}>{vnd(priced.price)}</TierCard> : ""}</td>
                 <td className="px-1">{vendorOf(r.vendor_id)}</td>
                 <td className="px-1">{r.reg_no}</td>
               </tr>
@@ -929,5 +951,20 @@ function SyncNote({ sync, when }: { sync: Sync; when: (iso: string) => string })
     <span className="inline-flex cursor-help items-center gap-1 text-xs text-slate-500" title="Mọi người mở trang này đều thấy cùng một bảng. Bảng tự cập nhật khi bạn quay lại cửa sổ này.">
       <Cloud aria-hidden="true" className="size-3.5" /> Bảng chung{sync.at ? ` · lưu ${when(sync.at)}${sync.by ? ` · ${sync.by}` : ""}` : ""}
     </span>
+  );
+}
+
+/** Column "Loại" (user, 2026-12-19): a drug, kê đơn or not, or a TPCN / TBYT that
+ *  Nghị định 163 does not cover. Replaces the old Kê đơn tick; pastes "x" as before. */
+function KindSelect({ kind, rx, disabled, row, onChange }: { kind: ItemKind; rx: boolean; disabled: boolean; row: number; onChange: (kind: ItemKind, rx: boolean) => void }) {
+  const value = kind === "drug" ? (rx ? "rx" : "otc") : kind;
+  return (
+    <select className={`${cell} ${kind === "drug" ? "" : "border-violet-300 bg-violet-50 text-violet-900"}`} value={value} disabled={disabled} aria-label={`Loại dòng ${row}`}
+      onChange={(e) => { const v = e.target.value; onChange(v === "tpcn" || v === "tbyt" ? v : "drug", v === "rx"); }}>
+      <option value="rx">Thuốc · kê đơn</option>
+      <option value="otc">Thuốc · không kê đơn</option>
+      <option value="tpcn">TPCN</option>
+      <option value="tbyt">TBYT</option>
+    </select>
   );
 }
