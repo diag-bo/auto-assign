@@ -1,3 +1,4 @@
+import { visiblePlanCheck } from "@/lib/ft-plan-alerts";
 import { NextRequest, NextResponse } from "next/server";
 import { sbSelectAll, sbUpsert } from "@/lib/supabase-rest";
 import { sharedRedis } from "@/lib/redis";
@@ -20,14 +21,14 @@ export async function GET() {
       "master_sync_issues", "select=client_code,customer_id,name,kind,detail,created_at", "client_code.asc,customer_id.asc,id.asc"),
     sbSelectAll<Finding>("master_sync_issue_ignores", "select=customer_id,kind,detail", "customer_id.asc,kind.asc,detail.asc"),
     // Lịch ca năm vs MISA, saved by the last MISA sync. One row; a failed read hides it.
-    sbSelectAll<{ checked_at: string; range_from: string; range_to: string; findings: unknown[] }>(
+    sbSelectAll<{ checked_at: string; range_from: string; range_to: string; findings: { employee_code: string }[] }>(
       "ft_plan_check", "select=checked_at,range_from,range_to,findings", "id.asc").catch(() => []),
   ]);
   // An ignored finding stays hidden every morning until its wording changes.
   const ignored = new Set(ignores.map(key));
   const rows = all.filter((r) => !ignored.has(key(r)));
   return NextResponse.json({ sync_failure: morningRunFailure(await run), issues: rows, checked_at: all.reduce((a, r) => (r.created_at > a ? r.created_at : a), "") || null,
-    shift_check: shiftCheck[0] ?? null });
+    shift_check: visiblePlanCheck(shiftCheck[0]) });
 }
 
 // "Bỏ qua" on one finding.

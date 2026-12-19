@@ -1,3 +1,4 @@
+import { visiblePlanCheck } from "@/lib/ft-plan-alerts";
 /**
  * Lịch ca năm (Master Setup): full-time drivers' planned weekly shifts.
  *
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     const live = req.nextUrl.searchParams.get("compare") === "1" ? await comparePlanWithMisa(adminName(req) || "dashboard") : null;
     const [rawPlans, drivers, holidays, check] = await Promise.all([
       loadPlans(), shiftDrivers(), loadHolidays(true),
-      live ? Promise.resolve([]) : sbSelect<{ checked_at: string; range_from: string; range_to: string; findings: unknown[] }>("ft_plan_check", "select=checked_at,range_from,range_to,findings&id=eq.1"),
+      live ? Promise.resolve([]) : sbSelect<{ checked_at: string; range_from: string; range_to: string; findings: { employee_code: string }[] }>("ft_plan_check", "select=checked_at,range_from,range_to,findings&id=eq.1"),
     ]);
     const plans = await rekeyPlans(rawPlans, drivers);
     return NextResponse.json({
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
       drivers: drivers.filter((d) => d.active && employmentOf(d.name) === "full-time")
         .map((d) => ({ driver_id: d.driver_id, employee_code: d.employee_code, name: d.name })),
       holidays: holidays.map((h) => ({ date: h.holiday_date, name: h.name })),
-      check: live ? { checked_at: new Date().toISOString(), range_from: live.from, range_to: live.to, findings: live.findings } : check[0] ?? null,
+      check: live ? { checked_at: new Date().toISOString(), range_from: live.from, range_to: live.to, findings: live.findings } : visiblePlanCheck(check[0]),
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });

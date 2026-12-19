@@ -55,6 +55,8 @@ assert.equal(misaExportRows([a1], "2027-03-01", "2027-03-31", hol).rows.length, 
 const m = (code: string, date: string, type: MisaDay["day_type"], s: string | null = null, e: string | null = null): MisaDay =>
   ({ employee_code: code, full_name: code, shift_date: date, slot: 1, day_type: type, start_time: s && `${s}:00`, end_time: e && `${e}:00` });
 const misa = [
+  m("DC102229", "2027-01-04", "working"), // admins without annual plans
+  m("DC101911", "2027-01-04", "working"),
   m("DC1", "2027-01-04", "working", "06:00", "15:00"), // match
   m("DC1", "2027-01-05", "working", "07:00", "15:00"), // hours
   m("DC1", "2027-01-06", "off"),                       // missing
@@ -63,7 +65,7 @@ const misa = [
   m("DC9", "2027-01-04", "working", "06:00", "15:00"), // FT driver not in plan
   m("DC8", "2027-01-04", "working", "06:00", "15:00"), // not an FT driver → ignored
 ];
-const f = comparePlan([a1, plan("DC2", monSat("06:00", "15:00"), "2026-12-01", null, 5)], misa, hol, "2027-01-01", "2027-01-06", new Set(["DC1", "DC2", "DC9"]));
+const f = comparePlan([a1, plan("DC2", monSat("06:00", "15:00"), "2026-12-01", null, 5)], misa, hol, "2027-01-01", "2027-01-06", new Set(["DC1", "DC2", "DC9", "DC102229", "DC101911"]));
 const kinds = f.map((x) => `${x.employee_code}:${x.kind}:${x.date ?? ""}`).sort();
 assert.deepEqual(kinds, [
   "DC1:extra:2027-01-03", "DC1:hours:2027-01-05", "DC1:missing:2027-01-06",

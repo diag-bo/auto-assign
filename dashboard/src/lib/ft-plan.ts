@@ -1,3 +1,4 @@
+import { showPlanAlert } from "./ft-plan-alerts";
 /**
  * Lịch ca năm — the full-time drivers' planned weekly shift (Supabase
  * `ft_shift_plans`). Pure rules only, shared by the API, the screen and
@@ -248,7 +249,7 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
   }
   for (const [code, name] of misaPeople)
     if (!byPerson.has(code) && ftCodes.has(code)) out.push({ employee_code: code, full_name: name, kind: "not_in_plan", date: null, plan: "", misa: "" });
-  return out.sort((a, b) => a.full_name.localeCompare(b.full_name, "vi") || (a.date ?? "").localeCompare(b.date ?? ""));
+  return out.filter(showPlanAlert).sort((a, b) => a.full_name.localeCompare(b.full_name, "vi") || (a.date ?? "").localeCompare(b.date ?? ""));
 }
 
 export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
