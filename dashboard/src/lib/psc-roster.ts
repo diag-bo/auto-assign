@@ -118,6 +118,9 @@ export interface RosterInputs {
   nowMin: number;
   /** Drop an id that is not a real driver (isValidDriverId). */
   validId?: (id: string) => boolean;
+  /** A day not yet started (tomorrow): no clock — every account counts as on duty and
+   *  every leave as in force, so the state says "works / off covered / off uncovered". */
+  wholeDay?: boolean;
 }
 
 export function pscRoster(inp: RosterInputs): RosterPerson[] {
@@ -168,7 +171,7 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
           name: proxyKind(s.name, s.id) === "3pl" ? "Grab / 3PL" : driverDisplayName(s.name) || s.name,
           window: subWindow(s.from, s.to),
         })),
-      now: e.loai_nghi === "Nghỉ việc" || !w || inBlock(w, inp.nowMin),
+      now: inp.wholeDay || e.loai_nghi === "Nghỉ việc" || !w || inBlock(w, inp.nowMin),
     });
   }
 
@@ -182,7 +185,7 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
       runs: a.runs,
       clients: a.clients.size,
       leave: (leaveOf.get(id) ?? []).sort((x, y) => (x.window ?? "").localeCompare(y.window ?? "")),
-      onShiftNow: [...a.fixed, ...a.smart].some((b) => inBlock(b, inp.nowMin)),
+      onShiftNow: !!inp.wholeDay || [...a.fixed, ...a.smart].some((b) => inBlock(b, inp.nowMin)),
     };
   });
   const nameOf = (x: RosterAccount) => driverDisplayName(acc.get(x.driver_id)!.label) || "(chưa rõ tên)";

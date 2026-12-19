@@ -114,3 +114,14 @@ console.log("psc-roster: ok");
   assert.deepEqual(an.leave[0].subs.map((s) => s.name), ["Phạm Dũng", "Lê Cường"]);
   console.log("psc-roster summary: ok");
 }
+
+// 5. Tomorrow (whole day): no clock. Everyone counts as working; any leave that day is in force.
+{
+  const people = pscRoster({ ...base, date: "2026-12-19", nowMin: 0, wholeDay: true, leave: [
+    leave({ driver_id: U(3), loai_nghi: "Nghỉ nửa buổi", gio_bat_dau: "13:00", gio_ket_thuc: "17:00" }),
+  ] });
+  assert.equal(people.find((p) => p.name === "Lê Cường")!.state, "on"); // pool-only, still listed as working
+  assert.equal(people.find((p) => p.name === "Trần Bình")!.state, "away");
+  assert.equal(people.find((p) => p.name === "Trần Bình")!.leave[0].now, true);
+  console.log("psc-roster tomorrow: ok");
+}
