@@ -153,7 +153,7 @@ async function sessionIsAlive(page, range) {
 async function login(page, context, { username, password, totpSecret, generateTotp }) {
   await landOnOrigin(page);
 
-  const user = page.getByPlaceholder("Số điện thoại/email");
+  const user = page.locator('input[name="username"]:visible, input[placeholder="Số điện thoại/email"]:visible');
   try {
     await user.waitFor({ timeout: 30_000 });
   } catch {
@@ -167,15 +167,24 @@ async function login(page, context, { username, password, totpSecret, generateTo
   }
 
   log("filling credentials...");
+  if (new URL(page.url()).origin !== ORIGIN) throw new Error("Unexpected MISA login origin");
   await user.fill(username);
-  await page.getByPlaceholder("Mật khẩu").fill(password);
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  const pass = page.locator('input[type="password"]:visible');
+  // The new form asks for the account first. Older forms show both fields.
+  if (!(await pass.isVisible())) {
+    await page.getByRole("button", { name: /^(Tiếp tục|Continue)$/i }).click();
+    await pass.waitFor({ timeout: 30_000 });
+  }
+  if (new URL(page.url()).origin !== ORIGIN) throw new Error("Unexpected MISA password origin");
+  await pass.fill(password);
+  await page.getByRole("button", { name: /^(Đăng nhập|Log in|Sign in)$/i }).click();
 
   // Three possible outcomes: the OTP prompt, a credential error, or straight
   // through (when MISA still remembers this device from a previous run).
   await page.waitForFunction(
     (errText) =>
       !!document.querySelector('input[name="otp"]') ||
+      document.querySelectorAll('input[type="text"][maxlength="1"]').length === 6 ||
       // No body for a moment while MISA navigates away from the form; reading it
       // then threw and lost the login (2026-12-01).
       (document.body?.innerText || "").includes(errText) ||
@@ -191,17 +200,21 @@ async function login(page, context, { username, password, totpSecret, generateTo
       throw new Error("MISA rejected credentials — wrong username or password");
     }
 
-    const otpField = page.locator('input[name="otp"]');
+    const digits = page.locator('input[type="text"][maxlength="1"]:visible');
+    const split = (await digits.count()) === 6;
+    const otpField = split ? digits.first() : page.locator('input[name="otp"]');
     await otpField.waitFor({ timeout: 15_000 });
+    if (new URL(page.url()).origin !== ORIGIN) throw new Error("Unexpected MISA OTP origin");
     const otp = generateTotp();
     log("entering TOTP...");
-    await otpField.fill(otp);
+    if (split) await otpField.pressSequentially(otp);
+    else await otpField.fill(otp);
 
     // "Không hỏi lại trên thiết bị này" — remember device to cut future prompts.
     const remember = page.locator('input[name="remember"]');
     if (await remember.count()) await remember.check().catch(() => {});
 
-    const cont = page.getByRole("button", { name: "Tiếp tục" });
+    const cont = page.getByRole("button", { name: /^(Tiếp tục|Xác thực|Verify|Continue)$/i });
     if (await cont.count().catch(() => 0)) {
       await cont.click().catch(() => otpField.press("Enter"));
     } else {
@@ -213,7 +226,7 @@ async function login(page, context, { username, password, totpSecret, generateTo
       .catch(() => {});
     await page.waitForTimeout(3000);
   }
-  log(`post-login URL: ${page.url()}`);
+  log("login flow completed");
 }
 
 /**
