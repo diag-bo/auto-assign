@@ -101,3 +101,16 @@ const base = { rules, names, pscId: PSC, pscCode: "D006", pscOf, date: "2026-12-
 }
 
 console.log("psc-roster: ok");
+
+// 4. The person summary: hours merged across FT + PT, the same leave once, subs joined.
+{
+  const people = pscRoster({ ...base, nowMin: 600, leave: [
+    leave({ driver_id: U(1), subs: [{ id: U(6), name: names.get(U(6))!, from: null, to: null }] }),
+    leave({ driver_id: U(2), subs: [{ id: U(4), name: names.get(U(4))!, from: "18:00", to: "20:00" }] }),
+  ] });
+  const an = people.find((p) => p.name === "Nguyễn Văn An")!;
+  assert.deepEqual(an.hours, ["07:00–20:00"]);
+  assert.equal(an.leave.length, 1);
+  assert.deepEqual(an.leave[0].subs.map((s) => s.name), ["Phạm Dũng", "Lê Cường"]);
+  console.log("psc-roster summary: ok");
+}

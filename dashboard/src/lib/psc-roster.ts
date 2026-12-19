@@ -19,7 +19,7 @@
 import type { Mapping } from "./types";
 import type { LeaveEntry } from "./leave-config";
 import { leaveEntriesOnDate } from "./leave-config";
-import { dutySegments, type DutySegment } from "./driver-duty";
+import { dutySegments, formatBlocks, type DutySegment } from "./driver-duty";
 import { driverDisplayName, staffCode } from "./display-names";
 import { employmentOf } from "./driver-label";
 import { proxyKind } from "./proxy-drivers";
@@ -61,6 +61,10 @@ export type PersonState = "on" | "off_shift" | "away_covered" | "away" | "resign
 export interface RosterPerson {
   key: string;
   name: string;
+  /** The person's hours here, both accounts merged: "07:00–20:00". */
+  hours: string[];
+  /** The person's leave today, both accounts merged (same window once, subs joined). */
+  leave: RosterLeave[];
   /** FT first. */
   accounts: RosterAccount[];
   state: PersonState;
@@ -195,9 +199,12 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
     const groups = pair ? [xs] : xs.map((x) => [x]);
     for (const g of groups) {
       const sorted = [...g].sort((a, b) => (a.employment === "FT" ? 0 : 1) - (b.employment === "FT" ? 0 : 1));
+      const blocks = sorted.flatMap((x) => [...acc.get(x.driver_id)!.fixed, ...acc.get(x.driver_id)!.smart]);
       people.push({
         key: pair ? k : `${k}|${g[0].driver_id}`,
         name: nameOf(sorted[0]),
+        hours: formatBlocks(blocks),
+        leave: mergeLeave(sorted.flatMap((x) => x.leave)),
         accounts: sorted,
         state: stateOf(sorted),
       });
@@ -208,6 +215,19 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
   const firstMin = (p: RosterPerson) => Math.min(...p.accounts.flatMap((x) => x.segments.map((s) => parseWindow(s.text)?.[0] ?? 0)));
   return people.sort((a, b) =>
     rank[a.state] - rank[b.state] || firstMin(a) - firstMin(b) || a.name.localeCompare(b.name, "vi"));
+}
+
+/** One entry per kind + window; the subs of duplicates joined by name. */
+function mergeLeave(ls: RosterLeave[]): RosterLeave[] {
+  const out = new Map<string, RosterLeave>();
+  for (const l of ls) {
+    const k = `${l.kind}|${l.window ?? ""}`;
+    const m = out.get(k);
+    if (!m) { out.set(k, { ...l, subs: [...l.subs] }); continue; }
+    m.now ||= l.now;
+    for (const s of l.subs) if (!m.subs.some((x) => x.name === s.name)) m.subs.push(s);
+  }
+  return [...out.values()];
 }
 
 /**
