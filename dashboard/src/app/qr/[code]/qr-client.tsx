@@ -23,6 +23,7 @@ import { WAIT_STOP_MINS, type DriverLast, type PscWait } from "@/lib/psc-wait";
 import { retirePending, type PendingReq } from "@/lib/pending-cards";
 import { DeliveryBooking } from "./delivery-booking";
 import { ExpectedResults } from "./expected-results";
+import { PscDrivers } from "./psc-drivers";
 
 interface Stop {
   stop_id: number;
@@ -1815,6 +1816,9 @@ export default function QrPage() {
         {!route.no_request && /\bD001$/.test(route.dropoff_location) && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5"><D001Receivers /></div>
         )}
+
+        {/* Who the config gives this branch today, who is off and who covers them. */}
+        {!isLab && isToday && <PscDrivers pickup={route.pickup} />}
 
         <DeliveryBooking pickup={route.pickup} date={date} />
         {/* D001 is where AO prints them; its own list is AO's page. */}
