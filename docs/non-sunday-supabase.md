@@ -1,5 +1,7 @@
 # Non-Sunday operational source cutover
 
+> Historical migration notes. Current operational reads also include Sunday rules and the Sunday area roster in Supabase. See [data ownership](handbook/architecture.md#data-ownership) and [MISA workflows](../misa-fetcher/README.md). Check the current migrations before using any historical import steps.
+
 Sunday configuration and its weekly roster remain in Google Sheet. Its Driver and
 Location directories are retained only as aliases for Sunday formulas. Weekday
 rules, leave, fixed schedules, driver shifts/PT patterns, 3PL entries, deleted-leave

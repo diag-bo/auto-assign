@@ -1,152 +1,42 @@
-# AGENTS.md
+# Shared instructions for Fleet Auto-Assign
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file applies across the repository. Use [README.md](README.md) for the layout and [the handbook](docs/handbook/features.md) to find a feature by English or Vietnamese name. No particular assistant, plugin or MCP server is required.
 
-## Project Overview
+## Required reading before work
 
-This is a **Fleet Auto-Assign** service for Cartrack (a Telematics fleet management platform). It automatically assigns unassigned delivery jobs to drivers based on customer–driver mappings stored in a Google Sheet.
+Every new or resumed agent must first run `node scripts/agent-start.mjs` from the root and read its output. It prints this file, [README.md](README.md) and [the feature guide](docs/handbook/features.md). If output is truncated, read the files directly. Read the relevant [architecture](docs/handbook/architecture.md), [operations](docs/handbook/operations.md) and any task handoff before editing or running other project commands.
 
-The active codebase is `dashboard/` — a Next.js 15 (React 19, TypeScript) web app deployed to **Vercel**.
+**Before the first edit**, tell the user the branch, short commit, guide version printed by the command, and one rule relevant to this task. If the command is unavailable, read the three files directly, state the limitation and never guess the version. Verify the checkout if a required file is missing. Repeat the check after switching worktrees or receiving a handoff.
 
-## Dashboard Commands
+1. Check `git status --short --branch`, `git log -1 --oneline` and `git worktree list`. Preserve existing edits and work in the intended checkout. A local branch, a release worktree and the deployed revision can differ.
+2. From the root run `node scripts/repo-map.mjs --find <term>`, for example `--find cham-cong`. See the [catalog](docs/handbook/catalog.md) for exact page, route, library, migration and test paths. Verify behavior from the current handler, callers and tests. Earlier notes contain retired Sheet and browser-polling flows.
+3. Trace the change through UI → API → library → storage or external service. Check [architecture](docs/handbook/architecture.md) for dispatch, jobs and caches, [operations](docs/handbook/operations.md) for setup and deployment, and [PRODUCT.md](PRODUCT.md) for UI work.
 
-All commands run from `dashboard/`:
+## Where to edit
 
-```bash
-npm run dev     # Start dev server (http://localhost:3000)
-npm run build   # Production build
-npm run lint    # ESLint
-```
+- `dashboard/` is the Next.js App Router application (React, TypeScript). `@/` maps to `dashboard/src/`. Pages and handlers live in `app/`, shared UI in `components/` and business logic in `lib/`. `auto_assign_source_code/` contains older copies.
+- `misa-fetcher/` has a separate npm package and a shared browser runner imported by the dashboard. Check both consumers when changing it.
+- `supabase/migrations/` and `supabase/pharmacy/migrations/` target different databases. Check schema changes against the correct project. Keep service credentials server-side.
+- For new dashboard-only routes update the literal matcher in [proxy.ts](dashboard/src/proxy.ts) and [admin-gate.test.mts](dashboard/scripts/admin-gate.test.mts). Review separate driver, sales, webhook and cron guards in the handlers.
 
-## Pre-push Checklist
+## Rules to preserve
 
-Always run `npm run build` from `dashboard/` before pushing. Vercel runs the same build — if it fails locally it will fail in production. Common mistake: removing a field from an object/type without grepping for all usages of that field in the same file (TypeScript will catch this at build time, not in the editor).
+- All business dates use `Asia/Ho_Chi_Minh`. Use [time.ts](dashboard/src/lib/time.ts). Treat timezone-free Cartrack timestamps as Vietnam time.
+- For open jobs, trust `delivery_driver_id` over inconsistent statuses 2 and 4. Fetch the scheduled day using `scheduled_delivery_ts`. Filtering by creation date loses parked and planned jobs.
+- [The engine](dashboard/src/lib/assign.ts) runs server-side via `assign/cron` and the first cycle on arm. Preserve locks, holds and idempotency. Direct `POST /api/assign` can change real jobs. Some GETs also write. Localhost and `env=uat` do not guarantee integration isolation.
+- Configuration comes from Supabase master rules with process and Redis caches. Preserve ID/revision checks, cache invalidation, Sunday area resolution and leave suppressions. PSC routes and hours live in `psc-routes-data.ts`. Third-party choices come from `master_tpl_entries`.
+- Preserve PSC tỉnh and other duplicate exemptions. Check `isDuplicateExemptJob` and the separate creation guards. Keep `PSC_TINH_LABEL` in `psc-config.ts`. Fleetweb rejection and optimization require `CARTRACK_WEB_PASS`.
+- Recurring failures go in `failedJobs` via `setCycleSnapshot` and `LOG_DROP_PATTERNS` in `smart-log-kv.ts`. Keep one-off action errors in the rolling log.
+- Use mocks for routine checks. Keep secrets, raw API responses, personal records and local browser state out of diffs and handoffs. Run live assignments, imports, notifications, migrations and releases only within the requested scope.
 
-No test suite exists currently.
+## Checks and handoff
 
-## Environment Variables
+Run dashboard commands from `dashboard/`. Use `npm ci` for a clean install, `npm run dev` for local development and `npm run lint` for ESLint. Run relevant focused tests under `dashboard/scripts/` or `misa-fetcher/scripts/` per their headers. See [test examples](docs/handbook/operations.md#tests). There is no combined test command.
 
-Copy `dashboard/.env.example` to `dashboard/.env.local`:
+**Always run `npm run build` from `dashboard/` before pushing.** A push to `master` deploys via GitHub → Vercel. Never run `npx vercel --prod` directly or combine a normal push with `deploy.sh`. Check the [release notes](docs/handbook/operations.md#release-and-automation) before considering any fallback.
 
-```
-CARTRACK_AUTH=Basic ...           # Required: Cartrack REST API auth header
-CARTRACK_COOKIE=CTSID=...        # Optional: session cookie for REST calls
-CARTRACK_AUTH_UAT=Basic ...      # UAT environment equivalent
-CARTRACK_COOKIE_UAT=...
-CARTRACK_WEB_PASS=               # Required for JSON-RPC (route optimise, duplicate rejection)
-CARTRACK_REJECT_PROXY_DRIVER_ID= # Driver UUID used to proxy-assign then reject duplicate jobs
-GOONG_API_KEY=                   # Road distance API (goong.io); falls back to haversine if absent
-ROUTE_OPTIMIZE_PILOT=            # Comma-separated driver UUIDs for route optimisation pilot
-LABCENTER_EMAIL=                 # Labcenter API login (used by /api/customers POST to sync pick/drop locations)
-LABCENTER_PASSWORD=              # Labcenter API password
-LABCENTER_RECEPTIONIST_EMAIL=    # Separate receptionist account for /api/labcenter/client (client search in sales form)
-LABCENTER_RECEPTIONIST_PASSWORD= # Password for receptionist account
-```
+## Documentation before handoff
 
-## Architecture
-
-### Data Flow
-
-1. **Config** is loaded on each assign cycle from a public Google Sheet (CSV export) via `src/lib/config.ts`. It maps `customer_id → driver_id` with optional shift windows and Zalo notification tokens.
-
-2. **Dashboard UI** (`src/components/dashboard.tsx`) polls `POST /api/assign` every 3 minutes when running (hardcoded `180_000` ms in `dashboard.tsx`). It calls `POST /api/assign`, which handles all jobs (smart + fixed) in one cycle.
-
-3. **Assign cycle** (`src/lib/assign.ts → autoAssignCycle`):
-   - Fetches unassigned jobs (status 2) from Cartrack REST API
-   - Filters to jobs created within `job_max_age_minutes` (default 60)
-   - Skips jobs with stop notes
-   - Runs duplicate-detection: if an active route with the same pickup→dropoff pair exists today, proxy-assigns then JSONRPC-rejects the duplicate
-   - For each job, chooses path:
-     - **Smart path** (`smart_driver_id` populated): ranks candidates by GPS/start-location proximity using haversine + optional Goong road distance; assigns closest driver
-     - **Fixed path** (`driver_id` populated): looks up shift schedule; assigns single on-duty driver or logs clash/no-driver
-
-4. **Cartrack APIs** (`src/lib/cartrack.ts`):
-   - REST: `https://fleetapi-vn.cartrack.com/rest/delivery` — jobs, drivers, assignment, customers creation
-   - JSONRPC: `https://fleetweb-vn.cartrack.com/jsonrpc/index.php` — route optimisation, job rejection
-
-5. **PSC Routes** (`src/lib/psc-config.ts`): separate Google Sheet for PSC sample-transport jobs (provincial routes). Has a 5-minute in-memory cache; invalidated by the dashboard Refresh button.
-
-### API Routes
-
-| Route | Purpose |
-|---|---|
-| `POST /api/assign` | Main assign cycle; `?env=prod\|uat`, `?skipSmart=1` |
-| `GET /api/config` | Returns mapping/PSC route counts from sheets |
-| `GET /api/drivers` | Proxy to Cartrack drivers list |
-| `POST /api/psc-assign` | PSC sample-transport job creation (creates unassigned job; auto-assign picks it up) |
-| `GET /api/psc-routes` | Load PSC routes from sheet (pickup→dropoff pairs with GPS coords) |
-| `GET /api/psc-tinh` | Provincial PSC route lookup; `?psc=D021` for 3PL options, `?psc=D021&mode=orders` for today's orders; `DELETE` cancels a job |
-| `POST /api/smart-assign` | Smart-assign dry-run — returns ranked driver suggestions without assigning |
-| `GET /api/audit` | List locations for weekly audit job creation; `POST` creates the audit job and assigns it |
-| `GET /api/cham-cong` | Attendance (chấm công) — lists today's check-in/out jobs for a driver (`?driver_id=`); `POST` creates a check-in or check-out job |
-| `POST /api/distance-checking` | Batch Goong road-distance queries (`{ rows: DistanceRow[] }`); sequential with 1s gaps |
-| `GET /api/location-jobs` | Fetch all jobs for a date+status (`?date=YYYY-MM-DD&status=4`), paginating to exhaustion |
-| `GET /api/customers` | Check for duplicate customer name in Cartrack; `POST` creates a new customer and syncs pick/drop location to Labcenter |
-| `POST /api/geo/resolve` | Geocode/reverse-geocode via Goong |
-| `POST /api/sales/create-trip` | Creates a B2B sample-transport job (`🛵 Vận chuyển mẫu B2B`) and assigns it |
-| `POST /api/sales/reject-job` | Rejects a sales job by reference number via JSON-RPC (guards against started jobs) |
-| `GET /api/sales/job-status` | Looks up a single job's `job_status_id` by `?ref=reference_number`; used by the cancel tab to show live status |
-| `GET /api/sales/search-trips` | Searches today's B2B trips by `?ma_kh=` (matches reference_number suffix); returns status 2+4 jobs only |
-
-### Shared Libraries
-
-| Module | Exports |
-|---|---|
-| `src/lib/cartrack.ts` | `BASE_URL`, `JSONRPC_URL`, `getHeaders`, all Cartrack REST/JSONRPC wrappers |
-| `src/lib/distance.ts` | `haversineKm`, `goongDistanceKm` (1→1), `goongMatrix` (1→N batch), `goongMatrixMultiOrigin` (N→1, one request — undocumented-but-verified Goong behavior, shape-checked with null-fill fallback) |
-| `src/lib/distance-cache.ts` | `roadDistancesToPoint` (N→1), `roadDistancesFromPoint` (1→N) — resolve pairs cheapest-first: self-pair = 0 km free, then a non-expiring Redis cache (`dist:v1:` keys **truncated to 5 dp** — read, don't round, mirrors Excel `TRUNC`; value `{distance_km, eta_mins, from, to}` keeps the exact coords), then ONE matrix call for misses (write-behind; nulls never cached). Each result carries `source: "self"\|"cache"\|"api"`. `exportCachedDistances()` dumps all pairs (read-only SCAN+MGET) for download |
-| `src/lib/job-filters.ts` | `JOB_STATUS`, `STOP_STATUS` maps; `isActiveStop`, `isCompletedOrRejectedStop`, `isStopStarted` |
-| `src/lib/smart-rank.ts` | `RefStop`, `RefLabel`, `GPS_FRESH_MS`, `selectReferenceStop`, `computeStopStats`, `rankingComparator` |
-| `src/lib/time.ts` | `vnDate`, `vnTimestamp`, `vnHoursMinutes`, `vnMinutesSinceMidnight`, `vnDayWindow`, `parseVnTimestamp` |
-
-### Key Types (`src/lib/types.ts`)
-
-- `Mapping` — customer→driver config row from Google Sheet (includes `smart_driver_id[]`, shift times, Zalo tokens, `alt_drop_off_id`)
-- `Job` / `Stop` — Cartrack delivery job with stops (stop_type_id 1=pickup, 2=dropoff, 3=delivery)
-- `Driver` — Cartrack driver with GPS coords and status
-- `LogEntry` — `{ ts, level: "OK"|"INFO"|"WARN"|"ERROR", msg }`
-
-### Timezone
-
-All business logic uses `Asia/Ho_Chi_Minh` (UTC+7). Cartrack timestamps arrive without timezone suffix and are treated as UTC+7.
-
-## Known Footguns
-
-These are the things most likely to burn a future agent working on this codebase.
-
-1. **`job_status_id` and assignment can disagree — trust `delivery_driver_id`.** Cartrack can return status `4 (Assigned)` with `delivery_driver_id` null; it can also return status `2` with a `delivery_driver_id` already set (e.g. after a *manual* assignment the list lags at status 2). So a job is assigned iff `delivery_driver_id` is set, regardless of status — the cycle's status-2/4 partition checks this, otherwise a manually-assigned job gets re-flagged (NO MAPPING, etc.) every cycle.
-
-2. **Fetch jobs by `scheduled_delivery_ts`, not `create_ts`.** The cycle fetches today's jobs with `getJobsByDate` (all statuses, one call) / `getJobsByStatusAndDate`, both filtered on `scheduled_delivery_ts` — so multi-day parked jobs released from the proxy driver surface on their scheduled day. A `create_ts` filter (the old `getUnassignedJobs` approach, now removed) is fine for ad-hoc jobs but silently drops scheduled/planned ones; don't reintroduce it.
-
-3. **`loadConfigFromSheets` has an in-memory cache.** It only re-fetches the sheet after `invalidateConfigCache()` is called (dashboard Refresh button). If the sheet fetch ever returns suspiciously few rows (network hiccup), the bad result gets cached and all subsequent cycles see an empty mapping — causing widespread NO MAPPING errors until the server restarts or Refresh is clicked.
-
-4. **`CARTRACK_WEB_PASS` is required for JSON-RPC calls** (`getFleetwebCookie`). Without it, route optimisation and duplicate-rejection both fail silently at login.
-
-5. **Duplicate detection exempts PSC tỉnh jobs by design.** The exempt label list lives in `DUPLICATE_EXEMPT_LABELS` at the top of `assign.ts`. The label string itself is `PSC_TINH_LABEL` exported from `psc-config.ts` — change it in one place.
-
-6. **Recurring per-job assign failures are dropped from the live log on purpose.** `NO DRIVER ON DUTY`, `NO MAPPING`, `CLASH`/`SUB CLASH`, on-leave-no-sub, `invalid driver_id`, and the smart `SMART skipped`/`on-break or unavailable` lines would re-print every cycle for the same stuck job, so `shouldStore` (via `LOG_DROP_PATTERNS` in `smart-log-kv.ts`) filters them out of the rolling run log. Instead each cycle writes a **snapshot** of these via `setFailedJobs` (key `assign:failed_jobs`), surfaced in the dashboard's **"Cần xử lý"** tab. If you add a new recurring failure reason, push it to `failedJobs` in `assign.ts` *and* add its string to `LOG_DROP_PATTERNS` — otherwise it will spam the live log again. One-off action errors (`SMART failed`, `Job failed`) are intentionally *not* dropped.
-
-See `docs/business-rules.md` for deeper detail and `docs/cartrack-api.md` for API reference.
-
-## CI/CD
-
-### Standard deploy — just push to `master`
-
-```bash
-# From repo root:
-git add <files>
-git commit -m "..."
-git push origin master
-```
-
-The **GitHub→Vercel integration auto-deploys `master` to production** within ~2 minutes of the push. That push is the whole deploy — do not also run `./deploy.sh`, or you get two redundant builds of the same commit (one CLI `>_`, one git `-o-`). Always run `npm run build` from `dashboard/` before pushing (Vercel runs the same build).
-
-**`./deploy.sh` is a fallback only** — use it if the GitHub integration is ever disabled or stalls. It enforces a clean tree in sync with `origin/master`, then runs `npx vercel --prod` from the repo root. **Never run `npx vercel --prod` directly** (especially from `dashboard/`, which has no `.vercel/` link — the CLI would create an orphan project instead of deploying to `diag-logistics`). The correct `.vercel/project.json` (`prj_DQHaXcRc31jOI58J7NU8cNK1iO4C` / `diag-logistics`) lives at the repo root.
-
-Production URL: **https://diag-logistics.vercel.app**.
-
-There are no active GitHub Actions workflows.
-
-## Google Sheet
-
-Sheet ID and GIDs are hardcoded in `src/lib/sheets.ts` (`SHEET_GID` enum). Both `config.ts` and `psc-config.ts` import from there. The mapping sheet (GID 0) has columns: `customer_id`, `driver_id`, `smart_driver_id` (comma-separated UUIDs), `first_name_last_name`, `shift_start`, `shift_end`, `bot_token`, `chat_id`, `alt_drop_off_id`.
+1. Review the diff and `git status --short`. Update the relevant [handbook pages](docs/handbook/operations.md#maintaining-the-handbook) in the same change when behavior, routes, data ownership, setup, tests or deployment change. Check specialist references too. Document durable decisions once and link to them from the assistant entry points.
+2. Run `node scripts/repo-map.mjs --check` from root for the working tree. When preparing a commit, stage only the intended source and written guide changes. Run `node scripts/repo-map.mjs --write --staged`, review the catalog diff, stage the catalog and run `node scripts/check-docs.mjs`. Follow [documentation checks](docs/handbook/operations.md#documentation-checks) for partial commits. Never stage another agent's work to satisfy a check.
+3. Use the [handoff template](docs/handbook/handoff.md) to report decisions, changed paths, checks, outstanding risks and what remains local. Include which docs changed or why the existing docs still apply.

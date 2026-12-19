@@ -78,146 +78,44 @@ alone cleared 11 that no other stamp explained.
 
 ## The target
 
-```
-target_mins = max(1, ceil(distance_km)) × 4
+[Target and grading functions](../dashboard/src/lib/tat.ts) calculate two different values.
+
+```text
+target_mins    = max(1, ceil(distance_km)) × 4
+benchmark_mins = max(target_mins, eta_mins or 0) + 4
 ```
 
-An effective 15 km/h. That sounds slow read as a speed and is not, once HCMC traffic,
-lights, parking and the walk into a clinic are all inside the same number. The ceiling
-is on whole kilometres so a driver can check the target in their head: 7 km → 28 minutes.
-The `max(1, …)` floor stops two stops at one address from getting a 0-minute target
-that nothing could meet.
-
-Tune it by changing `MINS_PER_KM` in `dashboard/src/lib/tat.ts`. **Changing it does not
-rewrite history** — `distance_km` and `target_mins` are frozen onto each row at archive
-time, because a report is a record of what the driver was measured against on the day.
+At 7 km, the base target is 28 minutes. With a 30-minute road ETA the graded benchmark is 34 minutes. With no ETA it is 32. The four-minute `LEG_BUFFER_MINS` applies to the benchmark only. A missing distance leaves the leg ungraded. The central lab to branch outbound defined by `isUnmeasuredOutbound` is excluded from grading. The reverse sample-carrying direction remains eligible.
 
 ### Long gaps
 
-A leg spanning a lunch break or a long wait at a clinic is real elapsed time but not a
-slow ride. Legs running more than `LONG_GAP_OVER_TARGET_MINS` (45) past benchmark are
-flagged `long_gap` and shown as "Chờ / nghỉ".
-
-The flag **labels, it does not excuse**: these legs are graded like any other and count
-in the on-time percentage. They are excluded only from the **average**, where one lunch
-break would move the number more than a driver's riding does. Excluding them from grading
-too — which is what this used to do — hid roughly 11% of every day, so the percentage
-described only the part of the day that was already fine.
-
-Grading them is defensible only because the fair-start rule runs first: by the time a leg
-reaches this threshold, time before the job existed has already been taken out, so what
-remains is time the driver could actually have used.
+A ride more than 45 minutes over its benchmark is flagged `long_gap`. A scored long gap counts toward the on-time percentage and is excluded from mean ride time. Check `summarizeLegs` when changing the driver and team reports together.
 
 ## Distances
 
-Resolved through `roadDistancesForPairs` (`dashboard/src/lib/distance-cache.ts`): the
-whole day's pairs go in one call, deduped, answered from the **non-expiring** Redis
-cache before Goong is touched. A fleet riding the same branch↔lab legs daily converges
-on a warm cache within days, after which archiving a day costs **zero Goong requests**.
-Only genuinely new pairs are billed, and each is billed once, ever.
-
-Legs whose stops carry no coordinates are left ungraded rather than haversined — an
-ungraded leg is honest; one graded against a straight-line guess is not.
+[roadDistancesForPairs](../dashboard/src/lib/distance-cache.ts) batches directional pairs. It checks self-pairs, Redis and persistent Supabase distances before querying the [VietMap and Goong provider chain](../dashboard/src/lib/distance.ts). Preserve missing distances as unknown. The dispatcher's smart ranking uses its own ride curve, so a ranking score and a TAT benchmark can differ.
 
 ## Storage
 
-`public.tat_legs`, plus the `v_tat_daily` rollup view used by the week and month spans
-so they read ~20 numbers instead of ~600 rows. RLS is on with **no policies**: only the
-service-role key reaches the table, and drivers read their own rows through an endpoint
-that takes their id from a signed cookie.
+The fleet Supabase project holds `tat_legs`, `v_tat_daily`, payroll, shifts and master configuration. See [data ownership](handbook/architecture.md#data-ownership) and [configuration](handbook/operations.md#configuration). Pharmacy uses separate credentials.
 
-The archiver **replaces** a day (delete then insert) rather than upserting. A leg is
-identified by the two stops it joins, and those pairs change between runs — a driver
-completing one more stop re-cuts the tail of their day — so an upsert would leave the
-previous pairing behind as a duplicate phantom leg.
-
-Size: roughly 600 legs/day × ~250 bytes ≈ 150 KB/day, about 55 MB/year. Comfortable
-inside the Supabase free tier.
-
-### Which project
-
-TAT lives in its **own** Supabase project, `odbmfkzkipklepmghjwj` — not the
-`qudnkxivfgntwvmydpkt` "Auto-assign Config" project that `misa-fetcher` writes
-`driver_shifts` into and the `training/` app uses.
-
-They can sit apart because `tat_legs` carries **no foreign keys** into the config
-schema: driver identity is a bare `uuid` column matching Cartrack's
-`delivery_driver_id`, and stop identity is a bare `text` customer id. Nothing here
-joins to `drivers` or `locations`.
-
-The dashboard's `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` therefore
-point at the **TAT** project. When phase 3 wires the config store into the dashboard
-it will need its own variables — repointing these would take TAT's database away.
+[archiveDay](../dashboard/src/lib/tat-archive.ts) upserts a nonempty day's legs on `from_stop_id,to_stop_id`, then removes older rows for that date. An empty rebuild clears the day. The same timeline feeds pay and pickup ETA calculations. A failed phase keeps the seal retryable, and a resumed seal can reuse completed phases. Respect the rolling cutoff in [time.ts](../dashboard/src/lib/time.ts) and [supabase-rest.ts](../dashboard/src/lib/supabase-rest.ts) before backfills.
 
 ## Endpoints
 
-| Route | Purpose |
-|---|---|
-| `GET /api/tat/archive` | Archive a day. `?date=YYYY-MM-DD` (default today VN), `?days=N` to backfill N days ending at `date`, `?env=prod\|uat`. Auth: `CRON_SECRET` as `Authorization: Bearer` or `x-cron-secret`; open when the variable is unset. Idempotent. |
-| `GET /api/tat/me` | The signed-in driver's report — today's legs plus week, previous-week and month rollups. Driver id comes from the `nv_session` cookie, **never** from the request. |
-
-`/api/tat/me` serves from the archive immediately and queues a refresh via `after()`
-when today's rows are more than 15 minutes old, so a driver never waits on a Cartrack
-fetch. The response carries `updated_at` and `refreshing`, and the tab re-fetches once
-after 12 seconds when a refresh was queued.
+| Route | Use |
+| --- | --- |
+| [GET /api/tat/me](../dashboard/src/app/api/tat/me/route.ts) | Driver identity comes from the signed session. The latest day is yesterday in Vietnam. Dashboard mode returns summary periods. A date query selects a closed day. Missing, unarchived days can schedule a refresh after the response. |
+| [GET /api/tat/daily](../dashboard/src/app/api/tat/daily/route.ts) and [GET /api/tat/team](../dashboard/src/app/api/tat/team/route.ts) | Dispatcher reports protected by the dashboard proxy. |
+| [GET /api/tat/archive](../dashboard/src/app/api/tat/archive/route.ts) | Operational write. The date ends a range of up to 31 days. Check environment, retention, authorization and the `only` option before use. |
+| [POST /api/tat/archive](../dashboard/src/app/api/tat/archive/route.ts) | Payroll reconciliation and restore. Inspect the request options and any backups before applying changes. |
 
 ## What triggers an archive
 
-**There is no separate cron for this.** Two triggers cover the whole timeline, and
-between them nothing is ever lost:
+[Assignment cron](../dashboard/src/app/api/assign/cron/route.ts) hosts the seal pass. There is no separate TAT schedule. During 05:30–06:00 Vietnam time, `archiveSealedDays` checks the previous three days, starting with yesterday, and claims at most one day per ping. It shares the pre-rollover timeline with dispatch where possible. Several cycle skip paths also schedule the archive.
 
-| When | What | Trigger |
-|---|---|---|
-| Finished days | Sealed once, permanently | `archiveSealedDays()` in `/api/assign/cron` |
-| Today | Refreshed on demand, ≤15 min stale | `after()` in `/api/tat/me` |
+Redis holds a short claim during work. A successful seal lasts seven days. Failure or a skipped archive releases the claim for retry. Driver lookups of missing days are an additional recovery path.
 
-The seal hangs off the assign cron because a day only stops changing once it is over,
-and that cron is already pinging every few minutes. A second external schedule would be
-a second thing to configure, a second thing to forget, and a second single point of
-failure.
+## Checks
 
-It is registered **before** the arm check, so it still runs on the overnight pings that
-return `{skipped:"disarmed"}`. Those pings do almost nothing, which makes them the
-cheapest moment of the day to spend on a day-fetch — and by then the day being sealed is
-genuinely finished. A Redis key (`tat:sealed:<env>:<date>`, 7-day TTL) makes it a no-op
-on every other ping.
-
-It walks back `TAT_LOOKBACK_DAYS` (3), **oldest first, one day per ping**, so a stretch
-of missed days fills in order over a few minutes rather than firing a burst at Cartrack.
-The seal is claimed before the work and released if the archive fails, so a failed day
-is retried on the next ping instead of being silently lost.
-
-Because it runs in `after()` and never throws, a reporting failure cannot delay or break
-an assign cycle.
-
-Covered by `dashboard/scripts/tat-seal.test.mts`:
-
-```bash
-node scripts/redis-stub.mjs & npx tsx scripts/tat-seal.test.mts
-```
-
-## Setup
-
-1. **Apply the migration** — `supabase/migrations/20260812090000_tat_legs.sql` against
-   project **`odbmfkzkipklepmghjwj`**. It creates `tat_legs` and `v_tat_daily` and
-   depends on nothing else, so it applies cleanly to an empty project.
-2. **Set the env vars** in Vercel (and `dashboard/.env.local` for local work):
-   `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. Without them the tab shows
-   "chưa được cấu hình" rather than failing, and the seal pass is a silent no-op.
-3. **Backfill** what Cartrack still holds, once, by hand:
-   `GET /api/tat/archive?date=<yesterday>&days=31` with the `x-cron-secret` header. Runs
-   sequentially; this first pass is the expensive one for Goong, and every later run
-   rides the warm cache. Anything longer than the 3-day lookback is this endpoint's job,
-   not the seal pass's.
-
-## Where the code lives
-
-| File | Role |
-|---|---|
-| `dashboard/src/lib/tat.ts` | Cutting routes into legs, the clock, the target, rollups |
-| `dashboard/src/lib/tat-archive.ts` | Fetch → price → replace a day in Supabase |
-| `dashboard/src/lib/supabase-rest.ts` | PostgREST over `fetch` (no SDK dependency) |
-| `dashboard/src/app/api/tat/archive/route.ts` | Manual/backfill entry point |
-| `dashboard/src/app/api/assign/cron/route.ts` | Hosts the once-a-day seal pass |
-| `dashboard/src/app/api/tat/me/route.ts` | The driver's own report |
-| `dashboard/src/app/cham-cong/page.tsx` | The **Hiệu Suất** tab |
+Read [tat-legs.test.mts](../dashboard/scripts/tat-legs.test.mts) and [tat-seal.test.mts](../dashboard/scripts/tat-seal.test.mts) for clock, grading and seal fixtures. Follow the script headers for Redis stub requirements. See [operations](handbook/operations.md#tests) before running a backfill or connecting to a real database.

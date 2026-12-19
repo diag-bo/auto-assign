@@ -1,5 +1,18 @@
 # misa-fetcher
 
+## Integration boundaries
+
+| Workflow | Caller | Effect |
+| --- | --- | --- |
+| Shift and leave sync | Dashboard morning sync, manual sync or [CLI](fetch-shifts.mjs) | Reads MISA, merges the roster and writes operational data. |
+| Overtime | [Overtime routes](../dashboard/src/app/api/overtime/) | Reads pending requests. Approval changes MISA. |
+| Full-time shift plan | [Plan import](../dashboard/src/app/api/ft-plan/misa/route.ts) through [misa-native.ts](../dashboard/src/lib/misa-native.ts) and [run.mjs](lib/run.mjs) | Validates monthly files with MISA. With `apply: true` the route imports and checks each month in order, stopping at the first failed month. Earlier months can already be live. |
+| One-tap timekeeping | [Tap route](../dashboard/src/app/api/cham-cong/tap/route.ts) via [misa-open.ts](../dashboard/src/lib/misa-open.ts) | Uses a separate API connection for eligible drivers. See `admin/misa-checkins` for the log and retry path. |
+
+Keep [run.d.mts](lib/run.d.mts) aligned with the runner's exports. From this package, `node scripts/shift-import.test.mjs` exercises the import sequence against a stub and `node scripts/pay-period.test.mjs` checks date ranges.
+
+## Shift and leave sync
+
 MISA AMIS shift/leave pipeline. Its roster, PT patterns and leave overlay now come
 from Supabase. Shifts are replaced atomically through `replace_driver_shifts`;
 manual app edits are preserved. Approved leave is submitted through
@@ -23,10 +36,10 @@ New patterns take effect in the next refresh. Multiple effective-dated patterns
 use the latest applicable start date. Unlinked/review patterns are excluded.
 Blank pattern days mean off; absence of a pattern does not mean off.
 
-Required Actions secrets: MISA_USERNAME, MISA_PASSWORD, MISA_TOTP_SECRET,
-SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Missing Supabase credentials fail before
-MISA login or leave writes. Debug artifacts are private Actions artifacts with
-seven-day retention. Source keys and service-role keys are never returned to UI.
+The dashboard imports [lib/run.mjs](lib/run.mjs) via [misa-native.ts](../dashboard/src/lib/misa-native.ts).
+See [morning sync](../docs/handbook/architecture.md#morning-sync) for the trigger
+and [configuration](../docs/handbook/operations.md#configuration) for runtime settings.
+Keep MISA credentials, Supabase service keys, browser state and debug artifacts private.
 
 Local flags: `--dry-run`, `--no-leave`, `--leave-dry`, `--month=YYYY-MM`,
 `--months=N`, `--start-offset=N`, `--headed`. `--no-supabase` is for local debugging

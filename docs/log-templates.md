@@ -1,7 +1,10 @@
 # Activity-log line templates
 
-Every line stored in the live log (Redis `assign:run_log`) and shown in the
-dashboard. **Uniform convention:** each line carries a single ` | ` and ends with
+Selected templates for the live log. Check [storage filters](../dashboard/src/lib/smart-log-kv.ts) and the [UI parser](../dashboard/src/components/activity-log.tsx) together. See [cycle snapshots](handbook/architecture.md#missing-from-the-log) for recurring failures.
+
+Recent messages include `Giờ lấy mẫu` for early retiming, `SENDOUT` for [hub legs](../dashboard/src/lib/sendout-split.ts) and `Return trip #… tự hoàn thành` for [GPS completion](../dashboard/src/lib/return-autocomplete.ts). A return carrying KQ/VT can emit a warning instead because the driver still needs to provide a photo.
+
+**Route convention.** A normal job line uses a trailing ` | ` and ends with
 `<pickup> → <dropoff>`, so the customer/route is always the one trailing field.
 All other detail (driver, shift, reason, …) goes before that ` | `, separated by
 commas/colons. This makes the Điều chỉnh job search parse trivially:
@@ -62,11 +65,10 @@ reach the search.
 |---|---|---|
 | `[Sales] Huỷ job: Job <id>, Ref: <ref>, Lý do: <r> \| <pickup> → <dropoff>` | api/sales/reject-job | real CT names (reject flow already fetched the job) |
 | `Job <id> - Đã lên lịch / Đã duyệt / THẤT BẠI … \| <pickup> → <dropoff>` | api/assign/held | real CT names (held flow fetches the job) |
-| `[Sales] Tạo chuyến B2B: Job <id>, Ref: <ref> \| <dropoff PSC>` | api/sales/create-trip | **no route** — see below |
 | `[AO] Tạo job lấy kết quả: Job <id> \| <vendor>` | api/ao | **no route** — see below |
 | `[PSC-tỉnh] Tạo chuyến: Job <id>, ETA <e>, Ref: <ref> \| <psc>` | api/psc-tinh | **no route** — see below |
 
-**Why the 3 creation routes don't carry `<pickup> → <dropoff>`:** at creation time
+**Why some creation routes don't carry `<pickup> → <dropoff>`:** at creation time
 the request only holds `customer_id` (the repo rule is *never* send `customer_name`
 — Cartrack resolves it from the id). Resolving the real CT name there would need an
 extra `getCustomerById` call, so these keep the one real identifier already in scope
@@ -75,7 +77,7 @@ extra `getCustomerById` call, so these keep the one real identifier already in s
 ## System lines (no Job ID, no customer)
 
 `🟢 ENGINE ARMED by <who> (<env>)` · `🔴 ENGINE DISARMED by <who> — <reason>` ·
-`🟢 ENGINE AUTO-ARMED (05:30–22:00 window)` · `Found N unassigned job(s)` ·
+`🟢 ENGINE AUTO-ARMED (05:00–22:00 window)` · `Found N unassigned job(s)` ·
 `Smart-assign ready: N candidate driver(s) …`
 
 ## Parser

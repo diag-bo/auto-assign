@@ -9,7 +9,7 @@ Repo-derived knowledge. Where behaviour is inferred from calling code it is labe
 | REST delivery API | `https://fleetapi-vn.cartrack.com/rest/delivery` | jobs, drivers, customers, assignment |
 | Fleetweb JSON-RPC | `https://fleetweb-vn.cartrack.com/jsonrpc/index.php` | session login, route timeline, route optimisation, job rejection |
 
-Implementation: `dashboard/src/lib/cartrack.ts`
+See the [current wrappers](../dashboard/src/lib/cartrack.ts), [dispatch flow](handbook/architecture.md#trace-a-dispatch-decision) and [API catalog](handbook/catalog.md#api). The examples below describe external Cartrack calls. The Next.js handlers have their own paths and access controls.
 
 ## Authentication
 
@@ -24,7 +24,7 @@ Implementation: `dashboard/src/lib/cartrack.ts`
 
 ### Fleetweb JSON-RPC
 
-Requires `CARTRACK_AUTH` (to decode account name) and `CARTRACK_WEB_PASS` (separate web password — **not in `.env.example`**). The code calls `ct_login`, caches the session cookie in memory for 12 hours.
+`getFleetwebCookie` uses the account from `CARTRACK_AUTH` and the separate `CARTRACK_WEB_PASS` for `ct_login`. UAT selects the matching `_UAT` variables. Check the session cache and refresh logic before diagnosing an empty timeline.
 
 `ct_login` payload shape:
 ```json
@@ -51,7 +51,7 @@ Requires `CARTRACK_AUTH` (to decode account name) and `CARTRACK_WEB_PASS` (separ
 
 ### `GET /jobs` — list jobs
 
-Wrapper: `getUnassignedJobs(page, perPage, env)`
+Use `getJobsByStatusAndDate(statusId, dateVn, env)` or `getJobsByDate(dateVn, env)` for REST day reads.
 
 Supported filters (documented by Cartrack):
 
@@ -65,15 +65,15 @@ Supported filters (documented by Cartrack):
 | `filter[item_tracking_number]` | tracking number |
 | `page` / `limit` | pagination (limit up to 1000) |
 
-**Current code only uses `job_status_id=2`.** Post-filters by `create_ts` locally. Not appropriate for scheduled jobs — use `scheduled_delivery_ts` filters for those.
+The engine first requests the unrouted pool and routed timeline via Fleetweb. If the fast pool is unavailable, it reads status 2 through REST. When the timeline fails, it partitions all jobs for the scheduled Vietnam day via REST. Preserve `scheduled_delivery_ts` filtering. Treat `delivery_driver_id` as authoritative for open jobs when statuses 2 and 4 disagree.
 
 ### `GET /drivers` — list all drivers
 
 Wrapper: `getDrivers(env)` — fetches page 1, limit 1000.
 
-### `GET /drivers/{driverId}/jobs` — assigned jobs for a driver
+### Driver job lists
 
-Wrapper: `getDriverJobs(driverId, dateVn, env)` — filters `job_status_id=4`, date window via `create_ts_from/to`.
+Follow the [driver jobs handler](../dashboard/src/app/api/driver-jobs/route.ts) for driver-facing access. [day-snapshot.ts](../dashboard/src/lib/day-snapshot.ts) also serves driver feeds. The old `getDriverJobs` wrapper is retired.
 
 ### `PUT /jobs/assign/{driverUUID}` — assign a job
 
@@ -100,9 +100,13 @@ Wrapper: `getCustomerById(customerId, env)` — called in two situations:
 
 ## JSON-RPC methods
 
+### `delivery_jobs_list_new`
+
+`getUnassignedJobsFast` reads the status 2/3 pool and hydrates the unassigned jobs. Preserve the raw pool alongside the routed timeline when publishing a snapshot. A failed read and a successful empty list have different meanings.
+
 ### `delivery_timeline_route_list`
 
-Reads all driver route timelines for a day. Used by smart-assign ranking and the autoplan route.
+Reads driver timelines for a day. Used for dispatch, smart ranking, snapshots and archiving. The production cycle can also use the result for automatic PSC batch booking and GPS-based return completion.
 
 Request filter:
 ```json
