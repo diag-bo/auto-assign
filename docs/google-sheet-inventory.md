@@ -1,5 +1,7 @@
 # Google Sheet inventory
 
+> Migration record. For current sources, use [data ownership](handbook/architecture.md#data-ownership). The dispatch configuration and Sunday roster now use Supabase. The PSC route table ships with the application.
+
 **Done 2026-10-31.** Every Google Sheet dependency is gone from the code. Kept as a
 record of what was removed and the one thing left outside the repo.
 

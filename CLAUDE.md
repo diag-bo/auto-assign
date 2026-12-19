@@ -1,12 +1,22 @@
 # CLAUDE.md
 
+## Required reading before work
+
+First run `node scripts/agent-start.mjs` at the repository root. Read the output and report the branch, commit, guide version and one applicable rule before editing.
+
+On every new or resumed task, read [AGENTS.md](AGENTS.md), [README.md](README.md) and [the feature guide](docs/handbook/features.md) before edits or project commands. Follow the shared reading order and any task handoff.
+
+Before finishing a change, follow [Documentation before handoff](AGENTS.md#documentation-before-handoff). Update affected guides and verify the catalog.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Start with [AGENTS.md](AGENTS.md) for shared instructions. Use the [feature guide](docs/handbook/features.md), [architecture](docs/handbook/architecture.md), [operations](docs/handbook/operations.md) and [handoff template](docs/handbook/handoff.md) across assistants. The detailed notes below preserve domain decisions and Claude-specific guidance. Check the current source for revision-sensitive details.
 
 ## Project Overview
 
 This is a **Fleet Auto-Assign** service for Cartrack (a Telematics fleet management platform). It automatically assigns unassigned delivery jobs to drivers based on customer–driver mappings stored in Supabase (the "master" tables — see "Where the data lives" below).
 
-The active codebase is `dashboard/` — a Next.js 15 (React 19, TypeScript) web app deployed to **Vercel**.
+The active codebase is `dashboard/`, a Next.js 16 application with React 19 and TypeScript deployed to **Vercel**.
 
 ## Answering in chat: no inline code spans
 
@@ -32,7 +42,7 @@ npm run lint    # ESLint
 
 Always run `npm run build` from `dashboard/` before pushing. Vercel runs the same build — if it fails locally it will fail in production. Common mistake: removing a field from an object/type without grepping for all usages of that field in the same file (TypeScript will catch this at build time, not in the editor).
 
-No test suite exists currently.
+Run focused tests from `dashboard/scripts/` or `misa-fetcher/scripts/` in their respective packages. See [test commands](docs/handbook/operations.md#tests).
 
 ## Environment Variables
 
@@ -290,23 +300,23 @@ ever named, which is how a warning stops being read.
 
 1. **Config** is loaded on each assign cycle via `src/lib/config.ts` — from Supabase master rules (Redis L2 copy first). It maps `customer_id → driver_id` with optional shift windows and Zalo notification tokens.
 
-2. **Dashboard UI** (`src/components/dashboard.tsx`) does not run the engine; the cron ping (`/api/assign/cron`, ~every 3 min) does. The dashboard reads `GET /api/assign/status` just after each cycle should have finished (`lib/poll-schedule.ts`). `POST /api/assign` (one cycle, smart + fixed) is the manual run.
+2. **Dashboard UI** reads `GET /api/assign/status` after the expected cycle finish using `lib/poll-schedule.ts`. The dashboard controls `/api/assign/arm`. The server runs locked cycles on arm and via `GET /api/assign/cron` (roughly every three minutes). Direct `POST /api/assign` runs the engine separately.
 
 3. **Assign cycle** (`src/lib/assign.ts → autoAssignCycle`):
-   - Fetches unassigned jobs (status 2) from Cartrack REST API
-   - Skips jobs with stop notes
-   - Day-boundary rollover: a once-per-day morning pass (Redis-gated, runs before the fetch on the first armed cycle) reclaims yesterday's unfinished ad-hoc jobs into today. It fetches yesterday's status 2 (unassigned) + status 4 (assigned-but-unfinished, incl. started), keeps only jobs with **no plan attached** (`hasPlanAttached` — plan slots regenerate daily, so rolling one would duplicate it), unassigns any stale driver, and re-dates `scheduled_delivery_ts` to today so the same cycle assigns them. `rolloverUnfinishedJobs` in `assign.ts`. A rolled job is already a day late, so all that day it is sent out NOW: never parked to its pickup window (the re-date keeps yesterday's clock time, so a 14:00 pickup used to wait on the queue driver until 13:00 today) and ruled by the rule on duty now, not by the re-date's ~05:30 stamp (a branch with no rule then failed it as NO DRIVER all day). Known by Redis `rolled_over:<env>:<jobId>` = the day it was rolled to, read in the same MGET as the PSC-closing swap records (`readCarriedJobs`), so no extra command (2026-12-14)
+   - Fetches the unrouted pool and timeline via Fleetweb with REST fallbacks.
+   - Applies note review, safe-note and window rules in the assign loop.
+   - Day-boundary rollover: a once-per-day morning pass (Redis-gated, runs before the fetch on the first eligible cycle from 05:30) reclaims yesterday's unfinished ad-hoc jobs into today. It fetches yesterday's status 2 (unassigned) + status 4 (assigned-but-unfinished, incl. started), keeps only jobs with **no plan attached** (`hasPlanAttached` — plan slots regenerate daily, so rolling one would duplicate it), unassigns any stale driver, and re-dates `scheduled_delivery_ts` to today so the same cycle assigns them. `rolloverUnfinishedJobs` in `assign.ts`. A rolled job is already a day late, so all that day it is sent out NOW: never parked to its pickup window (the re-date keeps yesterday's clock time, so a 14:00 pickup used to wait on the queue driver until 13:00 today) and ruled by the rule on duty now, not by the re-date's ~05:30 stamp (a branch with no rule then failed it as NO DRIVER all day). Known by Redis `rolled_over:<env>:<jobId>` = the day it was rolled to, read in the same MGET as the PSC-closing swap records (`readCarriedJobs`), so no extra command (2026-12-14)
    - Start-of-day dispatch (`lib/early-dispatch.ts`, 2026-12-14): a job that waited since before today began — rolled in, or BOOKED AHEAD (created on an earlier day for today, label none or `Booking - Lấy mẫu`) with a MORNING pickup (before 12:00) more than 60 min away — is sent to a driver at once instead of at window − 60, and its pickup window is re-timed ONCE (earlier or later) to when a driver can make it: the ride from the closest PSC (`nearest_psc_km` × 1.25 through `smartRideMins`), counted from 05:00 (a rolled job: 05:30) or from the first minute a config rule covers that pickup → drop-off (`firstDutyMin`, in memory) if later — a 06:00 driver cannot make a 05:30 pickup — never before the clinic opens (`location_hours`, only ~49 places have them), rounded up to 5 min, keeping the window's length (30 min if it had none). The rule is chosen at the pickup time, not 05:00 (most shifts start later). The engine auto-arms at 05:00 (`WINDOW_START_MIN`, user 2026-12-14: the cron's first ping), but the morning pass (rollover, proxy sweep) still waits for 05:30 (`MORNING_PASS_FROM_MIN`), because the TAT archive seals yesterday from 05:30 off the pre-rollover timeline; and the one ping that runs the pharmacy's morning sync skips its cycle (`pharmacySyncDue`), so the two never share a 60 s invocation. Afternoon booked-ahead slots and anything within 60 min (a dispatcher's "Hẹn giờ") are untouched. Cost: two small Supabase reads per client per instance per day, only when such jobs exist, and one Cartrack stop write per job, never repeated (`earlyRetimed`). `scripts/early-dispatch.test.mts`
-   - Runs duplicate-detection: if an active route with the same pickup→dropoff pair exists today, proxy-assigns then JSONRPC-rejects the duplicate
+   - Checks duplicate routes, exemptions and held twins before proxy assignment and Fleetweb rejection.
    - For each job, chooses path:
-     - **Smart path** (`smart_driver_id` populated): ranks candidates by GPS/start-location proximity using haversine + optional Goong road distance; assigns closest driver
+     - **Smart path** (`smart_driver_id` populated) checks availability, position, workload and road estimates. See the [dispatch trace](docs/handbook/architecture.md#trace-a-dispatch-decision).
      - **Fixed path** (`driver_id` populated): looks up shift schedule; assigns single on-duty driver or logs clash/no-driver
 
 4. **Cartrack APIs** (`src/lib/cartrack.ts`):
    - REST: `https://fleetapi-vn.cartrack.com/rest/delivery` — jobs, drivers, assignment, customers creation
    - JSONRPC: `https://fleetweb-vn.cartrack.com/jsonrpc/index.php` — route optimisation, job rejection
 
-5. **PSC Routes**: hard-coded in `src/lib/psc-routes-data.ts` (the sheet tab was retired). `src/lib/psc-config.ts` still loads the PSC tỉnh 3PL list — Supabase `master_tpl_entries` in production, the 3PL tab otherwise.
+5. **PSC routes** and closing hours live in `src/lib/psc-routes-data.ts`. The PSC tỉnh 3PL list comes from Supabase `master_tpl_entries` through `src/lib/psc-config.ts`.
 
 ### Dashboard sign-in (2026-12-03)
 
@@ -321,6 +331,8 @@ sign-in, never a typed name. **A new API is a decision:** add it to the proxy's
 neither. APIs shared with /qr, /psc-tinh, /ao, /sales or the driver app stay open.
 
 ### API Routes
+
+Selected behavior notes follow. See the [generated API catalog](docs/handbook/catalog.md#api) for the complete path and method list in this checkout.
 
 | Route | Purpose |
 |---|---|
@@ -337,7 +349,7 @@ neither. APIs shared with /qr, /psc-tinh, /ao, /sales or the driver app stay ope
 | `POST /api/smart-assign` | Smart-assign dry-run — returns ranked driver suggestions without assigning |
 | `GET /api/audit` | List locations for weekly audit job creation; `POST` creates the audit job and assigns it |
 | `GET /api/cham-cong` | Attendance (chấm công) — lists today's check-in/out jobs for a driver (`?driver_id=`); `POST` creates a check-in or check-out job |
-| `POST /api/distance-checking` | Batch Goong road-distance queries (`{ rows: DistanceRow[] }`); sequential with 1s gaps |
+| `POST /api/distance-checking` | Batch road-distance queries through the shared distance helpers. |
 | `GET /api/location-jobs` | Fetch all jobs for a date+status (`?date=YYYY-MM-DD&status=4`), paginating to exhaustion |
 | `GET /api/customers` | Check for duplicate customer name in Cartrack; `POST` creates a new customer and syncs pick/drop location to Labcenter. A location more than `MAX_PSC_KM` (25 km straight line, `lib/far-client.ts`) from its nearest PSC is created but HELD: `{inactive}` in Cartrack + Master and off in Labcenter, red Zalo alert, amber prompt to the rep. `holdFarClient` stores the Labcenter link BEFORE switching off (the metadata sync links active locations only, and an unlinked one would come back in Cartrack alone); Logistics approves with Master Client Info's Trạng thái switch. A resubmit within 100 m of a held one is refused without a second alert. `scripts/far-client.test.mts` |
 | `POST /api/geo/resolve` | Geocode/reverse-geocode via Goong |
@@ -366,7 +378,7 @@ neither. APIs shared with /qr, /psc-tinh, /ao, /sales or the driver app stay ope
 | `GET\|POST /api/psc-delivery` with `sales=1` | /sales KQ/VT tab: the /qr KQ/VT booking in sales mode (needs the sales login). The rep picks the PSC the items are at; the clients offered are the rep's own (`master_clients_read` owner) for whom that PSC is the default drop-off, the PSC taking it over at closing (`servedPscs`), an alternate drop-off in a config rule (`master_rules_read`), or D001 — every client. The reverse of /qr's rule, supervisor 2026-11-20. Search reads Supabase, not the Cartrack directory. Run-log lines name the rep |
 | `GET /api/tat/archive` | Manual/backfill archive of route **legs** into Supabase `tat_legs`; `?date=`, `?days=N`, `CRON_SECRET` auth. Idempotent (replaces the day). Routine archiving needs no cron — see footgun 8 |
 | `POST /api/traffic-report` | "Báo kẹt xe" (2026-12-10): a driver stuck in traffic taps one button (driver app Chấm Công / Nhận Việc tabs, or `/cham-cong/ket-xe` on its own for a Zalo pin). nv_session only. The server reads the driver's route (`getTimelineRoutes`, for stop ORDER + coordinates) and the Cartrack app's last fix (`getLiveDrivers`) — both free — and `currentLeg` (`lib/traffic-report.ts`) picks the leg: last place reached → next unfinished place. Stored in Supabase `traffic_reports` (one row per driver + day + leg start; a repeat tap updates it, `{to_stop_id}` corrects the destination). A stale/missing fix still records (time + leg are the evidence). NO billed map call: the "picture" is drawn on view — OpenStreetMap (Leaflet) from the stored coordinates and a Google Maps directions URL (no key). Google Static Maps was rejected: billed per image and it cannot show traffic. Shown on Hiệu suất → Theo ngày ("Báo kẹt xe" table with each report's leg verdict via `matchLeg`, 🚦 beside the driver and on the leg) — one small extra read on `/api/tat/daily`. The traffic PICTURE is the driver's own screenshot (user, 2026-12-10), and the flow is TAP FIRST, then GUIDED (user, same day: the app must see their route first and tell them what to do next). The tap records the leg and shows "Lộ trình của bạn" (last place reached → "Đang tới" → up to 3 stops after it, "Sai điểm đến?" picks another) and three numbered steps, the one in hand highlighted: 1. "Mở Google Maps" (`phoneMapsLink`, directions to the next stop, no origin = the phone's location, Google colours it by live traffic), 2. screenshot (Android / iPhone key combos), 3. "Gửi ảnh chụp" — `PUT /api/traffic-report {report_id, files}` (own report, today, ≤3 a send, ≤6 a report, shrunk in the browser) to Cartrack's proof carrier (`uploadToCartrack`, public links) into `photo_urls`. A web page cannot capture another app's screen or read the gallery, so the pick stays. Today's report and whether Maps was opened stay in localStorage, so coming back from Maps lands on step 3. The phone also READS THE COLOURS off each screenshot before sending (`lib/traffic-color.ts`, user 2026-12-11): Google draws the route BLUE when clear, ORANGE slow, RED / dark red jammed, so `scoreJam` gives `{red, orange}` % of the route's pixels (top 12% / bottom 20% skipped, only line-thick shapes counted so pins, food icons and alternative routes' thin outlines drop out; only SATURATED colours count, because Google draws alternative routes and their traffic washed out; fitted to a real iPhone screenshot 2026-12-11, where the chosen route is violet-blue hue ~254 and a short orange stretch read red 0 / orange 7 = Chậm once orange/red patches shorter than ~7% of the width (the pin tip, red text) are dropped; null = no route on screen), stored per photo in `photo_jam` beside `photo_urls`. The driver is told what the picture shows (or asked to retake one with the route), and Theo ngày's "Ảnh cho thấy" column shows Kẹt / Chậm / Thông / Không thấy đường. A hint, not proof; no server or paid API. `scripts/traffic-color.test.mts`. Reports do NOT excuse a leg from TAT. A report COUNTS only once a screenshot is sent (user, 2026-12-14): the tap is still saved first (the page needs the route), but `/api/tat/daily` lists only rows with `photo_urls` and returns the rest as `traffic_unsent` ("N lượt bấm không gửi ảnh"), and the driver card reads "Chưa xong" in red until step 3. `scripts/traffic-report.test.mts` |
-| `GET /api/tat/me` | The signed-in driver's TAT report (today + week + month). Driver id from the `nv_session` cookie only |
+| `GET /api/tat/me` | Signed-in driver report through yesterday. Supports a closed date and period rollups. Driver ID comes from `nv_session`. |
 | `GET /api/idle/team` | Khoảng cách & Hiệu suất → "Thời gian chết": idle-by-choice minutes ÷ shift hours per driver for `?month=`; `&driver=` adds the day-by-day events. Rules in `lib/idle.ts` (slow ride >15 min past benchmark; scheduled stop late past window END, deadline moves when the job was ready too late; stay >20 min with the next job ready, hubs D004/D007/D009/D015 + 3PL exempt; late first stop from the check-in place, else from the PSC of the driver's weekday config rules covering that hour (view `v_driver_start_psc`, read once per archive); one lunch event 11–14 excused ≤60 min). Computed on read from raw stop facts on `tat_legs` (columns added 2026-11-28). `scripts/idle.test.mts` |
 | `GET /api/pay/me` | The signed-in driver's part-time earnings. `?month=YYYY-MM` for the month, `?date=` for one day. Driver id from the `nv_session` cookie only; refuses any account that is not `PT…` |
 | `GET /api/pay/team` | Every PT driver's month, for điều phối's "Lương PT" tab. Defaults to LAST month (payroll runs on the 25th) |
@@ -396,12 +408,12 @@ neither. APIs shared with /qr, /psc-tinh, /ao, /sales or the driver app stay ope
 | `src/lib/cartrack.ts` | `BASE_URL`, `JSONRPC_URL`, `getHeaders`, all Cartrack REST/JSONRPC wrappers |
 | `src/lib/labcenter.ts` | `getAdminToken` / `getReceptionistToken` (cached JWT logins — admin for `spc-delivery`, receptionist for `spc-pos`), `listLocationsByClientCode`, `getCartrackCustomerId`, `updateLocationPhone`, `updateLocationAddress` |
 | `src/lib/distance.ts` | `haversineKm`, `goongDistanceKm` (1→1), `goongMatrix` (1→N batch), `goongMatrixMultiOrigin` (N→1, one request — undocumented-but-verified Goong behavior, shape-checked with null-fill fallback); `roadMatrixOneToMany`/`roadMatrixManyToOne` walk the **provider chain: VietMap → Goong → second Goong account** (footgun 12) |
-| `src/lib/distance-cache.ts` | `roadDistancesToPoint` (N→1), `roadDistancesFromPoint` (1→N) — resolve pairs cheapest-first: self-pair = 0 km free, then a non-expiring Redis cache (`dist:v1:` keys **truncated to 5 dp** — read, don't round, mirrors Excel `TRUNC`; value `{distance_km, eta_mins, from, to}` keeps the exact coords), then ONE matrix call for misses (write-behind; nulls never cached). Each result carries `source: "self"\|"cache"\|"api"`. `exportCachedDistances()` dumps all pairs (read-only SCAN+MGET) for download |
+| `src/lib/distance-cache.ts` | `roadDistancesToPoint` and `roadDistancesFromPoint` resolve directional pairs through self, Redis, Supabase and provider calls. Preserve truncated coordinate keys and exact stored coordinates. See [data ownership](docs/handbook/architecture.md#data-ownership). |
 | `src/lib/job-filters.ts` | `JOB_STATUS`, `STOP_STATUS` maps; `isActiveStop`, `isCompletedOrRejectedStop`, `isStopStarted` |
 | `src/lib/smart-rank.ts` | `RefStop`, `RefLabel`, `selectReferenceStop`, `computeStopStats`, `rankingComparator`; anchor honesty: `isUnreachedAnchor`, `liveGpsRef`, `lastRealPositionRef` (see footgun 9); load cap: `openTasks` / `withoutFullDrivers` — a driver with `MAX_OPEN_TASKS` (3) open jobs (samples on board plus jobs assigned and not yet collected; NOT a pickup whose window opens >60 min from now, nor an untouched Cartrack plan slot) is left out of smart ranking, the preview and the re-check's winners, unless that leaves nobody (then the best of them still wins) |
 | `src/lib/time.ts` | `vnDate`, `vnTimestamp`, `vnHoursMinutes`, `vnMinutesSinceMidnight`, `vnDayWindow`, `parseVnTimestamp` |
 | `src/lib/tat.ts` | Driver TAT: `legsForRoute` / `buildDayLegs` cut a day into **legs** (rides between consecutive stops, in the order actually worked), `MINS_PER_KM`, `targetMinsFor`, `summarize`. See `docs/driver-tat.md` |
-| `src/lib/pay.ts` | Part-time pay: `RATE_PER_HOUR_VND`/`RATE_PER_KM_VND`, `buildDayPay` (routes → paid jobs + chấm-công punches), `workedMinutes` (payroll's hours rule on the imported shift — see footgun 11), `hourPayFor`/`kmPayFor`. See `docs/driver-pay.md` |
+| `src/lib/pay.ts` | Part-time pay: `RATE_PER_HOUR_VND`/`RATE_PER_KM_VND`, `buildDayPay` (routes → paid jobs + chấm-công punches), `workedMinutes` (payroll's hours rule on the imported shift — see footgun 11), `hourPayFor`/`kmPayFor`. See `docs/handbook/driver-pay.md` |
 | `src/lib/tat-archive.ts` | `archiveDay` — fetch, price and **replace** one day in Supabase `tat_legs`, and (in the same pass, off the same routes) `pay_jobs` + `pay_punches` |
 | `src/lib/smart-recheck.ts` | Re-ranks the engine's OWN smart picks (recorded in `smart:recheck:<env>:<date>`; Cartrack can't say who assigned) whose pickup hasn't started, every cycle after 10 min with the driver; moves when the same ranking's winner arrives 5+ min sooner. Holder is measured with the job OFF their route, or they're anchored on its own pickup. `scripts/smart-recheck.test.mts` |
 | `src/lib/return-autocomplete.ts` | `completeArrivedReturns` — an open return ("… (về)") whose driver's live fix sits within 200 m of its drop-off PSC on two cycles ≥90 s apart is force-completed (driver forgot to tap). Reads the cycle's s4 + its live driver list (`getLiveDriversRecent`, one RPC only if smart ranking did not run); Redis only for a driver inside the circle. Never a return carrying KQ/VT, or with ends <0.5 km apart. Runs beside return creation; cleanup is handed s4 without the jobs it completed. `scripts/return-autocomplete.test.mts` |
@@ -426,7 +438,7 @@ These are the things most likely to burn a future agent working on this codebase
 
 1. **`job_status_id` and assignment can disagree — trust `delivery_driver_id`.** Cartrack can return status `4 (Assigned)` with `delivery_driver_id` null; it can also return status `2` with a `delivery_driver_id` already set (e.g. after a *manual* assignment the list lags at status 2). So a job is assigned iff `delivery_driver_id` is set, regardless of status — the cycle's status-2/4 partition checks this, otherwise a manually-assigned job gets re-flagged (NO MAPPING, etc.) every cycle.
 
-2. **Fetch jobs by `scheduled_delivery_ts`, not `create_ts`.** The cycle fetches today's jobs with `getJobsByDate` (all statuses, one call) / `getJobsByStatusAndDate`, both filtered on `scheduled_delivery_ts` — so multi-day parked jobs released from the proxy driver surface on their scheduled day. A `create_ts` filter (the old `getUnassignedJobs` approach, now removed) is fine for ad-hoc jobs but silently drops scheduled/planned ones; don't reintroduce it.
+2. **Use `scheduled_delivery_ts` for the dispatch day.** The engine reads the unrouted pool and timeline, with `getJobsByStatusAndDate` and `getJobsByDate` as REST fallbacks. Filtering by `create_ts` would lose planned and multi-day parked jobs.
 
 3. **`loadConfig` has an in-memory cache** (the Redis L2 blob sits between it and
    Supabase). It only re-reads after `invalidateConfigCache()` moves the shared stamp
@@ -440,7 +452,7 @@ These are the things most likely to burn a future agent working on this codebase
 
 5. **Duplicate detection exempts PSC tỉnh jobs by design.** The exempt label list lives in `DUPLICATE_EXEMPT_LABELS` at the top of `assign.ts`. The label string itself is `PSC_TINH_LABEL` exported from `psc-config.ts` — change it in one place.
 
-6. **Recurring per-job assign failures are dropped from the live log on purpose.** `NO DRIVER ON DUTY`, `NO MAPPING`, `CLASH`/`SUB CLASH`, on-leave-no-sub, `invalid driver_id`, and the smart `SMART skipped`/`on-break or unavailable` lines would re-print every cycle for the same stuck job, so `shouldStore` (via `LOG_DROP_PATTERNS` in `smart-log-kv.ts`) filters them out of the rolling run log. Instead each cycle writes a **snapshot** of these via `setFailedJobs` (key `assign:failed_jobs`), surfaced in the dashboard's **"Cần xử lý"** tab. If you add a new recurring failure reason, push it to `failedJobs` in `assign.ts` *and* add its string to `LOG_DROP_PATTERNS` — otherwise it will spam the live log again. One-off action errors (`SMART failed`, `Job failed`) are intentionally *not* dropped.
+6. **Recurring assignment failures appear in Cần xử lý.** Add each recurring reason to `failedJobs` in `assign.ts` for `setCycleSnapshot` and to `LOG_DROP_PATTERNS` in `smart-log-kv.ts` so `shouldStore` filters repeated log entries. Keep one-off errors such as `SMART failed` and `Job failed` visible.
 
 7. **Driver TAT measures LEGS, not jobs.** A leg is the ride between two consecutive
    stops on a driver's route, cut from the order they *actually* worked (stops sorted by
@@ -458,14 +470,7 @@ These are the things most likely to burn a future agent working on this codebase
    the day the worse a driver scored. Changing the rule requires re-archiving, because
    the clock is frozen onto the row like the distance. See `docs/driver-tat.md`.
 
-8. **TAT archiving rides the assign cron — do NOT add a schedule for it.** `/api/assign/cron`
-   calls `archiveSealedDays()` in `after()`, *before* the arm check so it still fires on
-   the overnight "disarmed" pings (the cheapest moment of the day, and the day is
-   genuinely finished by then). A Redis seal key makes it a no-op on every other ping;
-   it walks back 3 days oldest-first, one day per ping, releasing the seal on failure so
-   the next ping retries. Today is NOT its job — `/api/tat/me` refreshes today on demand.
-   Adding a cron-job.org entry for `/api/tat/archive` would just duplicate day-fetches.
-   Gate logic is covered by `scripts/tat-seal.test.mts`.
+8. **TAT archiving shares the dispatch cron.** Keep one seal schedule. Between 05:30 and 06:00 VN, `archiveSealedDays` checks yesterday first, then up to two older days, claiming at most one per ping. Failed seals are retryable. `/api/tat/me` serves closed days and can request a missing archive. See [driver TAT](docs/driver-tat.md) and `scripts/tat-seal.test.mts`.
 
 9. **A driver is ranked from where they have BEEN, never from where they are due.**
    Distance from one anchor point is the ranking's primary key, so an anchor that is
@@ -633,7 +638,7 @@ These are the things most likely to burn a future agent working on this codebase
     **Pay rides `archiveDay` — do NOT add a schedule for it** (same rule as footgun 8).
     `archivePay()` runs off the same routes the leg archive already fetched, after the
     legs are written, inside its own try/catch: a pay failure must never release the
-    seal and cost the day its legs. `scripts/pay.test.mts`, `docs/driver-pay.md`.
+    seal and cost the day its legs. `scripts/pay.test.mts`, `docs/handbook/driver-pay.md`.
 
 12. **The road-distance provider chain leads with VIETMAP, then Goong, then the
     second Goong account.** It used to be the other way round. The binding constraint
@@ -701,7 +706,7 @@ These are the things most likely to burn a future agent working on this codebase
     `scripts/smart-score.test.mts`.
 
 See `docs/business-rules.md` for deeper detail, `docs/cartrack-api.md` for API reference,
-`docs/driver-tat.md` for the TAT module, and `docs/driver-pay.md` for part-time pay.
+`docs/driver-tat.md` for the TAT module, and `docs/handbook/driver-pay.md` for part-time pay.
 
 ## CI/CD
 
@@ -716,7 +721,7 @@ git push origin master
 
 The **GitHub→Vercel integration auto-deploys `master` to production** within ~2 minutes of the push. That push is the whole deploy — do not also run `./deploy.sh`, or you get two redundant builds of the same commit (one CLI `>_`, one git `-o-`). Always run `npm run build` from `dashboard/` before pushing (Vercel runs the same build).
 
-**`./deploy.sh` is a fallback only** — use it if the GitHub integration is ever disabled or stalls. It enforces a clean tree in sync with `origin/master`, then runs `npx vercel --prod` from the repo root. **Never run `npx vercel --prod` directly** (especially from `dashboard/`, which has no `.vercel/` link — the CLI would create an orphan project instead of deploying to `diag-logistics`). The correct `.vercel/project.json` (`prj_DQHaXcRc31jOI58J7NU8cNK1iO4C` / `diag-logistics`) lives at the repo root — that is account A, retired 2026-11-05, so `./deploy.sh` now deploys to a dead project; B, C and D deploy only from their GitHub integrations.
+**Never run `npx vercel --prod` directly.** The historical `./deploy.sh` fallback targets the root account A project described here as retired. Verify the current project and account before considering any fallback. See [release and automation](docs/handbook/operations.md#release-and-automation).
 
 Production URL: **https://diag-logistics.vercel.app** — the one address every link,
 QR code, Zalo hook and cron job uses. It is a *movable* address that **rotates across
@@ -780,7 +785,7 @@ D's 30-day meter: 34 min after ~2.75 days holding → ~11–12 min a weekday.
 Observability on Hobby shows at most the last 12 hours.
 
 Already done — do not redo:
-- Dashboard status poll (90 s) stops while the tab is hidden and resumes on return.
+- Dashboard status poll (cycle-aware, 90 s fallback) stops while the tab is hidden and resumes on return.
 - /qr and /psc-tinh have NO polling timer: the list loads on open and on returning
   to the tab, at most once a minute (`MIN_REFRESH_MS`). /psc-tinh's 60 s timer only
   moves a local clock — no request. The /qr page shell is static (CDN), so a scan
@@ -790,7 +795,7 @@ Already done — do not redo:
   only the first create jobs (2026-11-09).
 - MISA leave sync posts only days not already on file — one read, the route's own
   duplicate rule (`onFile` in `leave-push.mjs`), was ~209 POSTs a morning (2026-11-09).
-- Dashboard status poll (/api/assign/status, every 90 s per open tab) answered
+- Dashboard status poll (/api/assign/status, formerly every 90 s per open tab) answered
   ~160 KB each time, ~150 KB of it config lists (`branchRules`, `gaps`,
   `unfinished`) that change only on a re-parse. The tab now sends the `parsedAt` it
   holds (`?parsed=`) and the server leaves the lists out when it matches (2026-11-11).

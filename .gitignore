@@ -6,7 +6,10 @@ build/
 *.spec
 *.egg-info/
 .env
-docs/
+**/docs/*
+!/docs/handbook/
+/docs/handbook/*
+!/docs/handbook/*.md
 _run_dashboard.py
 *.xlsx
 .vercel
