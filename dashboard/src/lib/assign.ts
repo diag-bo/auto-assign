@@ -1517,9 +1517,42 @@ async function loadDuePreassignments(
 }
 
 /**
- * Hand a Lịch cố định job straight to its row's pre-assigned driver. False when
- * the row names nobody, the driver is on leave, or Cartrack refuses — the caller
- * then lets the normal mapping / substitute logic cover the job.
+ * Who a Lịch cố định job goes to, given its row's pre-assigned driver and leave.
+ *
+ * Not on leave → that driver. On leave with exactly ONE substitute covering now →
+ * the substitute: the supervisor who named them meant "they take this driver's
+ * work", and a fixed trip is that driver's work. Before 2026-12-19 an absent
+ * pre-assigned driver dropped the job to the CONFIG, whose rule for the hour can
+ * name someone else entirely — Victoria Q2's 19:30 trip (Tú, off 15:00–21:30, sub
+ * Thành Long) went to Khải, the config's 16:40–20:00 driver. Anything else (no
+ * sub, 2+ subs, the 3PL marker) → `config`: the normal mapping / substitute path
+ * decides, as before. Pure, so scripts/schedule-preassign-sub.test.mts pins it.
+ */
+export function scheduleAssignee(
+  driverId: string,
+  leaveEntries: LeaveEntry[],
+):
+  | { kind: "driver"; driverId: string }
+  | { kind: "sub"; driverId: string; subName: string; reason: string }
+  | { kind: "config"; reason: string } {
+  const lc = isDriverOnLeave(driverId, leaveEntries);
+  if (!lc.onLeave) return { kind: "driver", driverId };
+  const reason = lc.reason ?? "leave";
+  const sub = resolveSubstitute(lc.entry!);
+  if (sub.status === "ok" && isValidDriverId(sub.subId) && sub.subId !== driverId) {
+    const subName = lc.entry!.subs.find((s) => s.id === sub.subId)?.name ?? "";
+    return { kind: "sub", driverId: sub.subId, subName, reason };
+  }
+  const why = sub.status === "clash" ? `${sub.subIds.length} người thay cùng trực`
+    : sub.status === "tpl" ? "3PL express thay" : "không có người thay";
+  return { kind: "config", reason: `${reason}, ${why}` };
+}
+
+/**
+ * Hand a Lịch cố định job straight to its row's pre-assigned driver — or to the
+ * substitute covering their leave (`scheduleAssignee`). False when the row names
+ * nobody, the driver is off with no single substitute, or Cartrack refuses — the
+ * caller then lets the normal mapping / substitute logic cover the job.
  */
 async function preassignScheduleJob(
   job: Job,
@@ -1533,17 +1566,20 @@ async function preassignScheduleJob(
   if (!pre) return false;
   const route = `${job.stops?.find((s) => s.stop_type_id === 1)?.customer_name ?? "—"} → ${job.stops?.find((s) => s.stop_type_id === 2)?.customer_name ?? "—"}`;
   const who = pre.driver_name || pre.driver_id;
-  const lc = isDriverOnLeave(pre.driver_id, leaveEntries);
-  if (lc.onLeave) {
-    log(`Job ${job.job_id} - Lịch cố định: ${who} đang nghỉ (${lc.reason ?? "leave"}) — normal assign | ${route}`, "INFO");
+  const target = scheduleAssignee(pre.driver_id, leaveEntries);
+  if (target.kind === "config") {
+    log(`Job ${job.job_id} - Lịch cố định: ${who} đang nghỉ (${target.reason}) — normal assign | ${route}`, "INFO");
     return false;
   }
-  const res = await assignJob(pre.driver_id, job.job_id, env);
+  const toWho = target.kind === "sub"
+    ? `${driverDisplayName(target.subName) || target.driverId} (thay ${driverDisplayName(who) || who}, ${target.reason})`
+    : who;
+  const res = await assignJob(target.driverId, job.job_id, env);
   if (res.status === 200) {
-    log(`Job ${job.job_id} - Lịch cố định → ${who} (pre-assigned, ${how}) | ${route}`, "OK");
+    log(`Job ${job.job_id} - Lịch cố định → ${toWho} (pre-assigned, ${how}) | ${route}`, "OK");
     return true;
   }
-  log(`Job ${job.job_id} - Lịch cố định pre-assign to ${who} failed (HTTP ${res.status}) — normal assign | ${route}`, "WARN");
+  log(`Job ${job.job_id} - Lịch cố định pre-assign to ${toWho} failed (HTTP ${res.status}) — normal assign | ${route}`, "WARN");
   return false;
 }
 
