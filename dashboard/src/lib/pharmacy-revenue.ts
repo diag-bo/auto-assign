@@ -18,9 +18,9 @@ export const REPORT_URL = "https://api.labcenter.vn/spc-pos/api/pharmacy/report"
 export const MAX_DAYS = 31;
 
 /** Labcenter's from/to for VN days `from`..`to` (UTC, as its own screen sends them). */
-export function reportQuery(from: string, to: string): string {
+export function reportQuery(from: string, to: string, clock?: string): string {
   const f = `${addDays(from, -1)}T17:00:00+00:00`;
-  const t = `${to}T16:59:59+00:00`;
+  const t = new Date(to + "T" + (clock ?? "23:59") + ":59+07:00").toISOString().slice(0, 19) + "+00:00";
   return `export_option=0&from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`;
 }
 

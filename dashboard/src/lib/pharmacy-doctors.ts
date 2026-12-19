@@ -1,19 +1,10 @@
 import { receptionistFetch } from "./labcenter";
-import { getMonthToDateInvoices, type KiotInvoice } from "./kiotviet";
+import { payments } from "./pharmacy-sales";
 import { missingPharmacySupabaseEnv, sbSelectAll } from "./supabase-rest";
 import { addDays, vnDate } from "./time";
 
 // ── Pharmacy revenue by prescribing doctor, month to date ────────────────────
-// Three systems, joined on two keys (verified on November 2026, 93% of revenue
-// reached a doctor; the rest were genuine walk-in sales with no visit):
-//
-//   KiotViet invoice.OrderCode ("DH000534")
-//     = Sapoche pharmacy order.kiotviet_order_code      → its reference_vid (the visit)
-//     = Sapoche prescription request.access_number      → doctor_name
-//
-// Both Sapoche reads work on the receptionist login the /sales pages already use;
-// no pharmacist account is needed.
-
+// Payment VID identifies the pharmacy order. Its reference_vid identifies the prescription visit.
 const PHARMACY_ORDERS = "https://api.labcenter.vn/spc-pos/api/pharmacy/orders";
 const PRESCRIPTIONS = "https://api-bknd.labcenter.vn/api/v1/user/prescription-requests/list";
 
@@ -25,7 +16,7 @@ const PRESCRIPTION_LOOKBACK_DAYS = 120;
 const PARALLEL = 25;
 
 interface PharmacyOrder {
-  kiotviet_order_code: string | null;
+  reference_order_id: string | null;
   reference_vid: string | null;
   status: string;
 }
@@ -101,7 +92,7 @@ export interface DoctorReport {
 // so a drug sold out during the day still reads as in stock. A line whose drug is not
 // identified yet reads as NOT in stock. Days with no morning count are left out.
 //
-// Bought = the prescription's visit (Labcenter access_number) has a KiotViet invoice
+// Bought = the prescription's visit (Labcenter access_number) has a Labcenter payment
 // this month, through the same pharmacy-order link as the revenue above; partly
 // bought counts as bought. Prescription lines reach Supabase the morning after
 // (pharmacy-sync.ts), so today's prescriptions are not in yet.
@@ -223,7 +214,7 @@ async function loadStockedInputs(from: string, to: string): Promise<{ lines: RxF
  *  several doctors is split evenly — nothing says which line came from whom — so
  *  the doctors still add up to the month's revenue. */
 export function groupByDoctor(
-  invoices: KiotInvoice[],
+  invoices: { code: string; orderCode: string; total: number }[],
   doctorsByOrderCode: Map<string, string[]>
 ): Omit<DoctorReport, "month" | "stocked"> {
   const byName = new Map<string, DoctorLine>();
@@ -253,17 +244,17 @@ export async function getDoctorRevenueMtd(date: string = vnDate()): Promise<Doct
   const monthStart = `${date.slice(0, 7)}-01`;
   const to = addDays(date, 1);
   const [invoices, orders, stockedInputs] = await Promise.all([
-    getMonthToDateInvoices(date),
+    payments(monthStart, date),
     pharmacyOrders(addDays(monthStart, -ORDER_LOOKBACK_DAYS), to),
     loadStockedInputs(monthStart, date).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })),
   ]);
 
-  // A cancelled order can share its KiotViet code with the one re-made after it.
+  // A cancelled order can share its order ID with the one re-made after it.
   const visitByOrderCode = new Map<string, string>();
   for (const o of orders) {
-    if (!o.kiotviet_order_code || !o.reference_vid) continue;
-    if (o.status === "canceled" && visitByOrderCode.has(o.kiotviet_order_code)) continue;
-    visitByOrderCode.set(o.kiotviet_order_code, o.reference_vid);
+    if (!o.reference_order_id || !o.reference_vid) continue;
+    if (o.status === "canceled" && visitByOrderCode.has(o.reference_order_id)) continue;
+    visitByOrderCode.set(String(o.reference_order_id), o.reference_vid);
   }
 
   const visits = [...new Set(invoices.map((i) => visitByOrderCode.get(i.orderCode)).filter((v): v is string => !!v))];

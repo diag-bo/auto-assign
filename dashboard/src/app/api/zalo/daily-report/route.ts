@@ -75,9 +75,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     // Say the token died rather than pushing 0đ, which reads as a real bad day.
     text =
-      e instanceof KiotAuthError
-        ? `🔑 Không lấy được doanh thu hôm nay: ${e.message}\nCần cập nhật thông tin đăng nhập KiotViet.`
-        : "⚠️ Lỗi khi lấy số liệu từ KiotViet cho báo cáo chiều.";
+      "⚠️ Lỗi khi lấy số liệu từ Labcenter. Thử lại sau ít phút.";
     console.error("[daily-report] stats failed", e);
   }
 

@@ -1,4 +1,5 @@
-import { getSalesStats, getMonthToDateStats, formatVnd, formatVnDate } from "./kiotviet";
+import { getSalesStats, getMonthToDateStats } from "./pharmacy-sales";
+import { formatVnd, formatVnDate } from "./kiotviet";
 import { vnDate, addDays, vnHoursMinutes } from "./time";
 import { getDoctorRevenueMtd, type DoctorReport } from "./pharmacy-doctors";
 
@@ -72,7 +73,7 @@ export function normalize(s: string): string {
 }
 
 export const HELP = [
-  "🤖 Bot doanh thu KiotViet",
+  "🤖 Bot doanh thu Labcenter",
   "",
   "• doanh thu — số liệu hôm nay",
   "• hôm qua — số liệu hôm qua",
@@ -100,7 +101,7 @@ function extractDate(t: string, today: string): string | null {
   const [, d, m, y] = dmy;
   const day = Number(d);
   const month = Number(m);
-  // Reject impossible dates rather than asking KiotViet about 2026-13-45.
+  // Reject impossible dates rather than asking Labcenter about 2026-13-45.
   if (day < 1 || day > 31 || month < 1 || month > 12) return null;
 
   return `${y ?? today.slice(0, 4)}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
