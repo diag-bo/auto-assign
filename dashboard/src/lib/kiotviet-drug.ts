@@ -25,6 +25,28 @@ export interface NewKiotDrug {
   country: string;        // Nước sản xuất, as DAV writes it
   prescription: boolean;  // Thuốc kê đơn
   dosageForm?: string;    // DAV's Dạng bào chế: "Viên nén bao phim" → route Uống
+  /** TPCN / TBYT (user, 2026-12-19): goods, not a medicine — no drug block, no kê
+   *  đơn, put in `categoryId` (pickCategory); the number goes in the description. */
+  kind?: "drug" | "tpcn" | "tbyt";
+  categoryId?: number;
+}
+
+export interface KiotCategory { id: number; name: string }
+
+/** KiotViet product groups (Nhóm hàng) a TPCN / TBYT goes into, best first, by name
+ *  with accents and case aside. nhathuocdiag had no TPCN group on 2026-12-19 (Bông
+ *  Băng, Chỉ Nha Khoa, Dụng cụ y tế, Dung dịch vệ sinh, Thuốc, Thuốc bổ, Thuốc không
+ *  kê đơn): a group named "Thực phẩm chức năng" made in KiotViet is used from then on. */
+const GROUPS: Record<"tpcn" | "tbyt", string[]> = {
+  tpcn: ["thuc pham chuc nang", "tpcn", "thuc pham bao ve suc khoe", "thuc pham", "thuoc bo"],
+  tbyt: ["thiet bi y te", "tbyt", "trang thiet bi y te", "dung cu y te", "vat tu y te"],
+};
+export function pickCategory(kind: "tpcn" | "tbyt", groups: KiotCategory[]): KiotCategory | null {
+  for (const want of GROUPS[kind]) {
+    const hit = groups.find((g) => plain(g.name) === want);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /** KiotViet's own id for the route "Uống" (GlobalRoaId), read off its edit form's
@@ -76,6 +98,7 @@ export function newDrugProblem(d: NewKiotDrug): string {
   if (!d.unit.trim()) return "Thiếu đơn vị tính";
   if (!(Number.isSafeInteger(d.basePrice) && d.basePrice > 0)) return "Giá bán phải là số đồng lớn hơn 0";
   if (d.code && !/^[A-Z0-9-]{3,30}$/.test(d.code)) return "Mã hàng chỉ gồm chữ in hoa, số và dấu -";
+  if (d.kind && d.kind !== "drug" && !(Number.isSafeInteger(d.categoryId) && (d.categoryId ?? 0) > 0)) return "Chưa có nhóm hàng KiotViet cho loại này";
   return "";
 }
 
@@ -87,26 +110,32 @@ export function addManyParts(d: NewKiotDrug, retailerId: number): [string, strin
   // DrugCode too, as a catalogue pick does; for a number KiotViet's catalogue does
   // not know, it then dropped the whole drug block (batch 1, 14/12: no SĐK, hoạt
   // chất, hàm lượng on all 7 products).
-  const regNo = d.regNo.trim();
-  const country = countryCode(d.country);
-  const prescription = d.prescription ? 1 : 0;
-  const route = oralRoute(d.dosageForm);
-  const packaging = d.packaging.trim();
+  const goods = !!d.kind && d.kind !== "drug";
+  const regNo = goods ? "" : d.regNo.trim();
+  const country = goods ? "" : countryCode(d.country);
+  const prescription = !goods && d.prescription ? 1 : 0;
+  const route = goods ? "" : oralRoute(d.dosageForm);
+  const packaging = goods ? "" : d.packaging.trim();
+  // A TPCN / TBYT has no drug block: its số công bố / lưu hành and box go in the description.
+  const description = goods
+    ? [d.regNo.trim() && `${d.kind === "tbyt" ? "Số lưu hành" : "Số công bố"}: ${d.regNo.trim()}`, d.packaging.trim() && `Quy cách: ${d.packaging.trim()}`,
+      d.manufacturer.trim() && `Hãng: ${d.manufacturer.trim()}`].filter(Boolean).join(" · ")
+    : "";
   const product = {
-    Id: 0, ProductType: 2, CategoryId: DRUG_CATEGORY_ID, CategoryName: "", isActive: false, VariantCount: 0,
+    Id: 0, ProductType: 2, CategoryId: goods ? d.categoryId ?? 0 : DRUG_CATEGORY_ID, CategoryName: "", isActive: false, VariantCount: 0,
     AllowsSale: true, isDeleted: false, Code: d.code, BasePrice: d.basePrice, Cost: 0, LatestPurchasePrice: 0,
     OnHand: 0, OnOrder: 0, OnHandCompareMin: 0, OnHandCompareMax: 0, CompareOnHand: 0, CompareCost: 0,
     CompareBasePrice: 0, CompareCode: "", CompareBarcode: "", CompareUnit: "", CompareMinQuantity: 0,
     CompareMaxQuantity: 0, CompareCategoryId: 0, Reserved: 0, ActualReserved: 0, MinQuantity: 0,
     MaxQuantity: 999999999, CustomId: 0, CustomValue: 0, MasterProductId: 0, Unit: capitalized(d.unit.trim()),
     ConversionValue: 1, OrderTemplate: "", IsLotSerialControl: false, IsRewardPoint: false, FormulaCount: 0,
-    Barcode: "", PageSize: 0, IsBatchExpireControl: true, Type4: 2, oldBaseUnit: "", Description: "",
+    Barcode: "", PageSize: 0, IsBatchExpireControl: !goods, Type4: 2, oldBaseUnit: "", Description: description,
     GenuineGuarantees: [], StoreGuarantees: [],
     RepeatGuarantee: { Uuid: -1, TimeType: 2, ProductId: 0, RetailerId: retailerId, Description: "Toàn bộ sản phẩm" },
-    ProductFormulas: [], Name: d.name.trim(), IsMedicineProduct: true, RegistrationNo: regNo,
-    ActiveElement: d.ingredient.trim(), Content: d.strength.trim(), PackagingSize: packaging,
+    ProductFormulas: [], Name: d.name.trim(), IsMedicineProduct: !goods, RegistrationNo: regNo,
+    ActiveElement: goods ? "" : d.ingredient.trim(), Content: goods ? "" : d.strength.trim(), PackagingSize: packaging,
     GlobalRoaId: route ? ORAL_ROA_ID : null, RetailerRoaId: null, RouteOfAdministration: route,
-    GlobalManufacturerName: d.manufacturer.trim(), GlobalManufacturerCountryName: d.country.trim(),
+    GlobalManufacturerName: goods ? "" : d.manufacturer.trim(), GlobalManufacturerCountryName: goods ? "" : d.country.trim(),
     GlobalManufacturerCountryId: country === "VN" ? VN_COUNTRY_ID : null,
     ManufacturerId: null, GlobalManufacturerId: null, ListPriceBookDetail: [], ProductFormulasOld: [],
     ProductImages: [], DrugCode: "", DrugUnit: "", ManufacturerCode: "", CountryCode: country,

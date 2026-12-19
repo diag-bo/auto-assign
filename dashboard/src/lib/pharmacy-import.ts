@@ -16,8 +16,17 @@ export interface Vendor { id: number; code: string | null; name: string; zalo_gr
 export const VENDORS_CHANGED = "pharmacy:vendors-changed";
 export const vendorsChanged = () => { if (typeof window !== "undefined") window.dispatchEvent(new Event(VENDORS_CHANGED)); };
 
+/** What a row is (user, 2026-12-19): a drug — Nghị định 163 sets its price and its
+ *  SĐK comes from DAV — or a TPCN (thực phẩm chức năng) / TBYT (thiết bị, vật tư y
+ *  tế), which the decree does not cover: its selling price is typed, it is created in
+ *  KiotViet as goods (not a medicine) in its own product group, no kê đơn. */
+export type ItemKind = "drug" | "tpcn" | "tbyt";
+export const KIND_LABEL: Record<ItemKind, string> = { drug: "Thuốc", tpcn: "TPCN", tbyt: "TBYT" };
+export const isDrug = (r: Pick<ImportRow, "kind">) => (r.kind ?? "drug") === "drug";
+
 /** One row of the batch table. Strings, because they come from typing and pasting. */
 export interface ImportRow {
+  kind: ItemKind;
   name: string;          // Tên thuốc
   code: string;          // Item code = KiotViet Mã hàng
   active: string;        // hoạt chất + hàm lượng, goes after "/" in the display name
@@ -29,7 +38,8 @@ export interface ImportRow {
   per_box: string;       // selling units in that box; "" = worked out from packaging (unitsPerBox)
   vat: string;           // VAT %, "5"
   reg_no: string;
-  rx: boolean;           // thuốc kê đơn (KiotViet only)
+  rx: boolean;           // thuốc kê đơn (KiotViet only; drugs only)
+  sell_price: string;    // TPCN / TBYT only: the selling price of one unit, VAT included, typed
   // Filled by a DAV pick, sent to KiotViet, not to the ERP file.
   ingredient: string; strength: string; company: string; country: string;
   dosage_form: string;   // DAV's Dạng bào chế, for the Danh mục entry the batch makes
@@ -44,7 +54,7 @@ export function normalizeRow<R extends Partial<ImportRow> & { cost?: string }>(r
   return { ...emptyRow(), ...rest, ...old } as ImportRow & Omit<R, "cost">;
 }
 export const emptyRow = (): ImportRow => ({
-  name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: true,
+  kind: "drug", name: "", code: "", active: "", unit: "", packaging: "", pack_all: "", vendor_id: null, box_cost: "", per_box: "", vat: "5", reg_no: "", rx: true, sell_price: "",
   ingredient: "", strength: "", company: "", country: "", dosage_form: "", rx_names: [],
 });
 
@@ -90,8 +100,11 @@ export const perBox = (r: ImportRow) => num(r.per_box) || unitsPerBox(r.packagin
 export const costInclVat = (r: ImportRow) => unitCostFromBox(num(r.box_cost), perBox(r));
 /** The ERP wants the price of one unit BEFORE VAT; the row holds a box with VAT. */
 export const costExVat = (r: ImportRow) => Math.round(costInclVat(r) / (1 + vatRate(r) / 100));
-/** "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG". */
-export const displayName = (r: ImportRow) => `${r.name.trim()}/${r.active.trim().toUpperCase()}`;
+/** "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG"; a TPCN / TBYT with no
+ *  ingredient typed is its name alone. */
+export const displayName = (r: ImportRow) => (r.active.trim() || isDrug(r) ? `${r.name.trim()}/${r.active.trim().toUpperCase()}` : r.name.trim());
+/** A TPCN / TBYT's typed selling price of one unit (0 = none). */
+export const sellPrice = (r: Pick<ImportRow, "sell_price">) => num(r.sell_price ?? "");
 export const vendorLabel = (v: Vendor) => `${v.code ?? ""} ${v.name}`.trim();
 
 /** What stops a row from being submitted, in the words the table shows. */
@@ -102,9 +115,11 @@ export const packAll = (r: Pick<ImportRow, "pack_all" | "packaging">) => r.pack_
 
 export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   const out: string[] = [];
-  if (!r.name.trim()) out.push("tên thuốc");
+  const drug = isDrug(r);
+  if (!r.name.trim()) out.push(drug ? "tên thuốc" : "tên sản phẩm");
   if (!/^[A-Z0-9-]{3,30}$/.test(r.code.trim())) out.push("mã hàng");
-  if (!r.active.trim()) out.push("hoạt chất");
+  if (drug && !r.active.trim()) out.push("hoạt chất");
+  if (!drug && !(sellPrice(r) > 0)) out.push("giá bán 1 đv");
   if (!r.unit.trim()) out.push("đơn vị");
   if (!r.packaging.trim()) out.push("quy cách");
   else if (packOptions(packAll(r)).length > 1 && r.packaging === packAll(r)) out.push("chọn hộp ở quy cách");
@@ -141,7 +156,9 @@ export function batchName(at: Date): string {
 
 /** The columns a paste fills, left to right, as the table shows them. */
 // The vendor is no column: it is picked ONCE for the whole batch (user, 2026-12-10).
-export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "box_cost", "vat", "reg_no", "rx"] as const;
+// "rx" is the Loại column (Thuốc kê đơn / không kê đơn / TPCN / TBYT); the typed
+// selling price of a TPCN / TBYT comes last so pastes laid out before it still fit.
+export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "box_cost", "vat", "reg_no", "rx", "sell_price"] as const;
 export type PasteColumn = (typeof PASTE_COLUMNS)[number] | "vendor_id";
 
 /** Excel puts tabs between cells and newlines between rows; a quoted cell may hold
@@ -175,12 +192,19 @@ export function matchVendor(text: string, vendors: Vendor[]): Vendor | null {
   return vendors.find((v) => fold(v.name) === t || fold(vendorLabel(v)) === t) ?? null;
 }
 
-const YES = new Set(["x", "1", "co", "yes", "true", "ke don", "y"]);
+const YES = new Set(["x", "1", "co", "yes", "true", "ke don", "y", "thuoc ke don", "thuoc - ke don", "thuoc · ke don"]);
+/** A pasted Loại: "TPCN", "Thực phẩm chức năng" → tpcn; "TBYT", "Thiết bị / vật tư / dụng cụ y tế" → tbyt; anything else is a drug. */
+export function kindOf(value: string): ItemKind {
+  const t = fold(value);
+  if (/\btpcn\b|thuc pham|bao ve suc khoe/.test(t)) return "tpcn";
+  if (/\btbyt\b|thiet bi|vat tu|dung cu|trang thiet bi/.test(t)) return "tbyt";
+  return "drug";
+}
 /** Put one pasted value into a row; a vendor that matches nothing is left unset. */
 export function setPasted(r: ImportRow, col: PasteColumn, value: string, vendors: Vendor[]): ImportRow {
   if (col === "vendor_id") return { ...r, vendor_id: matchVendor(value, vendors)?.id ?? null };
-  if (col === "rx") return { ...r, rx: YES.has(fold(value)) };
-  if (col === "box_cost" || col === "per_box") return { ...r, [col]: value.replace(/[^\d]/g, "") };
+  if (col === "rx") { const kind = kindOf(value); return kind === "drug" ? { ...r, kind, rx: YES.has(fold(value)) } : { ...r, kind, rx: false }; }
+  if (col === "box_cost" || col === "per_box" || col === "sell_price") return { ...r, [col]: value.replace(/[^\d]/g, "") };
   if (col === "vat") return { ...r, vat: value.replace(/[^\d.]/g, "") };
   if (col === "code") return { ...r, code: value.toUpperCase().replace(/\s+/g, "") };
   return { ...r, [col]: value };

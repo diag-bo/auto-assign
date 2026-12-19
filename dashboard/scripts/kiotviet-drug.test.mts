@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/kiotviet-drug.test.mts
  */
 import assert from "node:assert/strict";
-import { addManyParts, countryCode, newDrugProblem, oralRoute, ORAL_ROA_ID, type NewKiotDrug } from "../src/lib/kiotviet-drug.ts";
+import { addManyParts, countryCode, newDrugProblem, oralRoute, ORAL_ROA_ID, pickCategory, type NewKiotDrug } from "../src/lib/kiotviet-drug.ts";
 
 const lyp: NewKiotDrug = {
   code: "LYPST-003", name: "Lypstaplus 20/10", unit: "viên", basePrice: 13603, regNo: "890110192823",
@@ -73,3 +73,34 @@ assert.match(newDrugProblem({ ...lyp, unit: " " }), /đơn vị/);
 assert.match(newDrugProblem({ ...lyp, code: "lypst 3" }), /Mã hàng/);
 
 console.log("kiotviet-drug ok");
+
+// ── TPCN / TBYT (user, 2026-12-19): goods in their own group, no drug block ──
+{
+  const groups = [{ id: 1, name: "Bông Băng" }, { id: 2, name: "Dụng cụ y tế" }, { id: 3, name: "Thuốc" }, { id: 4, name: "Thuốc bổ" }];
+  assert.equal(pickCategory("tbyt", groups)?.id, 2);
+  assert.equal(pickCategory("tpcn", groups)?.id, 4);                                   // no TPCN group yet: Thuốc bổ
+  assert.equal(pickCategory("tpcn", [...groups, { id: 9, name: "Thực phẩm chức năng" }])?.id, 9);   // a real one wins
+  assert.equal(pickCategory("tbyt", [{ id: 3, name: "Thuốc" }]), null);
+  const goods: NewKiotDrug = { code: "OMEGA-001", name: "Omega 3", unit: "viên", basePrice: 5000, regNo: "1234/2024/ĐKSP", ingredient: "Dầu cá",
+    strength: "1000mg", packaging: "Hộp 100 viên", manufacturer: "Blackmores", country: "Australia", prescription: true, kind: "tpcn", categoryId: 4 };
+  assert.equal(newDrugProblem(goods), "");
+  assert.match(newDrugProblem({ ...goods, categoryId: undefined }), /nhóm hàng/);
+  const parts = Object.fromEntries(addManyParts(goods, 7));
+  const [p] = JSON.parse(parts.ListProductsString);
+  assert.equal(p.IsMedicineProduct, false);
+  assert.equal(p.CategoryId, 4);
+  assert.equal(p.RegistrationNo, "");
+  assert.equal(p.ActiveElement, "");
+  assert.equal(p.PrescriptionStatus, 0);
+  assert.equal(p.IsBatchExpireControl, false);
+  assert.equal(p.BasePrice, 5000);
+  assert.match(p.Description, /Số công bố: 1234\/2024\/ĐKSP/);
+  assert.match(p.Description, /Quy cách: Hộp 100 viên/);
+  assert.equal(parts.PrescriptionStatus, "0");
+  // a drug is unchanged by the new fields
+  const [d] = JSON.parse(Object.fromEntries(addManyParts({ ...goods, kind: "drug" }, 7)).ListProductsString);
+  assert.equal(d.IsMedicineProduct, true);
+  assert.equal(d.RegistrationNo, "1234/2024/ĐKSP");
+  assert.notEqual(d.CategoryId, 4);
+}
+console.log("kiotviet goods: ok");
