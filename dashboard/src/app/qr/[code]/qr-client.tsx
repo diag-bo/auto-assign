@@ -780,9 +780,9 @@ function D001Receivers() {
 function RequestTime({ at, big = false }: { at: string | null; big?: boolean }) {
   if (!at) return null;
   return (
-    <span title={`Yêu cầu lúc ${at}`}
+    <span
       className={`ml-1.5 inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 align-middle font-bold tabular-nums text-blue-800 ring-1 ring-blue-200 ${big ? "text-[13px]" : "text-[12px]"}`}>
-      <Clock aria-hidden className="h-3 w-3" /><span className="font-semibold text-blue-700">Yêu cầu</span>{at}
+      <span className="font-semibold text-blue-700">Chuyến</span>{at}
     </span>
   );
 }
