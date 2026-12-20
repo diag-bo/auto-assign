@@ -12,8 +12,8 @@
  */
 
 import { useEffect, useState } from "react";
-import { Loader2, AlertCircle, Clock, Route, PartyPopper, SquareParking, Info } from "lucide-react";
-import { comparePayMonths, totalChange, type PayMonthRow, type PayChange } from "@/lib/pay-compare";
+import { Loader2, AlertCircle, Clock, Route, PartyPopper, SquareParking, Info, ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { comparePayMonths, totalChange, sortChanges, type PayMonthRow, type PayChange, type ChangeSortKey } from "@/lib/pay-compare";
 import { foldName } from "@/lib/driver-cell";
 import { DriverName } from "./driver-name";
 
@@ -56,6 +56,25 @@ const mainPart = (r: Pick<PayChange, Part>): Part | null => {
   return r[best] === 0 ? null : best;
 };
 
+/** A sortable column header: click sorts by the column's size, largest first;
+ *  a second click flips it. */
+function SortHead({ k, sort, onSort, className, title, children }: {
+  k: ChangeSortKey; sort: { key: ChangeSortKey; desc: boolean }; onSort: (k: ChangeSortKey) => void;
+  className: string; title?: string; children: React.ReactNode;
+}) {
+  const on = sort.key === k;
+  const Icon = !on ? ArrowUpDown : sort.desc ? ArrowDown : ArrowUp;
+  return (
+    <th className={className} title={title} aria-sort={on ? (sort.desc ? "descending" : "ascending") : "none"}>
+      <button type="button" onClick={() => onSort(k)}
+        className={`inline-flex items-center gap-1 rounded px-1 -mx-1 hover:bg-slate-200 hover:text-slate-900 ${on ? "text-slate-900" : ""}`}>
+        {children}
+        <Icon className={`size-3.5 ${on ? "" : "text-slate-400"}`} aria-hidden />
+      </button>
+    </th>
+  );
+}
+
 const tone = (v: number) => (v > 0 ? "text-slate-900" : v < 0 ? "text-rose-700" : "text-slate-400");
 
 export function PayComparePanel({
@@ -64,6 +83,8 @@ export function PayComparePanel({
   cur: MonthReply; prevMonth: string; curLabel: string; prevLabel: string; needle: string;
 }) {
   // Keyed by month, so a month switch never shows the wrong one while loading.
+  const [sort, setSort] = useState<{ key: ChangeSortKey; desc: boolean }>({ key: "delta", desc: true });
+  const onSort = (k: ChangeSortKey) => setSort((s) => (s.key === k ? { key: k, desc: !s.desc } : { key: k, desc: true }));
   const [loaded, setLoaded] = useState<{ month: string; reply?: MonthReply; error?: string } | null>(null);
   const hit = cache.get(prevMonth);
   const mine = loaded?.month === prevMonth ? loaded : null;
@@ -98,7 +119,7 @@ export function PayComparePanel({
 
   const all = comparePayMonths(prev.drivers, cur.drivers);
   const team = totalChange(all);
-  const rows = needle ? all.filter((r) => foldName(r.driver_name).includes(needle)) : all;
+  const rows = sortChanges(needle ? all.filter((r) => foldName(r.driver_name).includes(needle)) : all, sort.key, sort.desc);
   const teamMain = mainPart(team);
 
   return (
@@ -136,13 +157,14 @@ export function PayComparePanel({
           <thead className="sticky top-0 z-20 bg-slate-50 text-slate-600 text-xs">
             <tr className="h-9">
               <th className="text-left font-semibold px-3 py-2">Tài xế</th>
-              <th className="text-right font-semibold px-2 py-2">{prevLabel} (đ)</th>
-              <th className="text-right font-semibold px-2 py-2">{curLabel} (đ)</th>
-              <th className="text-right font-semibold px-3 py-2 border-r border-slate-200">Chênh lệch</th>
+              <SortHead k="prev_total" sort={sort} onSort={onSort} className="text-right font-semibold px-2 py-2">{prevLabel} (đ)</SortHead>
+              <SortHead k="cur_total" sort={sort} onSort={onSort} className="text-right font-semibold px-2 py-2">{curLabel} (đ)</SortHead>
+              <SortHead k="delta" sort={sort} onSort={onSort} className="text-right font-semibold px-3 py-2 border-r border-slate-200"
+                title="Sắp xếp theo độ lớn của chênh lệch, tăng hay giảm đều tính">Chênh lệch</SortHead>
               {PARTS.map(({ key, label, Icon, title }) => (
-                <th key={key} className="text-right font-semibold px-3 py-2" title={title}>
-                  <span className="inline-flex items-center gap-1"><Icon className="size-3.5" aria-hidden />{label}</span>
-                </th>
+                <SortHead key={key} k={key} sort={sort} onSort={onSort} className="text-right font-semibold px-3 py-2" title={title}>
+                  <Icon className="size-3.5" aria-hidden />{label}
+                </SortHead>
               ))}
             </tr>
           </thead>
@@ -179,7 +201,7 @@ export function PayComparePanel({
         <Info className="size-3.5 mt-0.5 shrink-0" aria-hidden />
         <span>
           Tổng = tiền giờ + tiền km + tiền gửi xe đã duyệt. Giờ + Km + Ngày lễ + Gửi xe = Chênh lệch. Giờ: tiền giờ theo giá thường (gồm BO Runner). Ngày lễ: chỉ phần cộng thêm của hệ số ngày lễ. Gửi xe: chỉ khoản đã duyệt.
-          Số in đậm là phần làm thay đổi nhiều nhất. Số đỏ là giảm.
+          Số in đậm là phần làm thay đổi nhiều nhất. Số đỏ là giảm. Bấm tiêu đề cột để xếp theo độ lớn (tăng hay giảm đều tính), bấm lần nữa để đảo chiều.
         </span>
       </p>
     </div>

@@ -4,7 +4,7 @@
  *
  *   npx tsx scripts/pay-compare.test.mts
  */
-import { comparePayMonths, totalChange, type PayMonthRow } from "../src/lib/pay-compare";
+import { comparePayMonths, totalChange, sortChanges, type PayMonthRow } from "../src/lib/pay-compare";
 import { hoursPayFor, kmPayFor } from "../src/lib/pay";
 
 let failures = 0;
@@ -60,6 +60,18 @@ console.log("older reply without the new fields");
 console.log("nobody paid in either month is left out");
 {
   check("zero rows dropped", comparePayMonths([month("z", 0, 0, 0)], []).length === 0);
+}
+
+console.log("sort by absolute value");
+{
+  const rows = comparePayMonths([month("up", 6000, 0, 100), month("down", 9000, 0, 500), month("flat", 6000, 0, 100)],
+    [month("up", 6600, 0, 100), month("down", 6000, 0, 100), month("flat", 6000, 0, 100)]);
+  const byKm = sortChanges(rows, "by_km");
+  check("a drop ranks by its size, above a smaller rise", byKm[0].driver_id === "down");
+  const byHours = sortChanges(rows, "by_hours");
+  check("hours: −1.500.000 before +300.000 before 0", byHours.map((r) => r.driver_id).join() === "down,up,flat");
+  check("ascending flips it", sortChanges(rows, "by_hours", false).map((r) => r.driver_id).join() === "flat,up,down");
+  check("input untouched", rows === rows && rows.length === 3);
 }
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }

@@ -112,3 +112,15 @@ export function totalChange(rows: PayChange[]): Omit<PayChange, "driver_id" | "d
     d_holiday_mins: sum("d_holiday_mins"), d_days: sum("d_days"),
   };
 }
+
+/** Columns the compare table sorts on. */
+export type ChangeSortKey = "delta" | "by_hours" | "by_km" | "by_holiday" | "by_parking" | "prev_total" | "cur_total";
+
+/** Sort by the SIZE of a column (user, 2026-12-20: "sort by absolute values"),
+ *  so a 2 tr drop and a 2 tr rise sit together at the top. Largest first unless
+ *  `desc` is false; a tie goes by name. Returns a new array. */
+export function sortChanges(rows: PayChange[], key: ChangeSortKey, desc = true): PayChange[] {
+  const dir = desc ? -1 : 1;
+  return [...rows].sort((a, b) =>
+    dir * (Math.abs(a[key]) - Math.abs(b[key])) || a.driver_name.localeCompare(b.driver_name, "vi"));
+}
