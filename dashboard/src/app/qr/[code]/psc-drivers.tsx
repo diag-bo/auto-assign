@@ -6,7 +6,7 @@
  * person, a DC (FT) + PT pair merged (lib/psc-roster.ts, user 2026-12-19).
  *
  * Today is asked for when the page opens (user, 2026-12-20: "without clicking"), tomorrow
- * on a tap. The answer is cached at the CDN for 30 min (the route says why), so the dots
+ * on a tap. The answer is cached at the CDN for 2 h (the route says why), so the dots
  * are re-read here on the phone's own clock each minute (`atMinute`) — a local timer, no
  * request. A day is asked again only after 5 min, when the branch opens the block or
  * switches day.

@@ -20,13 +20,13 @@ export const preferredRegion = "sin1";
  * copy the engine uses), leave (same), the driver roster (Supabase, 5 min per instance)
  * and the client → PSC map (Supabase, once per instance per day). No Cartrack call.
  *
- * A good answer is kept at Vercel's CDN for CDN_KEEP_S (user, 2026-12-20: leave and
- * config rarely change within the half hour), so every PC of a branch shares one call.
+ * A good answer is kept at Vercel's CDN for CDN_KEEP_S (2 h; user, 2026-12-20: leave rarely
+ * changes, "make it longer" than the 30 min first offered), so every PC of a branch shares one call.
  * The clock is NOT in that answer's meaning: the page re-reads who is on shift / off
  * right now on its own clock (psc-roster-clock.ts), so a cached copy never shows a
  * stale dot. The page puts the day in the URL (`&d=`), so a new day is a new cache entry.
  */
-const CDN_KEEP_S = 30 * 60;
+const CDN_KEEP_S = 2 * 60 * 60;
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code") ?? "";
   const route = PSC_ROUTES.find((r) => r.pickup === code);
