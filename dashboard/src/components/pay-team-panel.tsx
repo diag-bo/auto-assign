@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, AlertCircle, Check, CheckCircle2, Clock, Download, ChevronLeft, ChevronRight, ChevronDown, Search, X, Upload } from "lucide-react";
+import { Loader2, AlertCircle, Check, CheckCircle2, Clock, Download, ChevronLeft, ChevronRight, ChevronDown, Search, X, Upload, ArrowLeftRight } from "lucide-react";
 import * as XLSX from "xlsx";
 import { parsePayrollSheet } from "@/lib/pay-shifts";
 import { foldName } from "@/lib/driver-cell";
@@ -28,6 +28,7 @@ import { runningPayMonth } from "@/lib/pay-period";
 import { DriverName } from "./driver-name";
 import { PayCorrectionsPanel } from "./pay-corrections-panel";
 import { PayNoShiftPanel, type NoShiftDay } from "./pay-no-shift-panel";
+import { PayComparePanel } from "./pay-compare-panel";
 
 interface DriverRow {
   driver_id: string;
@@ -38,6 +39,11 @@ interface DriverRow {
   /** Km actually ridden (every leg, paid or not) — the Hiệu Suất measure. */
   real_km: number;
   worked_mins: number;
+  /** Minutes on the clock, no holiday multiplier (worked_mins is paid minutes). */
+  clocked_mins?: number;
+  /** Clocked minutes on a Ngày lễ, and the extra the multiplier added to hour_pay. */
+  holiday_mins?: number;
+  holiday_pay?: number;
   hour_pay: number;
   km_pay: number;
   total_pay: number;
@@ -368,6 +374,9 @@ export function PayTeamPanel() {
   /** Which list fills the main area. ONE value, not a flag per list: three flags
    *  let "‹ Bảng lương" on one list land on another that was still open. */
   const [view, setView] = useState<PayView>("pay");
+  /** "So với tháng trước": the table becomes each driver's change from the
+   *  previous month. Off by default — it costs one more month's load. */
+  const [compare, setCompare] = useState(false);
 
   /** Payroll's monthly shift file → /api/pay/shifts. Parsed HERE, in the
    *  browser, so the server never spends CPU on a spreadsheet. */
@@ -560,6 +569,18 @@ export function PayTeamPanel() {
           )}
         </div>
         <button
+          type="button"
+          onClick={() => { setView("pay"); setCompare((c) => !c); }}
+          disabled={!data || data.drivers.length === 0}
+          aria-pressed={compare}
+          title={`Chênh lệch lương từng tài xế so với ${monthLabel(shiftMonth(month, -1))}, tách theo giờ, km và ngày lễ`}
+          className={`flex items-center gap-1.5 min-h-11 sm:min-h-9 text-xs font-semibold rounded-lg border px-3 disabled:opacity-40 ${
+            compare && view === "pay" ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}
+        >
+          <ArrowLeftRight className="size-3.5" />
+          So với tháng trước
+        </button>
+        <button
           onClick={exportCsv}
           disabled={!data || data.drivers.length === 0 || exporting}
           className="flex items-center gap-1.5 min-h-11 sm:min-h-9 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg px-3 hover:bg-slate-50 disabled:opacity-40"
@@ -716,6 +737,14 @@ export function PayTeamPanel() {
             onChanged={() => load(data.month)}
           />
         </div>
+      ) : compare && !loading && data && data.drivers.length > 0 ? (
+        <PayComparePanel
+          cur={data}
+          prevMonth={shiftMonth(data.month, -1)}
+          curLabel={monthLabel(data.month)}
+          prevLabel={monthLabel(shiftMonth(data.month, -1))}
+          needle={needle}
+        />
       ) : (
       <div
         className="flex-1 overflow-auto"
@@ -832,7 +861,7 @@ export function PayTeamPanel() {
       {/* The rule and the column meanings, stated once where the numbers are —
           folded, because it is reference, not something to read every visit, and
           open-able by keyboard and touch where a title tooltip is not. */}
-      {data && view === "pay" && (
+      {data && view === "pay" && !compare && (
         <details className="border-t border-slate-200 shrink-0">
           <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-slate-500">
             Cách tính lương và ý nghĩa các cột

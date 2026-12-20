@@ -250,6 +250,11 @@ export async function GET(req: NextRequest) {
       .map(([driver_id, e]) => {
         let mins = 0;
         let boMins = 0;
+        // On the clock, before the holiday multiplier — so the month-on-month view
+        // can split hour pay into plain hours and the holiday extra.
+        let clockedMins = 0;
+        let boClocked = 0;
+        let holidayMins = 0;
         let noShiftDays = 0;
         let lateDays = 0;
         let suspectDays = 0;
@@ -271,6 +276,9 @@ export async function GET(req: NextRequest) {
           }, code);
           mins += w.minutes;
           boMins += w.bo_minutes;
+          clockedMins += w.clocked;
+          boClocked += w.multiplier > 0 ? w.bo_minutes / w.multiplier : w.bo_minutes;
+          if (w.multiplier > 1) holidayMins += w.clocked;
           const rejected = w.no_shift && noShiftRejected.has(dayKey(driver_id, date));
           const s = suggestedWindow(e.byDay.get(date) ?? [], t?.first ?? null, t?.last ?? null, date);
           // A day continued from the DC account began at the DC shift end, not at the first PT stamp.
@@ -342,6 +350,13 @@ export async function GET(req: NextRequest) {
            *  screen must not divide by it blind. */
           real_km: Math.round((realKm.get(driver_id) ?? 0) * 100) / 100,
           worked_mins: mins,
+          /** Minutes on the clock (no holiday multiplier); worked_mins = paid. */
+          clocked_mins: clockedMins,
+          /** Clocked minutes that fell on a Ngày lễ. */
+          holiday_mins: holidayMins,
+          /** The holiday EXTRA inside hour_pay: what the multiplier added on top of
+           *  the same minutes at the plain rate. hour_pay − holiday_pay = plain hours. */
+          holiday_pay: hoursPayFor(mins, boMins) - hoursPayFor(clockedMins, Math.round(boClocked)),
           hour_pay: hoursPayFor(mins, boMins),
           km_pay: kmPayFor(km),
           total_pay: hoursPayFor(mins, boMins) + kmPayFor(km),
@@ -393,6 +408,9 @@ export async function GET(req: NextRequest) {
         km: Math.round(drivers.reduce((s, d) => s + d.km, 0) * 100) / 100,
         real_km: Math.round(drivers.reduce((s, d) => s + d.real_km, 0) * 100) / 100,
         worked_mins: drivers.reduce((s, d) => s + d.worked_mins, 0),
+        clocked_mins: drivers.reduce((s, d) => s + d.clocked_mins, 0),
+        holiday_mins: drivers.reduce((s, d) => s + d.holiday_mins, 0),
+        holiday_pay: drivers.reduce((s, d) => s + d.holiday_pay, 0),
         hour_pay: drivers.reduce((s, d) => s + d.hour_pay, 0),
         km_pay: drivers.reduce((s, d) => s + d.km_pay, 0),
         total_pay: drivers.reduce((s, d) => s + d.total_pay, 0),
