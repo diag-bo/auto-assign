@@ -115,11 +115,11 @@ The generator overwrites the catalog file only. Coordinate with anyone editing t
 
 | Change | Requirement |
 | --- | --- |
-| Dashboard source, operational scripts, dashboard configuration, MISA, database migrations, deployment scripts, workflows or repository tooling | Include a nonempty, non-whitespace change to an applicable `docs/**/*.md` guide, root or package README, or `PRODUCT.md`. Explain the changed behavior, contract or verification steps. |
+| Dashboard source, operational scripts, dashboard configuration, MISA, database migrations, deployment scripts, workflows or repository tooling | Include a nonempty, non-whitespace change to an applicable `docs/**/*.md` guide, root or package README, `PRODUCT.md` or the root `CLAUDE.md`. Explain the changed behavior, contract or verification steps. |
 | Tests, lockfiles and public assets alone | No prose requirement. Indexed path changes still need a catalog refresh. |
 | All commits | Keep the catalog current and the required instructions, guides, workflow and checking scripts present. Preserve the reading directions in all four agent entry points. |
 
-The generated catalog alone never satisfies the written guide rule. The check detects text changes, so reviewers must still verify relevance and accuracy.
+The generated catalog alone never satisfies the written guide rule. It lists paths without totals, so branches that add different files can merge without leaving it stale. Regenerate it if the merge conflicts. The check detects text changes, so reviewers must still verify relevance and accuracy.
 
 **On GitHub**, the [workflow](../../.github/workflows/documentation.yml) compares a pull request with its merge base and a push to `master` with the previous tip. The job needs Git and Node only. To require it for merging, make **Documentation checks** a required status check in the branch rules after the workflow has run. A push check reports after a push and cannot prevent a direct Vercel deployment. Local hooks can be bypassed. Neither Git nor CI proves that a particular agent has read a file.
 

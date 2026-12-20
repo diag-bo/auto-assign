@@ -131,6 +131,38 @@ test("test-only additions require catalog refresh and agent instructions must su
   fail(/required reading/, process.execPath, check);
 });
 
+test("CLAUDE.md counts as a written guide only with a real text change", t => {
+  const { cwd, git, node, write, fail } = fixture(t);
+  const guide = readFileSync(join(cwd, "CLAUDE.md"), "utf8");
+  write("dashboard/src/lib/dispatch.ts", "export const day = 2;\n");
+  write("CLAUDE.md", guide + "\n\n");
+  git("add", ".");
+  fail(/relevant guide/, process.execPath, check);
+  write("CLAUDE.md", guide + "Dispatch uses day 2.\n");
+  git("add", "CLAUDE.md");
+  node(check);
+});
+
+test("branches that add different files still pass after both merge", t => {
+  const { git, node, write, refresh } = fixture(t);
+  for (const name of ["a", "m", "z"]) write("dashboard/src/lib/" + name + "-base.ts", "export {};\n");
+  git("add", ".");
+  refresh();
+  git("commit", "-qm", "More libraries");
+  const base = git("rev-parse", "HEAD");
+  for (const [branch, file, guide] of [["one", "b-new", "features"], ["two", "y-new", "architecture"]]) {
+    git("checkout", "-qb", branch, base);
+    write("dashboard/src/lib/" + file + ".ts", "export {};\n");
+    write("docs/handbook/" + guide + ".md", "# " + guide + "\n" + file + "\n");
+    git("add", ".");
+    refresh();
+    git("commit", "-qm", branch);
+    node(check, "--base", base);
+  }
+  git("merge", "-q", "--no-edit", "one");
+  node(check, "--base", base);
+});
+
 test("installer preserves custom hooks and respects core.hooksPath", t => {
   const { cwd, git, write, fail } = fixture(t);
   const file = ".git/hooks/pre-commit";

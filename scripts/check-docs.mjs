@@ -43,14 +43,14 @@ function requiresGuide(f) {
 const changed = paths().filter(requiresGuide);
 if (changed.length) {
   const candidates = paths("--diff-filter=AM").filter(f => f !== catalog &&
-    /^(?:docs\/.*\.md|(?:dashboard\/|misa-fetcher\/)?README\.md|PRODUCT\.md)$/.test(f));
+    /^(?:docs\/.*\.md|(?:dashboard\/|misa-fetcher\/)?README\.md|PRODUCT\.md|CLAUDE\.md)$/.test(f));
   const written = candidates.some(f => {
     const stat = git("diff", "--cached", "--no-renames", "--numstat", "--ignore-all-space",
       "--ignore-blank-lines", ...base, "--", ":(literal)" + f);
     return /^\d+\t\d+\t/.test(stat) && git("show", ":" + f).trim().length > 0;
   });
   if (!written) {
-    errors.push("Update and stage a relevant guide in docs/, a package or root README, or PRODUCT.md. " +
+    errors.push("Update and stage a relevant guide in docs/, a package or root README, PRODUCT.md or CLAUDE.md. " +
       "The generated catalog alone does not explain a code change.\nChanged: " + changed.slice(0, 5).join(", "));
   }
 }

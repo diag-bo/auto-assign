@@ -2,7 +2,7 @@
 
 For a commit, regenerate with `node scripts/repo-map.mjs --write --staged` from the Git index. See the [feature guide](features.md) for behavior and the [runbook](operations.md) for tests and release steps.
 
-[Pages (20)](#pages) · [API (158)](#api) · [Other app files (13)](#other-app-files) · [Components (90)](#components) · [Libraries (197)](#libraries) · [Public assets (16)](#public-assets) · [Dashboard tests (185)](#dashboard-tests) · [Dashboard utilities (31)](#dashboard-utilities) · [MISA (17)](#misa) · [Database (103)](#database) · [Workflows (5)](#workflows) · [Workflow scripts (4)](#workflow-scripts)
+[Pages](#pages) · [API](#api) · [Other app files](#other-app-files) · [Components](#components) · [Libraries](#libraries) · [Public assets](#public-assets) · [Dashboard tests](#dashboard-tests) · [Dashboard utilities](#dashboard-utilities) · [MISA](#misa) · [Database](#database) · [Workflows](#workflows) · [Workflow scripts](#workflow-scripts)
 
 Paths link to source. Methods are explicit function or const exports. Imports show literal `@/lib/` names and `@/components/` paths, including type imports. Relative imports and transitive calls are omitted. Check `src/proxy.ts` and the handler for access and side effects before calling an endpoint.
 

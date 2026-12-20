@@ -28,7 +28,7 @@ const rows = [];
 const sections = [];
 
 function section(title, lines, header = "") {
-  sections.push({ title, count: lines.length, body: header + lines.join("\n") });
+  sections.push({ title, body: header + lines.join("\n") });
 }
 
 function routes(title, suffix) {
@@ -71,8 +71,9 @@ const markdown = [
   "# Source catalog",
   "For a commit, regenerate with `node scripts/repo-map.mjs --write --staged` from the Git index. " +
   "See the [feature guide](features.md) for behavior and the [runbook](operations.md) for tests and release steps.",
-  sections.map(({ title, count }) =>
-    `[${title} (${count})](#${title.toLowerCase().replaceAll(" ", "-")})`).join(" · "),
+  // No totals here. Two branches that each add a file merge cleanly but leave a wrong total.
+  sections.map(({ title }) =>
+    `[${title}](#${title.toLowerCase().replaceAll(" ", "-")})`).join(" · "),
   "Paths link to source. Methods are explicit function or const exports. Imports show literal `@/lib/` names and " +
   "`@/components/` paths, including type imports. Relative imports and transitive calls are omitted. " +
   "Check `src/proxy.ts` and the handler for access and side effects before calling an endpoint.",
