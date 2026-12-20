@@ -22,6 +22,11 @@ assert.equal(rulePsc(rule("c9", null, null, A), maps), "D033");
 assert.equal(rulePsc({ ...rule("c9", null, null, A), dropoff_id: "p41" }, maps), "D041");
 assert.equal(rulePsc({ ...rule("c9", null, null, A), dropoff_id: "sendout-lab" }, maps), "D033");
 assert.equal(rulePsc(rule("nodefault", null, null, A), maps), null);
+// The ALTERNATE drop-off wins: the engine rewrites the job to it (21857 Thủ Đức ca 2,
+// default D006, alternate D029 — user 2026-12-20: why is that driver on D006's list).
+assert.equal(rulePsc({ ...rule("c9", null, null, A), alt_drop_off_id: "p41" }, maps), "D041");
+assert.equal(rulePsc({ ...rule("c9", null, null, A), alt_drop_off_id: "p41", dropoff_id: "sendout-lab" }, maps), "D041");
+assert.equal(rulePsc({ ...rule("c9", null, null, A), alt_drop_off_id: "sendout-lab" }, maps), "D033");
 
 assert.equal(pscCode("BRA - D026"), "D026");
 assert.equal(pscCode("SENDOUT4 - D5 - NCThanh"), null);
