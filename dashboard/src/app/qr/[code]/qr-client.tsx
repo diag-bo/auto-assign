@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
-  Hourglass, CalendarClock, Truck, CircleCheck, Package, MapPinCheck,
+  Hourglass, Package,
   MapPin, Route, ArrowUpRight, ArrowDownLeft, Boxes,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
@@ -68,9 +68,9 @@ interface Job {
 
 type Status = "idle" | "loading" | "success" | "error";
 
-const STEPS = ["Lấy mẫu", "Đã giao"] as const;
+const STEPS = ["Lấy mẫu", "Giao mẫu"] as const;
 // A KQ/VT trip carries results or supplies OUT to a client: nothing is a sample.
-const KQVT_STEPS = ["Lấy KQ/VT", "Đã giao"] as const;
+const KQVT_STEPS = ["Lấy KQ/VT", "Giao KQ/VT"] as const;
 
 /** A "Giao KQ/VT" trip (PSC → client, lib/kqvt.ts), told apart by its Cartrack label. */
 function isKqvt(job: { labels?: string[] }): boolean {
@@ -287,7 +287,7 @@ const STATE_STYLE: Record<number, string> = {
 function stateText(state: TripState, kqvt = false): string {
   if (state === 0) return "Chờ điều phối";
   if (state === 5) return "Chờ tới giờ hẹn";
-  if (state === 1) return kqvt ? "Đang đến lấy KQ/VT" : "Giao Nhận Mẫu đang đến lấy";
+  if (state === 1) return kqvt ? "Đang đến lấy KQ/VT" : "Đang đến lấy";
   if (state === 2) return kqvt ? "Đang giao KQ/VT" : "Đang giao";
   if (state === 4) return "Đã từ chối";
   return "Đã giao";
@@ -296,14 +296,11 @@ function stateText(state: TripState, kqvt = false): string {
 /** The tag's picture, the same language for a sample trip and a KQ/VT one: what is
  *  being fetched (test tubes / package) while the driver heads out, a truck on the
  *  way, a tick once handed over. Words stay beside it; the icon is never alone. */
-function StateIcon({ state, kqvt = false }: { state: TripState; kqvt?: boolean }) {
+/** The tag's one icon says WHAT the trip carries — samples or KQ/VT — never its state,
+ *  which the words already say (user, 2026-12-20). */
+function StateIcon({ kqvt = false }: { state?: TripState; kqvt?: boolean }) {
   const cls = "w-3 h-3 shrink-0";
-  if (state === 0) return <Hourglass aria-hidden className={cls} />;
-  if (state === 5) return <CalendarClock aria-hidden className={cls} />;
-  if (state === 1) return kqvt ? <Package aria-hidden className={cls} /> : <TestTubes aria-hidden className={cls} />;
-  if (state === 2) return <Truck aria-hidden className={cls} />;
-  if (state === 4) return <XCircle aria-hidden className={cls} />;
-  return <CircleCheck aria-hidden className={cls} />;
+  return kqvt ? <Package aria-hidden className={cls} /> : <TestTubes aria-hidden className={cls} />;
 }
 
 function initial(name?: string | null): string {
@@ -336,22 +333,18 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
             {i > 0 && (
               <span
                 aria-hidden
-                className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${done || current ? "bg-green-600" : "bg-slate-200"}`}
+                className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${current && state === 2 ? "trip-flow" : done || current ? "bg-green-600" : "bg-slate-200"}`}
               />
             )}
-            {/* Each step wears its own picture: what is collected (test tubes or a
-                package), then the place it is handed over. */}
+            {/* Plain dots: the tag's icon already says samples or KQ/VT (user, 2026-12-20). */}
             <span
               aria-hidden
               className={`relative z-10 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                 done ? "bg-green-600 border-green-600 text-white"
-                  : current ? "bg-white border-blue-600 text-blue-700 motion-safe:animate-pulse"
+                  : current ? "bg-white border-blue-600 text-blue-700"
                   : "bg-slate-100 border-slate-200 text-slate-400"
               }`}
             >
-              {i === 0
-                ? (isKqvt(job) ? <Package className="w-3 h-3" /> : <TestTubes className="w-3 h-3" />)
-                : <MapPinCheck className="w-3 h-3" />}
             </span>
             <span className={`mt-1.5 text-[10px] font-semibold leading-tight text-center ${
               done ? "text-green-700" : current ? "text-blue-700" : "text-slate-500"
@@ -787,9 +780,9 @@ function D001Receivers() {
 function RequestTime({ at, big = false }: { at: string | null; big?: boolean }) {
   if (!at) return null;
   return (
-    <span title={`Yêu cầu lúc ${at}`}
+    <span
       className={`ml-1.5 inline-flex items-center gap-1 rounded-md bg-blue-50 px-1.5 py-0.5 align-middle font-bold tabular-nums text-blue-800 ring-1 ring-blue-200 ${big ? "text-[13px]" : "text-[12px]"}`}>
-      <Clock aria-hidden className="h-3 w-3" /><span className="font-semibold text-blue-700">Yêu cầu</span>{at}
+      <span className="font-semibold text-blue-700">Chuyến</span>{at}
     </span>
   );
 }
@@ -875,7 +868,8 @@ function waitEta(w: PscWait, now: number, requestedMs = NaN): number | null {
   if (Number.isNaN(fromMs)) return null;
   // A driver who finished their last stop at 14:00 and was given this trip at 17:03 did
   // not set off at 14:00: counting from then read "Chậm hơn dự kiến" on an idle driver.
-  const at = Number.isNaN(requestedMs) ? fromMs : Math.max(fromMs, requestedMs);
+  // A driver who left here with the earlier run was riding before this trip was asked for.
+  const at = Number.isNaN(requestedMs) || w.returning ? fromMs : Math.max(fromMs, requestedMs);
   const planned = at + w.mins * 60_000;
   return w.from.left ? planned : Math.max(planned, now + Math.max(0, w.mins - WAIT_STOP_MINS) * 60_000);
 }
@@ -886,19 +880,19 @@ function waitEta(w: PscWait, now: number, requestedMs = NaN): number | null {
  * that stands between the driver and the branch. Read from the day the engine already
  * publishes; the countdown moves on the phone's own clock.
  */
-function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: number; requested?: string | null }) {
+function WaitTrack({ wait, requested }: { wait: PscWait; requested?: string | null }) {
   const now = useNow(30_000);
   if (wait.here) {
     return (
       <p className="mt-2.5 flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13px] font-bold text-green-800">
-        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Giao Nhận Mẫu đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
+        Đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
       </p>
     );
   }
   const requestedMs = requested ? vnTsMs(`${todayVN()} ${requested}:00`) : NaN;
   const eta = waitEta(wait, now, requestedMs);
   const from = wait.from;
-  const fromMs = Math.max(vnTsMs(from?.ts), Number.isNaN(requestedMs) ? -Infinity : requestedMs);
+  const fromMs = Math.max(vnTsMs(from?.ts), Number.isNaN(requestedMs) || wait.returning ? -Infinity : requestedMs);
   const left = eta == null ? null : Math.round((eta - now) / 60_000);
   const late = left != null && left < -10;
   const pct = eta == null || Number.isNaN(fromMs) || eta <= fromMs ? 0
@@ -909,14 +903,13 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
     <div className="mt-2.5 rounded-xl bg-blue-50/70 border border-blue-100 p-3">
       {eta == null ? (
         <p className="flex items-center gap-2 text-[13px] font-bold text-slate-700">
-          <Hourglass aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />
           Giao Nhận Mẫu chưa bắt đầu chạy hôm nay
         </p>
       ) : (
         <>
           <div className="flex items-baseline justify-between gap-2">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-600">
-              <Bike aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />Dự kiến đến
+              Dự kiến đến
               <span className="text-lg font-extrabold tabular-nums text-slate-900">~{vnClock(eta)}</span>
             </p>
             <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold tabular-nums ${late ? "bg-amber-100 text-amber-800" : "bg-blue-700 text-white"}`}>
@@ -940,7 +933,9 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
             <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
               <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
             </span>
-            <span className="min-w-0 flex-1">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></span>
+            <span className="min-w-0 flex-1">{wait.returning
+              ? <>Rời <b className="font-semibold text-slate-800">chi nhánh</b></>
+              : <>{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></>}</span>
             <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
         )}
@@ -961,23 +956,18 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
         <li className="relative flex items-center gap-2.5 font-bold text-blue-800">
           <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[10px] font-bold text-white">{wait.aheadCount + 1}</span>
           <span className="min-w-0 flex-1">Chi nhánh của bạn</span>
-          {eta != null && <span className="shrink-0 tabular-nums">~{vnClock(eta)}</span>}
         </li>
       </ol>
-      {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
-      {loadedAt > 0 && <p className="mt-2 text-[10px] text-slate-500">Tải lúc {vnClock(loadedAt)} · bấm ⟳ để cập nhật</p>}
     </div>
   );
 }
 
-function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
+function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
   job: Job;
   code: string;
   notes?: StopNotes;
   /** Every driver rostered for this route is on leave right now. */
   noDriver?: boolean;
-  /** When the list was fetched, for the wait's "tải lúc". */
-  loadedAt?: number;
   onOpen: () => void;
   onCancel: (t: { job_id: number; reference: string }) => void;
   onSendVia3pl: (t: { job_id: number; reference: string }) => void;
@@ -992,14 +982,19 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
 
   // A rejected trip is already closed — there is nothing left to cancel or hand off.
   const rejected = state === 4;
+  const showWait = state === 1 && !threePl && !!job.wait;
+  // Other stops come first: the driver is not on their way here yet (user, 2026-12-20).
+  const queued = showWait && (job.wait!.aheadCount > 0 || !!job.wait!.returning);
+  // The driver is at the counter: nothing to cancel or hand to Grab any more.
+  const atCounter = !!job.wait?.here;
   // Cancellable only while this location's own pickup is untouched.
-  const cancellable = !rejected && !!p && p.customer_id === code && p.stop_status_id === 1 &&
+  const cancellable = !rejected && !atCounter && !!p && p.customer_id === code && p.stop_status_id === 1 &&
     !p.activity_started_ts && !p.activity_arrived_ts && !p.activity_completed_ts;
   // 3PL handoff stays open until the sample is actually collected.
   const kqvt = isKqvt(job);
   // Grab hands samples to D001; a KQ/VT trip goes out to a client, so it is never offered.
   const openHere = !rejected && !!p && p.customer_id === code && !p.activity_completed_ts && p.stop_status_id !== 5;
-  const via3plEligible = !kqvt && openHere;
+  const via3plEligible = !kqvt && openHere && !atCounter && !p?.activity_arrived_ts;
   // Picking or changing the driver stays open until the samples are collected — the moment
   // a branch usually discovers the assigned driver is not coming. Not on a trip parked for
   // its appointment time: nobody should be sent before then.
@@ -1029,7 +1024,7 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
             </div>
           </div>
           <span className={`flex-none inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {threePl ? <><Bike aria-hidden className="w-3 h-3 shrink-0" />Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{stateText(state, kqvt)}</>}
+            {threePl ? <>Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{queued ? "Chờ lấy" : stateText(state, kqvt)}</>}
           </span>
         </div>
 
@@ -1049,11 +1044,13 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
               </span>
             </p>
           </div>
+        ) : showWait ? (
+          // The wait box says everything the empty two-step bar would (user, 2026-12-20:
+          // tag, bar and box were three ways of saying "not collected yet").
+          <WaitTrack wait={job.wait!} requested={requestedAt(job)} />
         ) : (
           <Stepper job={job} state={state} />
         )}
-
-        {state === 1 && !threePl && job.wait && <WaitTrack wait={job.wait} loadedAt={loadedAt} requested={requestedAt(job)} />}
 
         <NoteBlock notes={notes} />
       </button>
@@ -1726,14 +1723,17 @@ export default function QrPage() {
         return [{ j, imgs, tile, at }];
       }).sort((a, b) => (b.at || 0) - (a.at || 0))
     : [];
-  const running = listJobs.filter((j) => stateOf(j) !== 3 && inScope(j));
+  // Open trips newest request first (user, 2026-12-20): sorted by last activity, a trip
+  // just asked for sat under the one already on its way.
+  const running = listJobs.filter((j) => stateOf(j) !== 3 && inScope(j))
+    .sort((a, b) => (requestedAt(b) ?? "").localeCompare(requestedAt(a) ?? ""));
   // A branch's own requests are the answer to the button it just pressed, so they sit
   // right under it, above the branch's list. (The lab books nothing.)
   const ownRequests = isLab ? [] : running.filter((j) => pickupOf(j)?.customer_id === code);
   const active = isLab ? running : running.filter((j) => pickupOf(j)?.customer_id !== code);
   const tripCard = (j: Job) => (
     <div key={j.job_id} id={`trip-${j.job_id}`} className={ring(j.job_id)}>
-      <TripCard job={j} code={code} notes={notes[j.job_id]} loadedAt={loadedAt} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
+      <TripCard job={j} code={code} notes={notes[j.job_id]} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
         onCancel={(t) => { setCancelTarget(t); setCancelError(""); }} onSendVia3pl={openVia3pl}
         onChangeDriver={openChangeDriver} />
     </div>
