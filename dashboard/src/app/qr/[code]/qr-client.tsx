@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
-  Hourglass, CalendarClock, Truck, CircleCheck, Package, MapPinCheck,
+  Hourglass, Package, MapPinCheck,
   MapPin, Route, ArrowUpRight, ArrowDownLeft, Boxes,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
@@ -296,14 +296,11 @@ function stateText(state: TripState, kqvt = false): string {
 /** The tag's picture, the same language for a sample trip and a KQ/VT one: what is
  *  being fetched (test tubes / package) while the driver heads out, a truck on the
  *  way, a tick once handed over. Words stay beside it; the icon is never alone. */
-function StateIcon({ state, kqvt = false }: { state: TripState; kqvt?: boolean }) {
+/** The tag's one icon says WHAT the trip carries — samples or KQ/VT — never its state,
+ *  which the words already say (user, 2026-12-20). */
+function StateIcon({ kqvt = false }: { state?: TripState; kqvt?: boolean }) {
   const cls = "w-3 h-3 shrink-0";
-  if (state === 0) return <Hourglass aria-hidden className={cls} />;
-  if (state === 5) return <CalendarClock aria-hidden className={cls} />;
-  if (state === 1) return kqvt ? <Package aria-hidden className={cls} /> : <TestTubes aria-hidden className={cls} />;
-  if (state === 2) return <Truck aria-hidden className={cls} />;
-  if (state === 4) return <XCircle aria-hidden className={cls} />;
-  return <CircleCheck aria-hidden className={cls} />;
+  return kqvt ? <Package aria-hidden className={cls} /> : <TestTubes aria-hidden className={cls} />;
 }
 
 function initial(name?: string | null): string {
@@ -892,7 +889,7 @@ function WaitTrack({ wait, requested }: { wait: PscWait; requested?: string | nu
   if (wait.here) {
     return (
       <p className="mt-2.5 flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13px] font-bold text-green-800">
-        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
+        Đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
       </p>
     );
   }
@@ -910,14 +907,13 @@ function WaitTrack({ wait, requested }: { wait: PscWait; requested?: string | nu
     <div className="mt-2.5 rounded-xl bg-blue-50/70 border border-blue-100 p-3">
       {eta == null ? (
         <p className="flex items-center gap-2 text-[13px] font-bold text-slate-700">
-          <Hourglass aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />
           Giao Nhận Mẫu chưa bắt đầu chạy hôm nay
         </p>
       ) : (
         <>
           <div className="flex items-baseline justify-between gap-2">
             <p className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-600">
-              <Bike aria-hidden className="h-4 w-4 shrink-0 text-blue-700" />Dự kiến đến
+              Dự kiến đến
               <span className="text-lg font-extrabold tabular-nums text-slate-900">~{vnClock(eta)}</span>
             </p>
             <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold tabular-nums ${late ? "bg-amber-100 text-amber-800" : "bg-blue-700 text-white"}`}>
@@ -1030,7 +1026,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
             </div>
           </div>
           <span className={`flex-none inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {threePl ? <><Bike aria-hidden className="w-3 h-3 shrink-0" />Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{stateText(state, kqvt)}</>}
+            {threePl ? <>Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{stateText(state, kqvt)}</>}
           </span>
         </div>
 
