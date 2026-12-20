@@ -2,7 +2,7 @@
 
 For a commit, regenerate with `node scripts/repo-map.mjs --write --staged` from the Git index. See the [feature guide](features.md) for behavior and the [runbook](operations.md) for tests and release steps.
 
-[Pages (20)](#pages) · [API (158)](#api) · [Other app files (13)](#other-app-files) · [Components (91)](#components) · [Libraries (198)](#libraries) · [Public assets (16)](#public-assets) · [Dashboard tests (186)](#dashboard-tests) · [Dashboard utilities (31)](#dashboard-utilities) · [MISA (17)](#misa) · [Database (103)](#database) · [Workflows (5)](#workflows) · [Workflow scripts (4)](#workflow-scripts)
+[Pages (20)](#pages) · [API (158)](#api) · [Other app files (13)](#other-app-files) · [Components (91)](#components) · [Libraries (199)](#libraries) · [Public assets (16)](#public-assets) · [Dashboard tests (186)](#dashboard-tests) · [Dashboard utilities (31)](#dashboard-utilities) · [MISA (17)](#misa) · [Database (103)](#database) · [Workflows (5)](#workflows) · [Workflow scripts (4)](#workflow-scripts)
 
 Paths link to source. Methods are explicit function or const exports. Imports show literal `@/lib/` names and `@/components/` paths, including type imports. Relative imports and transitive calls are omitted. Check `src/proxy.ts` and the handler for access and side effects before calling an endpoint.
 
@@ -450,6 +450,7 @@ Paths link to source. Methods are explicit function or const exports. Imports sh
 - [`psc-driver-choices.ts`](../../dashboard/src/lib/psc-driver-choices.ts)
 - [`psc-dup.ts`](../../dashboard/src/lib/psc-dup.ts)
 - [`psc-no-driver.ts`](../../dashboard/src/lib/psc-no-driver.ts)
+- [`psc-roster-clock.ts`](../../dashboard/src/lib/psc-roster-clock.ts)
 - [`psc-roster.ts`](../../dashboard/src/lib/psc-roster.ts)
 - [`psc-routes-data.ts`](../../dashboard/src/lib/psc-routes-data.ts)
 - [`psc-tinh-time.ts`](../../dashboard/src/lib/psc-tinh-time.ts)
