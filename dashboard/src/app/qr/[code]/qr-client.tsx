@@ -875,7 +875,8 @@ function waitEta(w: PscWait, now: number, requestedMs = NaN): number | null {
   if (Number.isNaN(fromMs)) return null;
   // A driver who finished their last stop at 14:00 and was given this trip at 17:03 did
   // not set off at 14:00: counting from then read "Chậm hơn dự kiến" on an idle driver.
-  const at = Number.isNaN(requestedMs) ? fromMs : Math.max(fromMs, requestedMs);
+  // A driver who left here with the earlier run was riding before this trip was asked for.
+  const at = Number.isNaN(requestedMs) || w.returning ? fromMs : Math.max(fromMs, requestedMs);
   const planned = at + w.mins * 60_000;
   return w.from.left ? planned : Math.max(planned, now + Math.max(0, w.mins - WAIT_STOP_MINS) * 60_000);
 }
@@ -898,7 +899,7 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
   const requestedMs = requested ? vnTsMs(`${todayVN()} ${requested}:00`) : NaN;
   const eta = waitEta(wait, now, requestedMs);
   const from = wait.from;
-  const fromMs = Math.max(vnTsMs(from?.ts), Number.isNaN(requestedMs) ? -Infinity : requestedMs);
+  const fromMs = Math.max(vnTsMs(from?.ts), Number.isNaN(requestedMs) || wait.returning ? -Infinity : requestedMs);
   const left = eta == null ? null : Math.round((eta - now) / 60_000);
   const late = left != null && left < -10;
   const pct = eta == null || Number.isNaN(fromMs) || eta <= fromMs ? 0
@@ -940,7 +941,9 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
             <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center">
               <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
             </span>
-            <span className="min-w-0 flex-1">{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></span>
+            <span className="min-w-0 flex-1">{wait.returning
+              ? <>Đã lấy chuyến trước, <b className="font-semibold text-slate-800">rời chi nhánh</b></>
+              : <>{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></>}</span>
             <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
         )}

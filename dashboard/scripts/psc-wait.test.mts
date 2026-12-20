@@ -112,6 +112,28 @@ console.log("\nmerged stops (several jobs at one place)");
     stop(3, 1, "BRA - D010", "b10", 0),
   );
   eq("merged with a stop just done at the branch → here", pscWaits([atBranch]).get(3), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-09 10:10:00" });
+
+  // D006, 2026-12-20: the 08:37 run collected at 09:12 and the driver rode off to D001;
+  // the branch asked again at 09:28. That trip must not read "at the branch since 09:12".
+  const d006 = (order: "after" | "before") => {
+    const p1 = stop(10, 1, "BRA - D006", "b6", 0, { ...done("2026-12-20 09:12:00"), referenceNumber: "D006→D001_08:37" });
+    const d1 = stop(10, 2, "BRA - D001", "lab", 5);
+    const p2 = stop(11, 1, "BRA - D006", "b6", 0, { referenceNumber: "D006→D001_09:28" });
+    const d2 = stop(11, 2, "BRA - D001", "lab", 5);
+    return route(...(order === "after" ? [p1, d1, p2, d2] : [p1, p2, d1, d2]));
+  };
+  for (const order of ["after", "before"] as const) {
+    const w = pscWaits([d006(order)]).get(11)!;
+    ok(`requested after the driver left → not here (${order})`, !w.here && w.returning === true, JSON.stringify(w));
+    eq(`the earlier run's drop-off is ahead (${order})`, w.ahead, ["BRA - D001"]);
+    ok(`minutes = there and back (${order})`, w.mins === Math.round(2 * rideMins(5.56) + WAIT_STOP_MINS), `got ${w.mins}`);
+  }
+  // Same two trips, but the second asked for BEFORE the first was collected: one visit.
+  const sameVisit = route(
+    stop(10, 1, "BRA - D006", "b6", 0, { ...done("2026-12-20 09:12:00"), referenceNumber: "D006→D001_08:37" }),
+    stop(11, 1, "BRA - D006", "b6", 0, { referenceNumber: "D006→D001_09:05" }),
+  );
+  eq("requested before the pickup was done → still here", pscWaits([sameVisit]).get(11), { here: true, ahead: [], aheadCount: 0, hereSince: "2026-12-20 09:12:00" });
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");
