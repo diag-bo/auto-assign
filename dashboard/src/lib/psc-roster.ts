@@ -23,22 +23,12 @@ import { dutySegments, formatBlocks, type DutySegment } from "./driver-duty";
 import { driverDisplayName, staffCode } from "./display-names";
 import { employmentOf } from "./driver-label";
 import { proxyKind } from "./proxy-drivers";
+import {
+  atMinute, DAY, parseWindow,
+  type Block, type PersonState, type RosterLeave,
+} from "./psc-roster-clock";
 
-export interface RosterSub {
-  name: string;
-  /** "07:00–12:00"; null = the whole of the leave it covers. */
-  window: string | null;
-}
-
-export interface RosterLeave {
-  /** "Nghỉ nguyên buổi" / "Nghỉ nửa buổi" / "Nghỉ việc" / "Thay ca" / … as filed. */
-  kind: string;
-  /** "13:00–17:00"; null = the whole day. */
-  window: string | null;
-  subs: RosterSub[];
-  /** The leave covers this minute. */
-  now: boolean;
-}
+export type { PersonState, RosterLeave, RosterSub } from "./psc-roster-clock";
 
 export interface RosterAccount {
   driver_id: string;
@@ -51,12 +41,12 @@ export interface RosterAccount {
   runs: boolean;
   /** Clients whose samples this account brings to the PSC. */
   clients: number;
+  /** This PSC's hours for the account in minutes, so the page can re-read the clock. */
+  blocks: Block[];
   leave: RosterLeave[];
   /** A rule here covers this minute. */
   onShiftNow: boolean;
 }
-
-export type PersonState = "on" | "off_shift" | "away_covered" | "away" | "resigned";
 
 export interface RosterPerson {
   key: string;
@@ -70,9 +60,6 @@ export interface RosterPerson {
   state: PersonState;
 }
 
-type Block = [number, number];
-const DAY = 24 * 60;
-
 function toMin(t: { hours: number; minutes: number } | null): number | null {
   return t ? t.hours * 60 + t.minutes : null;
 }
@@ -85,15 +72,6 @@ function ruleBlocks(m: Mapping): Block[] {
   if (s > e) return [[s, DAY], [0, e]];
   return [[s, e]];
 }
-
-function parseWindow(w: string | null): Block | null {
-  const m = w ? /^(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})$/.exec(w.trim()) : null;
-  if (!m) return null;
-  return [Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4])];
-}
-
-/** Start exclusive, end inclusive — the engine's shift convention. */
-const inBlock = ([s, e]: Block, t: number) => (s === 0 && e === DAY ? true : t > s && t <= e);
 
 function subWindow(from: string | null, to: string | null): string | null {
   const w = from && to ? `${from}–${to}` : null;
@@ -159,7 +137,6 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
     if (!acc.has(e.driver_id)) continue;
     const a = acc.get(e.driver_id)!;
     if (!a.label && e.driver_name) a.label = e.driver_name;
-    const w = parseWindow(e.timeLabel);
     const list = leaveOf.get(e.driver_id) ?? [];
     leaveOf.set(e.driver_id, list);
     list.push({
@@ -171,7 +148,7 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
           name: proxyKind(s.name, s.id) === "3pl" ? "Grab / 3PL" : driverDisplayName(s.name) || s.name,
           window: subWindow(s.from, s.to),
         })),
-      now: inp.wholeDay || e.loai_nghi === "Nghỉ việc" || !w || inBlock(w, inp.nowMin),
+      now: false,
     });
   }
 
@@ -184,8 +161,9 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
       segments: dutySegments(a.fixed, a.smart),
       runs: a.runs,
       clients: a.clients.size,
+      blocks: [...a.fixed, ...a.smart],
       leave: (leaveOf.get(id) ?? []).sort((x, y) => (x.window ?? "").localeCompare(y.window ?? "")),
-      onShiftNow: !!inp.wholeDay || [...a.fixed, ...a.smart].some((b) => inBlock(b, inp.nowMin)),
+      onShiftNow: false,
     };
   });
   const nameOf = (x: RosterAccount) => driverDisplayName(acc.get(x.driver_id)!.label) || "(chưa rõ tên)";
@@ -209,15 +187,14 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
         hours: formatBlocks(blocks),
         leave: mergeLeave(sorted.flatMap((x) => x.leave)),
         accounts: sorted,
-        state: stateOf(sorted),
+        state: "off_shift",
       });
     }
   }
 
-  const rank: Record<PersonState, number> = { on: 0, away_covered: 1, away: 1, off_shift: 2, resigned: 3 };
-  const firstMin = (p: RosterPerson) => Math.min(...p.accounts.flatMap((x) => x.segments.map((s) => parseWindow(s.text)?.[0] ?? 0)));
-  return people.sort((a, b) =>
-    rank[a.state] - rank[b.state] || firstMin(a) - firstMin(b) || a.name.localeCompare(b.name, "vi"));
+  // Leave "now", on-shift-now, state and order all come from the clock — the same
+  // function the page runs on its own clock (psc-roster-clock.ts).
+  return atMinute(people, inp.wholeDay ? null : inp.nowMin);
 }
 
 /** One entry per kind + window; the subs of duplicates joined by name. */
@@ -231,21 +208,4 @@ function mergeLeave(ls: RosterLeave[]): RosterLeave[] {
     for (const s of l.subs) if (!m.subs.some((x) => x.name === s.name)) m.subs.push(s);
   }
   return [...out.values()];
-}
-
-/**
- * The person's one-word state right now. Off while ON SHIFT is what matters to a
- * branch (someone else is coming); off outside their hours changes nothing today,
- * so it does not outrank "ngoài giờ".
- */
-function stateOf(xs: RosterAccount[]): PersonState {
-  const all = xs.flatMap((x) => x.leave);
-  if (all.some((l) => l.kind === "Nghỉ việc") && xs.every((x) => x.leave.some((l) => l.kind === "Nghỉ việc"))) return "resigned";
-  const awayOnShift = xs.filter((x) => x.onShiftNow && x.leave.some((l) => l.now));
-  const workingNow = xs.some((x) => x.onShiftNow && !x.leave.some((l) => l.now));
-  if (workingNow) return "on";
-  if (awayOnShift.length) {
-    return awayOnShift.every((x) => x.leave.filter((l) => l.now).every((l) => l.subs.length > 0)) ? "away_covered" : "away";
-  }
-  return "off_shift";
 }

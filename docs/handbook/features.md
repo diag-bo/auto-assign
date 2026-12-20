@@ -30,7 +30,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | Page or panel | API under `/api/` | Logic to trace | Example checks |
 | --- | --- | --- | --- |
 | `/qr/[code]`, `/qr-preview`, pickup and delivery | `qr-preview`, `psc-assign/*`, `psc-delivery` | `qr-client.tsx` beside the page, `fixed-driver`, `day-snapshot`, `three-pl-handoff` | `booking-auto-assign`, `psc-driver-choices`, `snapshot-stamps` |
-| Giao Nhận Mẫu, today's or tomorrow's branch roster | `psc-drivers` | `psc-drivers.tsx` beside the QR page, `psc-roster`, `driver-duty`, `day-config`, `leave-config` | `psc-roster` |
+| Giao Nhận Mẫu, today's or tomorrow's branch roster | `psc-drivers` | `psc-drivers.tsx` beside the QR page, `psc-roster`, `psc-roster-clock` (client-side clock), `driver-duty`, `day-config`, `leave-config` | `psc-roster` |
 | Branch driver picker and manual reassignment | `psc-assign/reassign`, `location-jobs` | `psc-driver-choices` offers the route roster plus active drivers whose latest completed stop today was the pickup branch. POST verifies picks outside the roster against the live timeline. The feed rechecks uncollected pickups before displaying assignments. | `psc-driver-choices` |
 | Batch → chuyến replay, automatic PSC bookings, QR wait | `admin/batch-trips` for replay, `psc-assign` for booking | `batch-trip-engine`, `batch-trips`, `psc-wait` | `batch-trips`, `psc-wait` |
 | Sendout via hub, GPS completion of returns | Dispatch cycle | `sendout-split`, `return-autocomplete`, `kqvt` | `sendout-split`, `return-autocomplete` |
