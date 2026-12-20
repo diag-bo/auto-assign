@@ -29,10 +29,10 @@ Find the operator's term below, then follow the row from left to right. UI names
 
 | Page or panel | API under `/api/` | Logic to trace | Example checks |
 | --- | --- | --- | --- |
-| `/qr/[code]`, `/qr-preview`, pickup and delivery | `qr-preview`, `psc-assign/*`, `psc-delivery` | `qr-client.tsx` beside the page, `fixed-driver`, `day-snapshot`, `three-pl-handoff` | `booking-auto-assign`, `psc-driver-choices`, `snapshot-stamps` |
+| `/qr/[code]`, `/qr-preview`, pickup and delivery | `qr-preview`, `psc-assign/*`, `psc-delivery` | `qr-client.tsx` beside the page, `fixed-driver`, `day-snapshot`, `three-pl-handoff`. Trip cards: open trips newest request first, chip "Chuyến HH:MM", tag icon = samples vs KQ/VT only, "Chờ lấy" while other stops come first, the wait box replaces the step bar, the on-the-road line flows (`.trip-flow`). No helper lines | `booking-auto-assign`, `psc-driver-choices`, `snapshot-stamps` |
 | Giao Nhận Mẫu, today's or tomorrow's branch roster | `psc-drivers` | `psc-drivers.tsx` beside the QR page, `psc-roster`, `driver-duty`, `day-config`, `leave-config` | `psc-roster` |
 | Branch driver picker and manual reassignment | `psc-assign/reassign`, `location-jobs` | `psc-driver-choices` offers the route roster plus active drivers whose latest completed stop today was the pickup branch. POST verifies picks outside the roster against the live timeline. The feed rechecks uncollected pickups before displaying assignments. | `psc-driver-choices` |
-| Batch → chuyến replay, automatic PSC bookings, QR wait | `admin/batch-trips` for replay, `psc-assign` for booking | `batch-trip-engine`, `batch-trips`, `psc-wait` | `batch-trips`, `psc-wait` |
+| Batch → chuyến replay, automatic PSC bookings, QR wait | `admin/batch-trips` for replay, `psc-assign` for booking | `batch-trip-engine`, `batch-trips`, `psc-wait`. A trip requested after the driver finished at the branch is `returning`, not "here": the earlier run's drop-off comes first | `batch-trips`, `psc-wait` |
 | Sendout via hub, GPS completion of returns | Dispatch cycle | `sendout-split`, `return-autocomplete`, `kqvt` | `sendout-split`, `return-autocomplete` |
 | `/psc-tinh/[code]`, `/danang`, provincial transport | `psc-tinh`, `psc-routes` | `psc-config`, `psc-routes-data`, `psc-tinh-time`, `danang` | `psc-tinh-time`, `danang`, `3pl-mappings` |
 | PSC closing, intermediate and return trips | Dispatch cycle | `psc-closing`, `via-legs`, `return-trips`, `return-suppress` | `psc-closing`, `return-psc-exclusions`, `return-shift-window` |
