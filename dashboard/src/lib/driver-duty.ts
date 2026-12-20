@@ -10,8 +10,11 @@
  * `master_clients_read`, kept per instance per day. It fails open — no map
  * means hours without PSCs, never a failed leave panel.
  *
- * A rule's PSC is where its samples go: the rule's own drop-off when that is a
- * PSC, else the pickup's DEFAULT drop-off (`default_dropoff_name`, from
+ * A rule's PSC is where its samples go: the rule's ALTERNATE drop-off when that is
+ * a PSC (`alt_drop_off_id` — the engine REWRITES the job's destination to it; 532
+ * Sunday rules carry one, e.g. 21857 Thủ Đức ca 2 → D029 although its default is
+ * D006, which put Huỳnh Tấn Phát on D006's /qr list, user 2026-12-20), else the
+ * rule's own drop-off when that is a PSC, else the pickup's DEFAULT drop-off (`default_dropoff_name`, from
  * pickup_setup). NOT the nearest PSC — the user (2026-12-10): a client nearest
  * D041 that drops at D033 is D033's work. A client with no default drop-off
  * adds hours but no PSC.
@@ -177,7 +180,9 @@ export interface ClientPsc {
 
 /** The PSC a rule's samples go to — see the header. */
 export function rulePsc(m: Mapping, p: ClientPsc): string | null {
-  return (m.dropoff_id && p.own.get(m.dropoff_id)) || p.dropoff.get(m.customer_id) || null;
+  return (m.alt_drop_off_id && p.own.get(m.alt_drop_off_id))
+    || (m.dropoff_id && p.own.get(m.dropoff_id))
+    || p.dropoff.get(m.customer_id) || null;
 }
 
 let clientPsc: { day: string; map: ClientPsc } | null = null;
