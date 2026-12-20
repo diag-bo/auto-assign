@@ -15,11 +15,18 @@ export const preferredRegion = "sin1";
  * Tomorrow reads that date's rules (`mappingsForDate`, Sunday roster included) and is
  * judged as a whole day, with no clock.
  *
- * Asked only when the branch OPENS the block, never on a timer. Everything comes from
- * reads the server already caches: today's config (in memory / the Redis L2 copy the
- * engine uses), leave (same), the driver roster (Supabase, 5 min per instance) and the
- * client → PSC map (Supabase, once per instance per day). No Cartrack call.
+ * The page asks for today when it opens (tomorrow on a tap), never on a timer. Everything
+ * comes from reads the server already caches: today's config (in memory / the Redis L2
+ * copy the engine uses), leave (same), the driver roster (Supabase, 5 min per instance)
+ * and the client → PSC map (Supabase, once per instance per day). No Cartrack call.
+ *
+ * A good answer is kept at Vercel's CDN for CDN_KEEP_S (user, 2026-12-20: leave and
+ * config rarely change within the half hour), so every PC of a branch shares one call.
+ * The clock is NOT in that answer's meaning: the page re-reads who is on shift / off
+ * right now on its own clock (psc-roster-clock.ts), so a cached copy never shows a
+ * stale dot. The page puts the day in the URL (`&d=`), so a new day is a new cache entry.
  */
+const CDN_KEEP_S = 30 * 60;
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code") ?? "";
   const route = PSC_ROUTES.find((r) => r.pickup === code);
@@ -48,7 +55,13 @@ export async function GET(req: NextRequest) {
       validId: isValidDriverId,
       wholeDay: tomorrow,
     });
-    return NextResponse.json({ date, psc, people });
+    return NextResponse.json({ date, psc, people, at: Date.now() }, {
+      headers: {
+        // Vercel's cache only; the browser keeps nothing (the page has its own 5-min floor).
+        "Vercel-CDN-Cache-Control": `max-age=${CDN_KEEP_S}`,
+        "Cache-Control": "public, max-age=0, must-revalidate",
+      },
+    });
   } catch (e) {
     console.error("[psc-drivers]", e);
     return NextResponse.json({ error: "Không tải được danh sách." }, { status: 500 });

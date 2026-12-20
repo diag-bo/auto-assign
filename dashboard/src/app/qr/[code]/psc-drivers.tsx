@@ -5,12 +5,17 @@
  * the clients whose samples come here), who is off and who covers them — one line per
  * person, a DC (FT) + PT pair merged (lib/psc-roster.ts, user 2026-12-19).
  *
- * Folded by default and asked for only when the branch opens it (and on ⟳): no request
- * with the page, no timer.
+ * Today is asked for when the page opens (user, 2026-12-20: "without clicking"), tomorrow
+ * on a tap. The answer is cached at the CDN for 30 min (the route says why), so the dots
+ * are re-read here on the phone's own clock each minute (`atMinute`) — a local timer, no
+ * request. A day is asked again only after 5 min, when the branch opens the block or
+ * switches day.
  */
-import { useCallback, useState } from "react";
-import { RefreshCw, Users } from "lucide-react";
-import type { PersonState, RosterLeave, RosterPerson } from "@/lib/psc-roster";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Users } from "lucide-react";
+import type { RosterLeave, RosterPerson } from "@/lib/psc-roster";
+import { atMinute, type PersonState } from "@/lib/psc-roster-clock";
+import { addDays, vnDate, vnMinutesSinceMidnight } from "@/lib/time";
 
 const DOT: Record<PersonState, string> = {
   on: "bg-green-500", away_covered: "bg-amber-400", away: "bg-red-500", off_shift: "bg-slate-300", resigned: "bg-slate-300",
@@ -55,41 +60,68 @@ function PersonRow({ p, tomorrow }: { p: RosterPerson; tomorrow: boolean }) {
 }
 
 type Day = "today" | "tomorrow";
-type Loaded = { people: RosterPerson[]; at: number };
+type Loaded = { people: RosterPerson[]; at: number; asked: number };
+const AGAIN_MS = 5 * 60_000;
 
 export function PscDrivers({ pickup }: { pickup: string }) {
   const [day, setDay] = useState<Day>("today");
   const [data, setData] = useState<Partial<Record<Day, Loaded>>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [nowMin, setNowMin] = useState(() => vnMinutesSinceMidnight());
 
+  const inflight = useRef<Partial<Record<Day, boolean>>>({});
   const load = useCallback(async (d: Day) => {
+    if (inflight.current[d]) return; // the open and the first toggle can both ask
+    inflight.current[d] = true;
     setLoading(true);
     try {
-      const res = await fetch(`/api/psc-drivers?code=${encodeURIComponent(pickup)}${d === "tomorrow" ? "&day=tomorrow" : ""}`, { cache: "no-store" });
+      const date = d === "tomorrow" ? addDays(vnDate(), 1) : vnDate();
+      // `d=` keys the CDN copy to the day; the server still decides the date itself.
+      const res = await fetch(`/api/psc-drivers?code=${encodeURIComponent(pickup)}&d=${date}${d === "tomorrow" ? "&day=tomorrow" : ""}`);
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || "Không tải được danh sách.");
-      setData((x) => ({ ...x, [d]: { people: body.people ?? [], at: Date.now() } }));
+      setData((x) => ({ ...x, [d]: { people: body.people ?? [], at: Number(body.at) || Date.now(), asked: Date.now() } }));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Không tải được danh sách.");
     } finally {
+      inflight.current[d] = false;
       setLoading(false);
     }
   }, [pickup]);
-  // A day is asked for the first time it is shown, or again after 5 min. Never on a timer.
   const show = (d: Day) => {
     setDay(d);
     const have = data[d];
-    if (!loading && (!have || Date.now() - have.at > 5 * 60_000)) void load(d);
+    if (!have || Date.now() - have.asked > AGAIN_MS) void load(d);
   };
 
+  // Today on open, and again when the branch comes back to the page after 5 min (the
+  // same focus / visibility moments the trip list refreshes on; a branch PC keeps /qr
+  // open all day). Otherwise only a LOCAL minute tick for the dots — no request.
+  const todayAsked = useRef(0);
+  useEffect(() => { todayAsked.current = data.today?.asked ?? 0; }, [data.today]);
+  useEffect(() => {
+    void load("today");
+    const back = () => {
+      if (document.visibilityState === "visible" && Date.now() - todayAsked.current > AGAIN_MS) void load("today");
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, [load]);
+  useEffect(() => {
+    const t = setInterval(() => setNowMin(vnMinutesSinceMidnight()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
   const cur = data[day];
-  const people = cur?.people ?? null;
-  const away = data.today?.people.filter((p) => p.state === "away").length ?? 0;
+  const today = useMemo(() => (data.today ? atMinute(data.today.people, nowMin) : null), [data.today, nowMin]);
+  const people = day === "today" ? today : cur?.people ?? null;
+  const away = today?.filter((p) => p.state === "away").length ?? 0;
   return (
     <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
-      <details className="group" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) show(day); }}>
+      <details open className="group" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) show(day); }}>
         <summary className="flex items-center justify-between gap-2 cursor-pointer list-none">
           <h2 className="text-[15px] font-bold text-slate-800 inline-flex items-center gap-2">
             <Users aria-hidden className="w-4 h-4 text-slate-500" />Giao Nhận Mẫu
@@ -106,12 +138,7 @@ export function PscDrivers({ pickup }: { pickup: string }) {
               </button>
             ))}
           </div>
-          <span className="flex items-center gap-2">
-            {cur && <span className="text-xs text-slate-500">Lúc {vnClock(cur.at)}</span>}
-            <button aria-label="Tải lại" onClick={() => void load(day)} disabled={loading} className="p-2 -m-2 text-slate-500 disabled:opacity-50">
-              <RefreshCw aria-hidden className={`w-4 h-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`} />
-            </button>
-          </span>
+          {cur && <span className="text-xs text-slate-500">Cập nhật {vnClock(cur.at)}</span>}
         </div>
         {error && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 my-2">{error}</p>}
         {loading && !people && <p className="text-sm text-slate-500 py-2">Đang tải…</p>}
