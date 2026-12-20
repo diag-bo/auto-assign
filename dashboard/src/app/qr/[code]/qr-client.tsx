@@ -68,9 +68,9 @@ interface Job {
 
 type Status = "idle" | "loading" | "success" | "error";
 
-const STEPS = ["Lấy mẫu", "Đã giao"] as const;
+const STEPS = ["Lấy mẫu", "Giao mẫu"] as const;
 // A KQ/VT trip carries results or supplies OUT to a client: nothing is a sample.
-const KQVT_STEPS = ["Lấy KQ/VT", "Đã giao"] as const;
+const KQVT_STEPS = ["Lấy KQ/VT", "Giao KQ/VT"] as const;
 
 /** A "Giao KQ/VT" trip (PSC → client, lib/kqvt.ts), told apart by its Cartrack label. */
 function isKqvt(job: { labels?: string[] }): boolean {
@@ -983,6 +983,8 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
   // A rejected trip is already closed — there is nothing left to cancel or hand off.
   const rejected = state === 4;
   const showWait = state === 1 && !threePl && !!job.wait;
+  // Other stops come first: the driver is not on their way here yet (user, 2026-12-20).
+  const queued = showWait && (job.wait!.aheadCount > 0 || !!job.wait!.returning);
   // The driver is at the counter: nothing to cancel or hand to Grab any more.
   const atCounter = !!job.wait?.here;
   // Cancellable only while this location's own pickup is untouched.
@@ -1022,7 +1024,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
             </div>
           </div>
           <span className={`flex-none inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${STATE_STYLE[state]}`}>
-            {threePl ? <>Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{stateText(state, kqvt)}</>}
+            {threePl ? <>Đã gửi qua đối tác</> : <><StateIcon state={state} kqvt={kqvt} />{queued ? "Chờ lấy" : stateText(state, kqvt)}</>}
           </span>
         </div>
 
