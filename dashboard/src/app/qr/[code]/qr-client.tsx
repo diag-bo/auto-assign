@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import {
   TestTubes, Check, ChevronDown, ChevronRight, Clock, Phone, Bike, CalendarDays,
   ArrowRight, Loader2, Search, XCircle, ZoomIn, RotateCw,
-  Hourglass, Package, MapPinCheck,
+  Hourglass, Package,
   MapPin, Route, ArrowUpRight, ArrowDownLeft, Boxes,
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
@@ -336,8 +336,7 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
                 className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${done || current ? "bg-green-600" : "bg-slate-200"}`}
               />
             )}
-            {/* Each step wears its own picture: what is collected (test tubes or a
-                package), then the place it is handed over. */}
+            {/* Plain dots: the tag's icon already says samples or KQ/VT (user, 2026-12-20). */}
             <span
               aria-hidden
               className={`relative z-10 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
@@ -346,9 +345,6 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
                   : "bg-slate-100 border-slate-200 text-slate-400"
               }`}
             >
-              {i === 0
-                ? (isKqvt(job) ? <Package className="w-3 h-3" /> : <TestTubes className="w-3 h-3" />)
-                : <MapPinCheck className="w-3 h-3" />}
             </span>
             <span className={`mt-1.5 text-[10px] font-semibold leading-tight text-center ${
               done ? "text-green-700" : current ? "text-blue-700" : "text-slate-500"
