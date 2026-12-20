@@ -287,7 +287,7 @@ const STATE_STYLE: Record<number, string> = {
 function stateText(state: TripState, kqvt = false): string {
   if (state === 0) return "Chờ điều phối";
   if (state === 5) return "Chờ tới giờ hẹn";
-  if (state === 1) return kqvt ? "Đang đến lấy KQ/VT" : "Giao Nhận Mẫu đang đến lấy";
+  if (state === 1) return kqvt ? "Đang đến lấy KQ/VT" : "Đang đến lấy";
   if (state === 2) return kqvt ? "Đang giao KQ/VT" : "Đang giao";
   if (state === 4) return "Đã từ chối";
   return "Đã giao";
@@ -887,12 +887,12 @@ function waitEta(w: PscWait, now: number, requestedMs = NaN): number | null {
  * that stands between the driver and the branch. Read from the day the engine already
  * publishes; the countdown moves on the phone's own clock.
  */
-function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: number; requested?: string | null }) {
+function WaitTrack({ wait, requested }: { wait: PscWait; requested?: string | null }) {
   const now = useNow(30_000);
   if (wait.here) {
     return (
       <p className="mt-2.5 flex items-center gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13px] font-bold text-green-800">
-        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Giao Nhận Mẫu đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
+        <MapPin aria-hidden className="h-4 w-4 shrink-0" />Đang ở chi nhánh{wait.hereSince ? ` từ ${fmtTs(wait.hereSince)}` : ""}
       </p>
     );
   }
@@ -942,7 +942,7 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
               <span className="h-2.5 w-2.5 rounded-full bg-slate-500" />
             </span>
             <span className="min-w-0 flex-1">{wait.returning
-              ? <>Đã lấy chuyến trước, <b className="font-semibold text-slate-800">rời chi nhánh</b></>
+              ? <>Rời <b className="font-semibold text-slate-800">chi nhánh</b></>
               : <>{from.left ? "Đã rời" : "Đang ở"} <b className="font-semibold text-slate-800">{placeLabel(from.name)}</b></>}</span>
             <span className="shrink-0 tabular-nums text-slate-500">{from.left ? "" : "từ "}{fmtTs(from.ts)}</span>
           </li>
@@ -964,23 +964,18 @@ function WaitTrack({ wait, loadedAt, requested }: { wait: PscWait; loadedAt: num
         <li className="relative flex items-center gap-2.5 font-bold text-blue-800">
           <span aria-hidden className="z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-700 text-[10px] font-bold text-white">{wait.aheadCount + 1}</span>
           <span className="min-w-0 flex-1">Chi nhánh của bạn</span>
-          {eta != null && <span className="shrink-0 tabular-nums">~{vnClock(eta)}</span>}
         </li>
       </ol>
-      {/* No source or method in the copy (user, 2026-12-10): only how fresh it is. */}
-      {loadedAt > 0 && <p className="mt-2 text-[10px] text-slate-500">Tải lúc {vnClock(loadedAt)} · bấm ⟳ để cập nhật</p>}
     </div>
   );
 }
 
-function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
+function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSendVia3pl, onChangeDriver }: {
   job: Job;
   code: string;
   notes?: StopNotes;
   /** Every driver rostered for this route is on leave right now. */
   noDriver?: boolean;
-  /** When the list was fetched, for the wait's "tải lúc". */
-  loadedAt?: number;
   onOpen: () => void;
   onCancel: (t: { job_id: number; reference: string }) => void;
   onSendVia3pl: (t: { job_id: number; reference: string }) => void;
@@ -995,14 +990,17 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
 
   // A rejected trip is already closed — there is nothing left to cancel or hand off.
   const rejected = state === 4;
+  const showWait = state === 1 && !threePl && !!job.wait;
+  // The driver is at the counter: nothing to cancel or hand to Grab any more.
+  const atCounter = !!job.wait?.here;
   // Cancellable only while this location's own pickup is untouched.
-  const cancellable = !rejected && !!p && p.customer_id === code && p.stop_status_id === 1 &&
+  const cancellable = !rejected && !atCounter && !!p && p.customer_id === code && p.stop_status_id === 1 &&
     !p.activity_started_ts && !p.activity_arrived_ts && !p.activity_completed_ts;
   // 3PL handoff stays open until the sample is actually collected.
   const kqvt = isKqvt(job);
   // Grab hands samples to D001; a KQ/VT trip goes out to a client, so it is never offered.
   const openHere = !rejected && !!p && p.customer_id === code && !p.activity_completed_ts && p.stop_status_id !== 5;
-  const via3plEligible = !kqvt && openHere;
+  const via3plEligible = !kqvt && openHere && !atCounter && !p?.activity_arrived_ts;
   // Picking or changing the driver stays open until the samples are collected — the moment
   // a branch usually discovers the assigned driver is not coming. Not on a trip parked for
   // its appointment time: nobody should be sent before then.
@@ -1052,11 +1050,13 @@ function TripCard({ job, code, notes, noDriver = false, loadedAt = 0, onOpen, on
               </span>
             </p>
           </div>
+        ) : showWait ? (
+          // The wait box says everything the empty two-step bar would (user, 2026-12-20:
+          // tag, bar and box were three ways of saying "not collected yet").
+          <WaitTrack wait={job.wait!} requested={requestedAt(job)} />
         ) : (
           <Stepper job={job} state={state} />
         )}
-
-        {state === 1 && !threePl && job.wait && <WaitTrack wait={job.wait} loadedAt={loadedAt} requested={requestedAt(job)} />}
 
         <NoteBlock notes={notes} />
       </button>
@@ -1736,7 +1736,7 @@ export default function QrPage() {
   const active = isLab ? running : running.filter((j) => pickupOf(j)?.customer_id !== code);
   const tripCard = (j: Job) => (
     <div key={j.job_id} id={`trip-${j.job_id}`} className={ring(j.job_id)}>
-      <TripCard job={j} code={code} notes={notes[j.job_id]} loadedAt={loadedAt} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
+      <TripCard job={j} code={code} notes={notes[j.job_id]} noDriver={noDriverFor(pickupOf(j)?.customer_id, dropoffOf(j)?.customer_id)} onOpen={() => setSheetJob(j)}
         onCancel={(t) => { setCancelTarget(t); setCancelError(""); }} onSendVia3pl={openVia3pl}
         onChangeDriver={openChangeDriver} />
     </div>
