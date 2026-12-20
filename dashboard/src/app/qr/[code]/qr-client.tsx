@@ -333,7 +333,7 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
             {i > 0 && (
               <span
                 aria-hidden
-                className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${done || current ? "bg-green-600" : "bg-slate-200"}`}
+                className={`absolute top-[9px] -left-1/2 w-full h-[3px] ${current && state === 2 ? "trip-flow" : done || current ? "bg-green-600" : "bg-slate-200"}`}
               />
             )}
             {/* Plain dots: the tag's icon already says samples or KQ/VT (user, 2026-12-20). */}
@@ -341,7 +341,7 @@ function Stepper({ job, state }: { job: Job; state: TripState }) {
               aria-hidden
               className={`relative z-10 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                 done ? "bg-green-600 border-green-600 text-white"
-                  : current ? "bg-white border-blue-600 text-blue-700 motion-safe:animate-pulse"
+                  : current ? "bg-white border-blue-600 text-blue-700"
                   : "bg-slate-100 border-slate-200 text-slate-400"
               }`}
             >
