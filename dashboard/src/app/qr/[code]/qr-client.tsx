@@ -1729,7 +1729,10 @@ export default function QrPage() {
         return [{ j, imgs, tile, at }];
       }).sort((a, b) => (b.at || 0) - (a.at || 0))
     : [];
-  const running = listJobs.filter((j) => stateOf(j) !== 3 && inScope(j));
+  // Open trips newest request first (user, 2026-12-20): sorted by last activity, a trip
+  // just asked for sat under the one already on its way.
+  const running = listJobs.filter((j) => stateOf(j) !== 3 && inScope(j))
+    .sort((a, b) => (requestedAt(b) ?? "").localeCompare(requestedAt(a) ?? ""));
   // A branch's own requests are the answer to the button it just pressed, so they sit
   // right under it, above the branch's list. (The lab books nothing.)
   const ownRequests = isLab ? [] : running.filter((j) => pickupOf(j)?.customer_id === code);
