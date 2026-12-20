@@ -118,7 +118,7 @@ export async function GET(req: NextRequest) {
     // Totals and coverage in this reply are then that driver's — the row reads days only.
     const one = detailFor && detailFor !== "all" ? detailFor : undefined;
     const who = one ? `&driver_id=eq.${one}` : "";
-    const [daily, punches, sealed, legsDaily, inputs, geofence, reviewRows, noShiftRows] = await Promise.all([
+    const [daily, punches, sealed, legsDaily, inputs, geofence, reviewRows, noShiftRows, parkingRows] = await Promise.all([
       sbSelectAll<DailyRow>(
         "v_pay_daily",
         `select=*&trip_date=gte.${from}&trip_date=lte.${to}${who}`,
@@ -163,7 +163,21 @@ export async function GET(req: NextRequest) {
         "pay_no_shift_reviews",
         `select=driver_id,trip_date&trip_date=gte.${from}&trip_date=lte.${to}${who}`,
         "trip_date.asc"),
+      // Tiền gửi xe APPROVED for this payroll month (Lương → Gửi xe), for the
+      // "So với tháng trước" view. A few dozen rows; skipped for one driver's days.
+      one ? Promise.resolve([]) : sbSelectAll<{ driver_id: string; claimed_vnd: number | string | null }>(
+        "parking_fee_declarations",
+        `select=driver_id,claimed_vnd&pay_month=eq.${month}&status=eq.approved`,
+        "id.asc"),
     ]);
+    // A claim is filed on the PERSON's owner account — the DC one for a DC + PT
+    // pair — while Lương PT lists PT accounts, so a DC claim lands on its PT twin.
+    const ptOf = new Map([...inputs.ftTwin].map(([pt, ft]) => [ft, pt]));
+    const parking = new Map<string, number>();
+    for (const r of parkingRows) {
+      const id = ptOf.get(r.driver_id) ?? r.driver_id;
+      parking.set(id, (parking.get(id) ?? 0) + num(r.claimed_vnd));
+    }
     const noShiftRejected = new Set(noShiftRows.map((r) => dayKey(r.driver_id, r.trip_date)));
     const reviews = new Map(reviewRows.map((r) => [dayKey(r.driver_id, r.trip_date), {
       verdict: r.verdict, note: r.note,
@@ -250,6 +264,11 @@ export async function GET(req: NextRequest) {
       .map(([driver_id, e]) => {
         let mins = 0;
         let boMins = 0;
+        // On the clock, before the holiday multiplier — so the month-on-month view
+        // can split hour pay into plain hours and the holiday extra.
+        let clockedMins = 0;
+        let boClocked = 0;
+        let holidayMins = 0;
         let noShiftDays = 0;
         let lateDays = 0;
         let suspectDays = 0;
@@ -271,6 +290,9 @@ export async function GET(req: NextRequest) {
           }, code);
           mins += w.minutes;
           boMins += w.bo_minutes;
+          clockedMins += w.clocked;
+          boClocked += w.multiplier > 0 ? w.bo_minutes / w.multiplier : w.bo_minutes;
+          if (w.multiplier > 1) holidayMins += w.clocked;
           const rejected = w.no_shift && noShiftRejected.has(dayKey(driver_id, date));
           const s = suggestedWindow(e.byDay.get(date) ?? [], t?.first ?? null, t?.last ?? null, date);
           // A day continued from the DC account began at the DC shift end, not at the first PT stamp.
@@ -342,8 +364,18 @@ export async function GET(req: NextRequest) {
            *  screen must not divide by it blind. */
           real_km: Math.round((realKm.get(driver_id) ?? 0) * 100) / 100,
           worked_mins: mins,
+          /** Minutes on the clock (no holiday multiplier); worked_mins = paid. */
+          clocked_mins: clockedMins,
+          /** Clocked minutes that fell on a Ngày lễ. */
+          holiday_mins: holidayMins,
+          /** The holiday EXTRA inside hour_pay: what the multiplier added on top of
+           *  the same minutes at the plain rate. hour_pay − holiday_pay = plain hours. */
+          holiday_pay: hoursPayFor(mins, boMins) - hoursPayFor(clockedMins, Math.round(boClocked)),
           hour_pay: hoursPayFor(mins, boMins),
           km_pay: kmPayFor(km),
+          /** Tiền gửi xe approved for this month. NOT in total_pay, which stays
+           *  hours + km as payroll's file has it. */
+          parking_pay: Math.round(parking.get(driver_id) ?? 0),
           total_pay: hoursPayFor(mins, boMins) + kmPayFor(km),
           /** The BO Runner share of hour_pay (35.000đ/h). Not a driving cost, so
            *  Lương PT leaves it out of đ/km thực. */
@@ -393,6 +425,10 @@ export async function GET(req: NextRequest) {
         km: Math.round(drivers.reduce((s, d) => s + d.km, 0) * 100) / 100,
         real_km: Math.round(drivers.reduce((s, d) => s + d.real_km, 0) * 100) / 100,
         worked_mins: drivers.reduce((s, d) => s + d.worked_mins, 0),
+        clocked_mins: drivers.reduce((s, d) => s + d.clocked_mins, 0),
+        holiday_mins: drivers.reduce((s, d) => s + d.holiday_mins, 0),
+        holiday_pay: drivers.reduce((s, d) => s + d.holiday_pay, 0),
+        parking_pay: drivers.reduce((s, d) => s + d.parking_pay, 0),
         hour_pay: drivers.reduce((s, d) => s + d.hour_pay, 0),
         km_pay: drivers.reduce((s, d) => s + d.km_pay, 0),
         total_pay: drivers.reduce((s, d) => s + d.total_pay, 0),
