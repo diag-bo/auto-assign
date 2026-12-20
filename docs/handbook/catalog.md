@@ -2,7 +2,7 @@
 
 For a commit, regenerate with `node scripts/repo-map.mjs --write --staged` from the Git index. See the [feature guide](features.md) for behavior and the [runbook](operations.md) for tests and release steps.
 
-[Pages (20)](#pages) · [API (158)](#api) · [Other app files (13)](#other-app-files) · [Components (90)](#components) · [Libraries (198)](#libraries) · [Public assets (16)](#public-assets) · [Dashboard tests (185)](#dashboard-tests) · [Dashboard utilities (31)](#dashboard-utilities) · [MISA (17)](#misa) · [Database (103)](#database) · [Workflows (5)](#workflows) · [Workflow scripts (4)](#workflow-scripts)
+[Pages (20)](#pages) · [API (158)](#api) · [Other app files (13)](#other-app-files) · [Components (91)](#components) · [Libraries (199)](#libraries) · [Public assets (16)](#public-assets) · [Dashboard tests (186)](#dashboard-tests) · [Dashboard utilities (31)](#dashboard-utilities) · [MISA (17)](#misa) · [Database (103)](#database) · [Workflows (5)](#workflows) · [Workflow scripts (4)](#workflow-scripts)
 
 Paths link to source. Methods are explicit function or const exports. Imports show literal `@/lib/` names and `@/components/` paths, including type imports. Relative imports and transitive calls are omitted. Check `src/proxy.ts` and the handler for access and side effects before calling an endpoint.
 
@@ -262,6 +262,7 @@ Paths link to source. Methods are explicit function or const exports. Imports sh
 - [`parking-review-panel.tsx`](../../dashboard/src/components/parking-review-panel.tsx)
 - [`paste-image-box.tsx`](../../dashboard/src/components/paste-image-box.tsx)
 - [`pattern-time-select.tsx`](../../dashboard/src/components/pattern-time-select.tsx)
+- [`pay-compare-panel.tsx`](../../dashboard/src/components/pay-compare-panel.tsx)
 - [`pay-corrections-panel.tsx`](../../dashboard/src/components/pay-corrections-panel.tsx)
 - [`pay-no-shift-panel.tsx`](../../dashboard/src/components/pay-no-shift-panel.tsx)
 - [`pay-team-panel.tsx`](../../dashboard/src/components/pay-team-panel.tsx)
@@ -412,6 +413,7 @@ Paths link to source. Methods are explicit function or const exports. Imports sh
 - [`overtime.ts`](../../dashboard/src/lib/overtime.ts)
 - [`parking-fee.ts`](../../dashboard/src/lib/parking-fee.ts)
 - [`parking-visits.ts`](../../dashboard/src/lib/parking-visits.ts)
+- [`pay-compare.ts`](../../dashboard/src/lib/pay-compare.ts)
 - [`pay-corrections.ts`](../../dashboard/src/lib/pay-corrections.ts)
 - [`pay-days.ts`](../../dashboard/src/lib/pay-days.ts)
 - [`pay-period.ts`](../../dashboard/src/lib/pay-period.ts)
@@ -633,6 +635,7 @@ Paths link to source. Methods are explicit function or const exports. Imports sh
 - [`overtime.test.mts`](../../dashboard/scripts/overtime.test.mts)
 - [`parking-fee.test.mts`](../../dashboard/scripts/parking-fee.test.mts)
 - [`parking-fee.test.sql`](../../dashboard/scripts/parking-fee.test.sql)
+- [`pay-compare.test.mts`](../../dashboard/scripts/pay-compare.test.mts)
 - [`pay-period.test.cjs`](../../dashboard/scripts/pay-period.test.cjs)
 - [`pay-reconcile.test.mts`](../../dashboard/scripts/pay-reconcile.test.mts)
 - [`pay.test.mts`](../../dashboard/scripts/pay.test.mts)
