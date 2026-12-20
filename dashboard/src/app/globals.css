@@ -133,3 +133,11 @@
 .leaflet-bottom {
   z-index: 2 !important;
 }
+/* /qr: a trip on the road — the line between "Lấy mẫu" and "Giao mẫu" flows toward the
+   drop-off, so a glance tells a moving trip from a waiting one (user, 2026-12-20). */
+@keyframes trip-flow { to { background-position: 16px 0; } }
+.trip-flow {
+  background: repeating-linear-gradient(90deg, #16a34a 0 8px, #86efac 8px 16px);
+  animation: trip-flow 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .trip-flow { animation: none; background: #16a34a; } }

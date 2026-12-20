@@ -57,6 +57,9 @@ export interface PscWait {
   here?: true;
   /** When they reached it, if known (a merged stop at the branch). */
   hereSince?: string;
+  /** The driver last stood at THIS branch, but finished there before this trip was
+   *  requested: they left with the earlier run's samples and come back for this one. */
+  returning?: true;
   /** The last place the driver reached today, and when. Absent = not started yet. */
   from?: { name: string; ts: string; left: boolean };
   /** Minutes from `from.ts` (left) / from finishing there (still at it) to the branch. */
@@ -100,6 +103,9 @@ function legMins(a: TimelineStop, b: TimelineStop): number {
 
 const isBranch = (name: string | null | undefined) => /^\s*BRA\b/i.test(name ?? "");
 
+/** The minute a /qr booking was requested, from its reference ("D006→D001_09:28"). */
+const requestedHm = (s: TimelineStop): string | null => /_(\d{2}:\d{2})/.exec(s.referenceNumber ?? "")?.[1] ?? null;
+
 /** Two stops are one PLACE when they are the same customer or the same spot. Cartrack
  *  merges several jobs at one clinic (or two requests from one branch) into one stop on
  *  the driver's screen, but the timeline still lists each job's stop on its own. */
@@ -126,7 +132,13 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
     if (target.jobStatusId != null && target.jobStatusId !== 4) continue;
     // At the branch: this stop arrived, or the last place the driver reached IS the
     // branch — a merged stop, where they finished another job there and are on this one.
-    if (target.activityArrivedTs || (origin && samePlace(origin, target))) {
+    // But a trip requested AFTER the driver finished there cannot be part of that visit:
+    // they collected the earlier run and left with it (D006, 2026-12-20: picked up 09:12,
+    // the 09:28 request read "đang ở chi nhánh từ 09:12" while the driver rode to D001).
+    const req = requestedHm(target);
+    const leftHere = !target.activityArrivedTs && !!origin && samePlace(origin, target) && isDone(origin)
+      && !!req && req > originAt.slice(11, 16);
+    if (!leftHere && (target.activityArrivedTs || (origin && samePlace(origin, target)))) {
       out.set(target.jobId, { here: true, ahead: [], aheadCount: 0, ...(originAt && origin && samePlace(origin, target) ? { hereSince: originAt } : {}) });
       continue;
     }
@@ -147,8 +159,15 @@ function routeWaits(stops: TimelineStop[], out: Map<number, PscWait>) {
       if (prev && samePlace(prev, s)) continue;
       ahead.push(s);
     }
+    // Left with the earlier run: its samples are delivered before they come back, so its
+    // drop-off is ahead whatever order Cartrack lists the stops in.
+    if (leftHere) {
+      const onBoard = work.filter((s) => s.stopTypeId === 2 && !isDone(s) && !samePlace(s, target)
+        && work.some((p) => p.jobId === s.jobId && p.stopTypeId === 1 && isDone(p) && samePlace(p, target)));
+      for (const s of onBoard.reverse()) if (!ahead.some((a) => samePlace(a, s))) ahead.unshift(s);
+    }
     const names = ahead.map((s) => s.customerName ?? "");
-    const wait: PscWait = { ahead: names.slice(0, MAX_AHEAD_NAMES), aheadCount: ahead.length };
+    const wait: PscWait = { ahead: names.slice(0, MAX_AHEAD_NAMES), aheadCount: ahead.length, ...(leftHere ? { returning: true as const } : {}) };
 
     if (origin && originAt) {
       const chain = [origin, ...ahead, target];
