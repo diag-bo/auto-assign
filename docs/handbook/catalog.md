@@ -450,6 +450,7 @@ Paths link to source. Methods are explicit function or const exports. Imports sh
 - [`psc-driver-choices.ts`](../../dashboard/src/lib/psc-driver-choices.ts)
 - [`psc-dup.ts`](../../dashboard/src/lib/psc-dup.ts)
 - [`psc-no-driver.ts`](../../dashboard/src/lib/psc-no-driver.ts)
+- [`psc-roster-clock.ts`](../../dashboard/src/lib/psc-roster-clock.ts)
 - [`psc-roster.ts`](../../dashboard/src/lib/psc-roster.ts)
 - [`psc-routes-data.ts`](../../dashboard/src/lib/psc-routes-data.ts)
 - [`psc-tinh-time.ts`](../../dashboard/src/lib/psc-tinh-time.ts)

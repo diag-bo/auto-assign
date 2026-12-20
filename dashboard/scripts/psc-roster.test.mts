@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { pscRoster } from "../src/lib/psc-roster";
+import { atMinute } from "../src/lib/psc-roster-clock";
 import type { Mapping } from "../src/lib/types";
 import type { LeaveEntry } from "../src/lib/leave-config";
 
@@ -124,4 +125,20 @@ console.log("psc-roster: ok");
   assert.equal(people.find((p) => p.name === "Trần Bình")!.state, "away");
   assert.equal(people.find((p) => p.name === "Trần Bình")!.leave[0].now, true);
   console.log("psc-roster tomorrow: ok");
+}
+
+// 6. The page re-reads the clock on a cached answer (psc-roster-clock.ts): a roster built
+//    at 10:00 and re-read at 14:00 says exactly what one built at 14:00 says — JSON round
+//    trip included, since that is how it reaches the phone.
+{
+  const lv = [leave({ driver_id: U(3), loai_nghi: "Nghỉ nửa buổi", gio_bat_dau: "13:00", gio_ket_thuc: "17:00" })];
+  const at10 = JSON.parse(JSON.stringify(pscRoster({ ...base, nowMin: 10 * 60, leave: lv })));
+  const at14 = pscRoster({ ...base, nowMin: 14 * 60, leave: lv });
+  const reread = atMinute(at10, 14 * 60);
+  assert.deepEqual(reread.map((p) => [p.name, p.state]), at14.map((p) => [p.name, p.state]));
+  assert.equal(reread.find((p) => p.name === "Trần Bình")!.state, "away");
+  assert.equal(reread.find((p) => p.name === "Trần Bình")!.leave[0].now, true);
+  // And back outside the leave, at 18:00: Bình's shift is over, so "ngoài giờ" rather than away.
+  assert.equal(atMinute(at10, 18 * 60).find((p) => p.name === "Trần Bình")!.state, pscRoster({ ...base, nowMin: 18 * 60, leave: lv }).find((p) => p.name === "Trần Bình")!.state);
+  console.log("psc-roster clock re-read: ok");
 }
