@@ -3,7 +3,7 @@
 /**
  * Lương PT → "So với tháng trước" (user, 2026-12-20): each PT driver's pay this
  * month against the previous payroll month, and what moved it — plain hours,
- * paid km, or the holiday extra. The three add up to the change exactly
+ * paid km, the holiday extra, or approved parking. The four add up to the change exactly
  * (`lib/pay-compare.ts`).
  *
  * COST: the previous month is ONE /api/pay/team call, made only when the toggle
@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { Loader2, AlertCircle, Clock, Route, PartyPopper, Info } from "lucide-react";
+import { Loader2, AlertCircle, Clock, Route, PartyPopper, SquareParking, Info } from "lucide-react";
 import { comparePayMonths, totalChange, type PayMonthRow, type PayChange } from "@/lib/pay-compare";
 import { foldName } from "@/lib/driver-cell";
 import { DriverName } from "./driver-name";
@@ -37,6 +37,7 @@ const PARTS = [
   { key: "by_hours", label: "Giờ", Icon: Clock, title: "Tiền giờ theo giá thường (gồm giờ BO Runner), không tính phần cộng thêm ngày lễ" },
   { key: "by_km", label: "Km", Icon: Route, title: "Tiền km: km tính tiền × đơn giá" },
   { key: "by_holiday", label: "Ngày lễ", Icon: PartyPopper, title: "Phần CỘNG THÊM của ngày lễ (×3 → thêm 2 lần tiền giờ). Giờ làm ngày lễ theo giá thường nằm ở cột Giờ" },
+  { key: "by_parking", label: "Gửi xe", Icon: SquareParking, title: "Tiền gửi xe đã duyệt của kỳ lương (Lương → Gửi xe). Khoản chờ duyệt chưa tính" },
 ] as const;
 
 type Part = (typeof PARTS)[number]["key"];
@@ -45,6 +46,7 @@ type Part = (typeof PARTS)[number]["key"];
 function partQty(r: Pick<PayChange, "d_mins" | "d_km" | "d_holiday_mins" | "d_days">, key: Part): string {
   if (key === "by_hours") return `${hours(r.d_mins)} · ${signed(r.d_days, String)} ngày`;
   if (key === "by_km") return km(r.d_km);
+  if (key === "by_parking") return "";
   return r.d_holiday_mins ? `${hours(r.d_holiday_mins)} lễ` : "";
 }
 
@@ -176,7 +178,7 @@ export function PayComparePanel({
       <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-slate-600 border-t border-slate-200">
         <Info className="size-3.5 mt-0.5 shrink-0" aria-hidden />
         <span>
-          Giờ + Km + Ngày lễ = Chênh lệch. Giờ: tiền giờ theo giá thường (gồm BO Runner). Ngày lễ: chỉ phần cộng thêm của hệ số ngày lễ.
+          Tổng = tiền giờ + tiền km + tiền gửi xe đã duyệt. Giờ + Km + Ngày lễ + Gửi xe = Chênh lệch. Giờ: tiền giờ theo giá thường (gồm BO Runner). Ngày lễ: chỉ phần cộng thêm của hệ số ngày lễ. Gửi xe: chỉ khoản đã duyệt.
           Số in đậm là phần làm thay đổi nhiều nhất. Số đỏ là giảm.
         </span>
       </p>

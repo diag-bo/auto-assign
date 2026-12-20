@@ -261,5 +261,7 @@ export async function loadPayDayInputs(from: string, to: string, driverId?: stri
     payrollImported,
     /** Ngày lễ: date → hour multiplier (DayFacts.multiplier). */
     holidays: holidayMultipliers(holidayRows),
+    /** PT account → the same person's DC account (one FT + one PT of one name). */
+    ftTwin,
   };
 }

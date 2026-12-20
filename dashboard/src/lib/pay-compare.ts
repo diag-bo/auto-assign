@@ -1,6 +1,7 @@
 /**
  * Lương PT → "So với tháng trước": each part-time driver's pay change from the
- * previous payroll month, split into what moved it (user, 2026-12-20).
+ * previous payroll month, split into what moved it (user, 2026-12-20; Gửi xe
+ * added the same day).
  *
  * THE SPLIT IS EXACT. A month's pay is hour_pay + km_pay, and hour_pay already
  * holds the holiday extra (the ×3 on a Ngày lễ), which /api/pay/team now returns
@@ -10,8 +11,10 @@
  *   Km      = Δ km_pay
  *   Ngày lễ = Δ holiday_pay               only the EXTRA; the holiday's own
  *                                         minutes at the plain rate stay in Giờ
+ *   Gửi xe  = Δ parking_pay               Tiền gửi xe APPROVED for the month
  *
- * and the three add up to Δ total_pay to the đồng, with no rounding rule of
+ * Here a month's total is total_pay + parking_pay (total_pay itself stays hours
+ * + km, as payroll's file has it), and the four add up to its change to the đồng, with no rounding rule of
  * their own — a breakdown that does not add up to its own total gets argued
  * about instead of read.
  *
@@ -27,6 +30,8 @@ export interface PayMonthRow {
   km_pay: number;
   /** The holiday extra inside hour_pay. Missing on an older reply → 0. */
   holiday_pay?: number;
+  /** Approved Tiền gửi xe for the month, outside total_pay. Missing → 0. */
+  parking_pay?: number;
   /** Minutes on the clock (no multiplier). Missing → worked_mins. */
   clocked_mins?: number;
   worked_mins: number;
@@ -47,6 +52,7 @@ export interface PayChange {
   by_hours: number;
   by_km: number;
   by_holiday: number;
+  by_parking: number;
   /** The quantities behind them. */
   d_mins: number;
   d_km: number;
@@ -56,9 +62,11 @@ export interface PayChange {
 
 const plainHours = (r: PayMonthRow) => r.hour_pay - (r.holiday_pay ?? 0);
 const clocked = (r: PayMonthRow) => r.clocked_mins ?? r.worked_mins;
+/** What the month costs: hours + km + approved parking. */
+const monthTotal = (r: PayMonthRow) => r.total_pay + (r.parking_pay ?? 0);
 
 const ZERO: PayMonthRow = {
-  driver_id: "", driver_name: "", total_pay: 0, hour_pay: 0, km_pay: 0, holiday_pay: 0,
+  driver_id: "", driver_name: "", total_pay: 0, hour_pay: 0, km_pay: 0, holiday_pay: 0, parking_pay: 0,
   clocked_mins: 0, worked_mins: 0, holiday_mins: 0, km: 0, days_worked: 0,
 };
 
@@ -69,12 +77,13 @@ export function changeOf(prev: PayMonthRow | undefined, cur: PayMonthRow | undef
     driver_id: base.driver_id,
     driver_name: cur?.driver_name || prev?.driver_name || base.driver_id.slice(0, 8),
     status: prev && cur ? "both" : cur ? "new" : "gone",
-    prev_total: p.total_pay,
-    cur_total: c.total_pay,
-    delta: c.total_pay - p.total_pay,
+    prev_total: monthTotal(p),
+    cur_total: monthTotal(c),
+    delta: monthTotal(c) - monthTotal(p),
     by_hours: plainHours(c) - plainHours(p),
     by_km: c.km_pay - p.km_pay,
     by_holiday: (c.holiday_pay ?? 0) - (p.holiday_pay ?? 0),
+    by_parking: (c.parking_pay ?? 0) - (p.parking_pay ?? 0),
     d_mins: clocked(c) - clocked(p),
     d_km: Math.round((c.km - p.km) * 100) / 100,
     d_holiday_mins: (c.holiday_mins ?? 0) - (p.holiday_mins ?? 0),
@@ -98,7 +107,7 @@ export function totalChange(rows: PayChange[]): Omit<PayChange, "driver_id" | "d
   const sum = (k: keyof PayChange) => rows.reduce((s, r) => s + (r[k] as number), 0);
   return {
     prev_total: sum("prev_total"), cur_total: sum("cur_total"), delta: sum("delta"),
-    by_hours: sum("by_hours"), by_km: sum("by_km"), by_holiday: sum("by_holiday"),
+    by_hours: sum("by_hours"), by_km: sum("by_km"), by_holiday: sum("by_holiday"), by_parking: sum("by_parking"),
     d_mins: sum("d_mins"), d_km: Math.round(sum("d_km") * 100) / 100,
     d_holiday_mins: sum("d_holiday_mins"), d_days: sum("d_days"),
   };

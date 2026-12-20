@@ -1,6 +1,6 @@
 /**
  * Lương PT "So với tháng trước": the split of a driver's pay change into hours,
- * km and the holiday extra must add up to the change itself, to the đồng.
+ * km, the holiday extra and approved parking must add up to the change itself, to the đồng.
  *
  *   npx tsx scripts/pay-compare.test.mts
  */
@@ -28,11 +28,11 @@ function month(id: string, clocked: number, holidayClocked: number, km: number, 
 console.log("split adds up");
 {
   const prev = [month("a", 9000, 0, 800.4), month("b", 6000, 0, 500)];
-  const cur = [month("a", 9600, 480, 950.27), month("c", 1200, 0, 90)];
+  const cur = [{ ...month("a", 9600, 480, 950.27), parking_pay: 45_000 }, month("c", 1200, 0, 90)];
   const rows = comparePayMonths(prev, cur);
   for (const r of rows) {
-    check(`${r.driver_id}: hours + km + holiday = delta`, r.by_hours + r.by_km + r.by_holiday === r.delta,
-      `${r.by_hours}+${r.by_km}+${r.by_holiday} vs ${r.delta}`);
+    check(`${r.driver_id}: hours + km + holiday + parking = delta`, r.by_hours + r.by_km + r.by_holiday + r.by_parking === r.delta,
+      `${r.by_hours}+${r.by_km}+${r.by_holiday}+${r.by_parking} vs ${r.delta}`);
   }
   const a = rows.find((r) => r.driver_id === "a")!;
   check("a: holiday extra = 8h × 2 × 30.000", a.by_holiday === hoursPayFor(480 * 2), String(a.by_holiday));
@@ -42,10 +42,11 @@ console.log("split adds up");
   check("b gone, c new", rows.find((r) => r.driver_id === "b")!.status === "gone" && rows.find((r) => r.driver_id === "c")!.status === "new");
   check("gone driver's change is minus last month", rows.find((r) => r.driver_id === "b")!.delta === -prev[1].total_pay);
   check("biggest change first", Math.abs(rows[0].delta) >= Math.abs(rows[1].delta) && Math.abs(rows[1].delta) >= Math.abs(rows[2].delta));
+  check("a: parking change = approved parking", a.by_parking === 45_000 && a.cur_total === cur[0].total_pay + 45_000);
   const t = totalChange(rows);
-  const curSum = cur.reduce((s, r) => s + r.total_pay, 0), prevSum = prev.reduce((s, r) => s + r.total_pay, 0);
+  const curSum = cur.reduce((s, r) => s + r.total_pay + (r.parking_pay ?? 0), 0), prevSum = prev.reduce((s, r) => s + r.total_pay, 0);
   check("team delta = this month − last month", t.delta === curSum - prevSum);
-  check("team parts add up", t.by_hours + t.by_km + t.by_holiday === t.delta);
+  check("team parts add up", t.by_hours + t.by_km + t.by_holiday + t.by_parking === t.delta);
 }
 
 console.log("older reply without the new fields");
