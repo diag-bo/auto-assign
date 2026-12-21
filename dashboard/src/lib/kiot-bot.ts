@@ -2,6 +2,7 @@ import { getSalesStats, getMonthToDateStats } from "./pharmacy-sales";
 import { formatVnd, formatVnDate } from "./kiotviet";
 import { vnDate, addDays, vnHoursMinutes } from "./time";
 import { getDoctorRevenueMtd, type DoctorReport } from "./pharmacy-doctors";
+import type { Split } from "./pharmacy-split";
 
 // ── Shared config readers ────────────────────────────────────────────────────
 
@@ -168,6 +169,16 @@ export function parseCommand(raw: string, today: string = vnDate()): Command {
 /** Messages are sent with this parse_mode; sendZaloMessage falls back to plain text
  *  if Zalo ever rejects it, so formatting can never cost us the report itself. */
 export const PARSE_MODE = "markdown" as const;
+
+/** Drug / non-drug (user, 2026-12-22). Both always, 0đ included; "chưa phân loại"
+ *  only when there is money in it, so the lines add up to the total. */
+export function splitLines(split: Split): string[] {
+  const total = split.drug + split.nonDrug + split.unknown;
+  const line = (label: string, v: number) => `   ${label}: ${formatVnd(v)}${total > 0 ? ` (${pct(v, total)})` : ""}`;
+  const out = [line("💊 Thuốc", split.drug), line("🌿 Không phải thuốc", split.nonDrug)];
+  if (split.unknown !== 0) out.push(line("❔ Chưa phân loại", split.unknown));
+  return out;
+}
 
 /** Shared body for both the on-demand reply and the scheduled push.
  *
