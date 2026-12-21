@@ -3,7 +3,11 @@
 /**
  * Lương PT → "So với tháng trước" (user, 2026-12-20): each PT driver's pay this
  * month against the previous payroll month, and what moved it — plain hours,
- * paid km, the holiday extra, or approved parking. The four add up to the change exactly
+ * paid km, the holiday extra, or approved parking. The four add up to the change exactly.
+ * On top, a BRIDGE from last month to this one separates who left and who
+ * joined from what changed among drivers paid in both months, and splits hours
+ * into days × hours a day and km into trips × km a trip (user, 2026-12-21: "my
+ * goal is to understand the variance")
  * (`lib/pay-compare.ts`).
  *
  * COST: the previous month is ONE /api/pay/team call, made only when the toggle
@@ -12,14 +16,14 @@
  */
 
 import { useEffect, useState } from "react";
-import { Loader2, AlertCircle, Clock, Route, PartyPopper, SquareParking, Info, ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import { comparePayMonths, totalChange, sortChanges, type PayMonthRow, type PayChange, type ChangeSortKey } from "@/lib/pay-compare";
+import { Loader2, AlertCircle, Clock, Route, PartyPopper, SquareParking, Info, ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, UserMinus, UserPlus, Ruler, ChevronRight, type LucideIcon } from "lucide-react";
+import { comparePayMonths, totalChange, sortChanges, teamBridge, perDay, type PayMonthRow, type PayChange, type ChangeSortKey, type MonthFacts } from "@/lib/pay-compare";
 import { foldName } from "@/lib/driver-cell";
 import { DriverName } from "./driver-name";
 
 interface MonthReply {
   ok: boolean; month: string; from: string; to: string; error?: string;
-  coverage: { period_closed: boolean; missing_days: string[] };
+  coverage: { period_closed: boolean; missing_days: string[]; expected_days?: number };
   drivers: PayMonthRow[];
 }
 
@@ -32,6 +36,28 @@ const money = (v: number) => signed(Math.round(v), (n) => vnd.format(n));
 const hours = (m: number) => signed(m, (n) => `${vnd.format(Math.floor(n / 60))}h${String(Math.round(n % 60)).padStart(2, "0")}`);
 const km = (k: number) => signed(Math.round(k), (n) => `${vnd.format(n)} km`);
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+/** Plain (unsigned) clock length, "7h30". */
+const hm = (m: number) => `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}`;
+const perDayMins = (f: MonthFacts) => (f.days > 0 ? f.mins / f.days : 0);
+const kmPerTrip = (f: MonthFacts) => (f.jobs > 0 ? f.km / f.jobs : 0);
+const km1 = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 });
+/** Days a month has data for: what "per day" divides by. */
+const daysIn = (m: MonthReply) => Math.max(0, (m.coverage.expected_days ?? 0) - m.coverage.missing_days.length);
+
+/** The Giờ / Km cell's two lines: volume (days, trips) and intensity (per day,
+ *  per trip), each with the đồng it moved. Drivers in one month only are all volume. */
+function splitLines(r: PayChange, key: "by_hours" | "by_km"): [string, string][] {
+  const p = r.prev_facts, c = r.cur_facts;
+  const both = r.status === "both";
+  if (key === "by_hours") return [
+    [`${p.days}→${c.days} ngày`, money(r.hours_days)],
+    ...(both ? [[`${hm(perDayMins(p))}→${hm(perDayMins(c))}/ngày`, money(r.hours_per_day)] as [string, string]] : []),
+  ];
+  return [
+    [`${p.jobs}→${c.jobs} chuyến`, money(r.km_trips)],
+    ...(both ? [[`${km1.format(kmPerTrip(p))}→${km1.format(kmPerTrip(c))} km/chuyến`, money(r.km_per_trip)] as [string, string]] : []),
+  ];
+}
 
 const PARTS = [
   { key: "by_hours", label: "Giờ", Icon: Clock, title: "Tiền giờ theo giá thường (gồm giờ BO Runner), không tính phần cộng thêm ngày lễ" },
@@ -55,6 +81,19 @@ const mainPart = (r: Pick<PayChange, Part>): Part | null => {
   const best = PARTS.map((p) => p.key).reduce((a, b) => (Math.abs(r[b]) > Math.abs(r[a]) ? b : a));
   return r[best] === 0 ? null : best;
 };
+
+/** One step of the bridge. */
+function Step({ Icon, label, value, note, strong, title }: { Icon: LucideIcon; label: string; value: number; note?: string; strong: boolean; title: string }) {
+  return (
+    <li className="flex items-center gap-1" title={title}>
+      <ChevronRight className="size-3.5 text-slate-300 shrink-0" aria-hidden />
+      <span className="flex flex-col leading-tight">
+        <span className="flex items-center gap-1 text-xs text-slate-600 whitespace-nowrap"><Icon className="size-3.5 text-slate-500" aria-hidden />{label}{note && <span className="text-slate-500">({note})</span>}</span>
+        <span className={`text-sm tabular-nums whitespace-nowrap ${strong ? "font-bold" : "font-semibold"} ${tone(value)}`}>{value === 0 ? "0" : `${money(value)}đ`}</span>
+      </span>
+    </li>
+  );
+}
 
 /** A sortable column header: click sorts by the column's size, largest first;
  *  a second click flips it. */
@@ -120,23 +159,50 @@ export function PayComparePanel({
   const all = comparePayMonths(prev.drivers, cur.drivers);
   const team = totalChange(all);
   const rows = sortChanges(needle ? all.filter((r) => foldName(r.driver_name).includes(needle)) : all, sort.key, sort.desc);
-  const teamMain = mainPart(team);
+  const bridge = teamBridge(all);
+  const steps: { Icon: LucideIcon; label: string; value: number; note?: string; title: string }[] = [
+    { Icon: UserMinus, label: "Nghỉ làm", value: bridge.left.amount, note: `${bridge.left.count} người`, title: `Tài xế có lương ${prevLabel} nhưng không có ở ${curLabel}` },
+    { Icon: UserPlus, label: "Mới", value: bridge.joined.amount, note: `${bridge.joined.count} người`, title: `Tài xế có lương ${curLabel} nhưng không có ở ${prevLabel}` },
+    { Icon: CalendarDays, label: "Số ngày công", value: bridge.hours_days, title: `Tài xế làm cả hai tháng: làm nhiều / ít ngày hơn, tính theo tiền giờ mỗi ngày của ${prevLabel}` },
+    { Icon: Clock, label: "Giờ mỗi ngày", value: bridge.hours_per_day, title: "Tài xế làm cả hai tháng: mỗi ngày làm dài / ngắn hơn (gồm BO Runner)" },
+    { Icon: Route, label: "Số chuyến", value: bridge.km_trips, title: `Tài xế làm cả hai tháng: chạy nhiều / ít chuyến hơn, tính theo tiền km mỗi chuyến của ${prevLabel}` },
+    { Icon: Ruler, label: "Km mỗi chuyến", value: bridge.km_per_trip, title: "Tài xế làm cả hai tháng: mỗi chuyến dài / ngắn hơn" },
+    { Icon: PartyPopper, label: "Ngày lễ", value: bridge.holiday, title: "Tài xế làm cả hai tháng: phần cộng thêm của ngày lễ" },
+    { Icon: SquareParking, label: "Gửi xe", value: bridge.parking, title: "Tài xế làm cả hai tháng: tiền gửi xe đã duyệt" },
+  ];
+  const biggest = steps.reduce((a, b) => (Math.abs(b.value) > Math.abs(a.value) ? b : a)).label;
+  const prevDays = daysIn(prev), curDays = daysIn(cur);
+  const prevPerDay = perDay(bridge.prev, prevDays), curPerDay = perDay(bridge.cur, curDays);
 
   return (
     <div className="flex-1 min-h-0 overflow-auto">
-      {/* The team's change, split the same way as every row below. */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-3 py-2 border-b border-slate-200 bg-slate-50">
-        <p className="whitespace-nowrap">
-          <span className={`text-lg font-bold tabular-nums ${tone(team.delta)}`}>{money(team.delta)}đ</span>{" "}
-          <span className="text-xs text-slate-600">{curLabel} so với {prevLabel}</span>
-        </p>
-        {PARTS.map(({ key, label, Icon, title }) => (
-          <p key={key} className="flex items-center gap-1.5 whitespace-nowrap" title={title}>
-            <Icon className="size-4 text-slate-500" aria-hidden />
-            <span className={`text-sm tabular-nums ${teamMain === key ? "font-bold" : "font-semibold"} ${tone(team[key])}`}>{money(team[key])}đ</span>
-            <span className="text-xs text-slate-600">{label}{partQty(team, key) && ` (${partQty(team, key)})`}</span>
+      {/* The BRIDGE: last month → who left → who joined → what moved among
+          drivers paid in both months → this month. Steps sum exactly. */}
+      <div className="px-3 py-2 border-b border-slate-200 bg-slate-50 space-y-1.5">
+        <ol aria-label={`Chênh lệch ${prevLabel} → ${curLabel}`} className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <li className="flex flex-col leading-tight">
+            <span className="text-xs text-slate-600">{prevLabel}</span>
+            <span className="text-sm font-semibold tabular-nums text-slate-800">{vnd.format(Math.round(bridge.prev))}đ</span>
+          </li>
+          {steps.map((x) => <Step key={x.label} {...x} strong={x.label === biggest && x.value !== 0} />)}
+          <li className="flex items-center gap-1">
+            <ChevronRight className="size-3.5 text-slate-300 shrink-0" aria-hidden />
+            <span className="flex flex-col leading-tight">
+              <span className="text-xs text-slate-600">{curLabel}</span>
+              <span className="text-sm font-semibold tabular-nums text-slate-800">{vnd.format(Math.round(bridge.cur))}đ{" "}
+                <span className={`font-bold ${tone(team.delta)}`}>({money(team.delta)}đ)</span></span>
+            </span>
+          </li>
+        </ol>
+        {prevPerDay != null && curPerDay != null && (
+          <p className="flex items-center gap-1.5 text-xs text-slate-600" title="Tổng chi chia số ngày có dữ liệu của mỗi kỳ, để kỳ 31 ngày và kỳ 30 ngày (hoặc kỳ chưa kết thúc) so được với nhau">
+            <CalendarDays className="size-3.5 text-slate-500" aria-hidden />
+            Mỗi ngày: <span className="tabular-nums font-semibold text-slate-800">{vnd.format(prevPerDay)}đ</span> ({prevDays} ngày)
+            <ChevronRight className="size-3 text-slate-300" aria-hidden />
+            <span className="tabular-nums font-semibold text-slate-800">{vnd.format(curPerDay)}đ</span> ({curDays} ngày)
+            <span className={`tabular-nums font-semibold ${tone(curPerDay - prevPerDay)}`}>{money(curPerDay - prevPerDay)}đ/ngày</span>
           </p>
-        ))}
+        )}
       </div>
       {(!cur.coverage.period_closed || cur.coverage.missing_days.length > 0 || prev.coverage.missing_days.length > 0) && (
         <p className="flex items-start gap-1.5 px-3 py-1.5 text-xs text-amber-800 bg-amber-50 border-b border-amber-200">
@@ -188,7 +254,10 @@ export function PayComparePanel({
                   {PARTS.map(({ key }) => (
                     <td key={key} className="text-right px-3 py-2">
                       <span className={`block ${main === key ? "font-bold" : ""} ${tone(r[key])}`}>{r[key] === 0 ? "—" : money(r[key])}</span>
-                      {partQty(r, key) && r[key] !== 0 && <span className="block text-xs text-slate-500">{partQty(r, key)}</span>}
+                      {r[key] !== 0 && (key === "by_hours" || key === "by_km")
+                        ? splitLines(r, key).map(([what, amt]) => (
+                            <span key={what} className="block text-xs text-slate-500 whitespace-nowrap">{what} <span className="text-slate-700">{amt}</span></span>))
+                        : partQty(r, key) && r[key] !== 0 && <span className="block text-xs text-slate-500">{partQty(r, key)}</span>}
                     </td>
                   ))}
                 </tr>
@@ -201,6 +270,7 @@ export function PayComparePanel({
         <Info className="size-3.5 mt-0.5 shrink-0" aria-hidden />
         <span>
           Tổng = tiền giờ + tiền km + tiền gửi xe đã duyệt. Giờ + Km + Ngày lễ + Gửi xe = Chênh lệch. Giờ: tiền giờ theo giá thường (gồm BO Runner). Ngày lễ: chỉ phần cộng thêm của hệ số ngày lễ. Gửi xe: chỉ khoản đã duyệt.
+          Thanh trên cùng: {prevLabel} → tài xế nghỉ làm → tài xế mới → thay đổi của tài xế làm cả hai tháng → {curLabel}. Số ngày công và số chuyến tính theo tiền mỗi ngày / mỗi chuyến của {prevLabel}; phần còn lại là do mỗi ngày dài hơn / mỗi chuyến xa hơn.
           Số in đậm là phần làm thay đổi nhiều nhất. Số đỏ là giảm. Bấm tiêu đề cột để xếp theo độ lớn (tăng hay giảm đều tính), bấm lần nữa để đảo chiều.
         </span>
       </p>
