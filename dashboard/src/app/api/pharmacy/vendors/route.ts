@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminName } from "@/lib/admin-session";
 import { sbDelete, sbInsert, sbPatch, sbSelect } from "@/lib/supabase-rest";
 import type { Vendor } from "@/lib/pharmacy-import";
+import { cleanEmails } from "@/lib/pharmacy-vendor-message";
 
 // ── /api/pharmacy/vendors — the vendor list of the ERP import table ──────────
 // GET: every vendor. POST {name, code?}: a new vendor, its code optional (one
 // added without one is listed as a to-do on the page's vendor panel, the ONE
-// place vendors are typed — user 2026-12-10). PATCH {id, code?, zalo_group?}: the
-// code (fill or correct) and the Zalo group, from the "Nhà cung cấp" tab.
+// place vendors are typed — user 2026-12-10). PATCH {id, code?, zalo_group?, email?}: the
+// code (fill or correct), the Zalo group and the email, from the "Nhà cung cấp" tab
+// or the Zalo / Email box of Thuốc mới (email: migration 20261222090000).
 // DELETE ?id=: remove a vendor (a test or a typo; user 2026-12-10, from the
 // "Nhà cung cấp" tab), never one a saved batch used or one holding documents.
 // Anyone signed in may do both (user, 2026-12-09: "anyone for now").
 
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 const CODE = /^V\d{3,10}$/;
+const shape = (v: Vendor): Vendor => ({ id: v.id, code: v.code, name: v.name, zalo_group: v.zalo_group ?? "", email: v.email ?? "" });
 
 export async function GET() {
   try {
-    // select=* so zalo_group comes along once migration 20261210090000 is run, and nothing breaks before
+    // select=* so zalo_group and email come along once their migrations are run, and nothing breaks before
     const rows = await sbSelect<Vendor>("pharmacy_vendors", "select=*&order=code.desc.nullsfirst,name.asc");
-    return NextResponse.json({ vendors: rows.map((v) => ({ id: v.id, code: v.code, name: v.name, zalo_group: v.zalo_group ?? "" })) });
+    return NextResponse.json({ vendors: rows.map(shape) });
   } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
 }
 
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const b = await req.json().catch(() => null) as { id?: number; code?: string; zalo_group?: string } | null;
+  const b = await req.json().catch(() => null) as { id?: number; code?: string; zalo_group?: string; email?: string } | null;
   const id = Number(b?.id);
   if (!Number.isSafeInteger(id) || id <= 0) return err("Thiếu nhà cung cấp", 400);
   const patch: Record<string, string> = {};
@@ -57,6 +60,11 @@ export async function PATCH(req: NextRequest) {
     if (z.length > 300) return err("Nhóm Zalo tối đa 300 ký tự", 400);
     patch.zalo_group = z;
   }
+  if (b?.email !== undefined) {
+    const m = cleanEmails(String(b.email));
+    if (m === null || m.length > 300) return err("Email chưa đúng", 400);
+    patch.email = m;
+  }
   if (!Object.keys(patch).length) return err("Không có gì để lưu", 400);
   try {
     if (patch.code) {
@@ -65,8 +73,11 @@ export async function PATCH(req: NextRequest) {
     }
     const [v] = await sbPatch<Vendor>("pharmacy_vendors", `id=eq.${id}`, patch);
     if (!v) return err("Không tìm thấy nhà cung cấp", 404);
-    return NextResponse.json({ vendor: { id: v.id, code: v.code, name: v.name, zalo_group: v.zalo_group ?? "" } });
-  } catch (e) { return err(e instanceof Error ? e.message : String(e), 502); }
+    return NextResponse.json({ vendor: shape(v) });
+  } catch (e) {
+    if (patch.email !== undefined && /PGRST204|42703/.test(String(e))) return err("Cột email chưa có: chạy migration 20261222090000_pharmacy_vendor_email.sql trong Supabase nhà thuốc", 503);
+    return err(e instanceof Error ? e.message : String(e), 502);
+  }
 }
 
 export async function DELETE(req: NextRequest) {

@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { kindOf, isDrug, sellPrice, displayName, batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { kindOf, isDrug, sellPrice, displayName, batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, pasteFrom, PASTE_COLUMNS, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -56,6 +56,12 @@ assert.equal(setPasted(emptyRow(), "per_box", "30 viên", vendors).per_box, "30"
 assert.equal(setPasted(emptyRow(), "vat", "5%", vendors).vat, "5");
 assert.equal(setPasted(emptyRow(), "rx", "x", vendors).rx, true);
 assert.equal(setPasted(emptyRow(), "code", "lypst-002 ", vendors).code, "LYPST-002");
+
+// "Hàm lượng" (2026-12-21) never shifts a wider paste; a paste into it goes on to Đơn vị.
+assert.deepEqual(pasteFrom("name"), [...PASTE_COLUMNS]);
+assert.ok(!pasteFrom("active").includes("strength"));
+assert.deepEqual(pasteFrom("strength").slice(0, 3), ["strength", "unit", "packaging"]);
+assert.equal(setPasted(emptyRow(), "strength", "20mg", vendors).strength, "20mg");
 
 console.log("pharmacy-import: ok");
 

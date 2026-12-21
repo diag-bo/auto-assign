@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Building2, ChevronDown, CircleCheck, Download, ExternalLink, Eye, FileText, Link2, Loader2, MessagesSquare, Plus, Search, Trash2, TriangleAlert, Upload, X } from "lucide-react";
+import { Building2, ChevronDown, CircleCheck, Download, ExternalLink, Eye, FileText, Link2, Loader2, Mail, MessagesSquare, Plus, Search, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fold } from "@/lib/pharmacy-drugs";
 import { vendorsChanged, type Vendor } from "@/lib/pharmacy-import";
@@ -50,11 +50,11 @@ export function PharmacyVendors() {
 
   const shown = useMemo(() => {
     const t = fold(q);
-    return (vendors ?? []).filter((v) => !t || fold(`${v.code ?? ""} ${v.name} ${v.zalo_group ?? ""}`).includes(t))
+    return (vendors ?? []).filter((v) => !t || fold(`${v.code ?? ""} ${v.name} ${v.zalo_group ?? ""} ${v.email ?? ""}`).includes(t))
       .sort((a, b) => Number(!!a.code) - Number(!!b.code) || a.name.localeCompare(b.name, "vi"));
   }, [vendors, q]);
 
-  const patch = async (v: Vendor, body: { code?: string; zalo_group?: string }, ok: string) => {
+  const patch = async (v: Vendor, body: { code?: string; zalo_group?: string; email?: string }, ok: string) => {
     try {
       const { vendor } = await getJson<{ vendor: Vendor }>("/api/pharmacy/vendors", send("PATCH", { id: v.id, ...body }));
       setVendors((vs) => (vs ?? []).map((x) => (x.id === v.id ? vendor : x)));
@@ -102,7 +102,7 @@ export function PharmacyVendors() {
         <Button type="submit" size="sm" disabled={saving || add.name.trim().length < 3}>Thêm nhà cung cấp</Button>
         <label className="relative ml-auto">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
-          <input className={`${field} w-56 pl-7`} value={q} placeholder="Tìm tên, mã, Zalo" aria-label="Tìm nhà cung cấp" onChange={(e) => setQ(e.target.value)} />
+          <input className={`${field} w-56 pl-7`} value={q} placeholder="Tìm tên, mã, Zalo, email" aria-label="Tìm nhà cung cấp" onChange={(e) => setQ(e.target.value)} />
         </label>
       </form>
 
@@ -119,13 +119,14 @@ export function PharmacyVendors() {
               <th className="px-3 py-2 font-medium"><span className="flex items-center gap-1"><Building2 aria-hidden="true" className="size-3.5 text-sky-700" /> Nhà cung cấp</span></th>
               <th className="w-36 px-2 py-2 font-medium">Mã NCC</th>
               <th className="w-80 px-2 py-2 font-medium"><span className="flex items-center gap-1"><MessagesSquare aria-hidden="true" className="size-3.5 text-sky-700" /> Nhóm Zalo</span></th>
+              <th className="w-64 px-2 py-2 font-medium"><span className="flex items-center gap-1"><Mail aria-hidden="true" className="size-3.5 text-sky-700" /> Email</span></th>
               <th className="w-44 px-2 py-2 font-medium" title={`${required} tài liệu bắt buộc`}><span className="flex items-center gap-1"><FileText aria-hidden="true" className="size-3.5 text-sky-700" /> Tài liệu</span></th>
               <th className="w-24"><span className="sr-only">Mở, xoá</span></th>
             </tr>
           </thead>
           <tbody>
-            {vendors === null && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500"><Loader2 aria-hidden="true" className="mx-auto size-4 motion-safe:animate-spin" /></td></tr>}
-            {vendors && !shown.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">Không có nhà cung cấp nào khớp.</td></tr>}
+            {vendors === null && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500"><Loader2 aria-hidden="true" className="mx-auto size-4 motion-safe:animate-spin" /></td></tr>}
+            {vendors && !shown.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Không có nhà cung cấp nào khớp.</td></tr>}
             {shown.map((v) => {
               const mine = docs.filter((d) => d.vendor_id === v.id);
               const missing = docsError ? null : missingDocs(docs, v.id).length;
@@ -149,6 +150,10 @@ export function PharmacyVendors() {
                       </span>
                     </td>
                     <td className="border-t border-slate-100 px-2 py-1.5">
+                      <Inline value={v.email ?? ""} placeholder="email@nhacungcap.vn" label={`Email của ${v.name}`}
+                        onSave={(email) => patch(v, { email }, `Đã lưu email của ${v.name}`)} className="w-56" allowEmpty />
+                    </td>
+                    <td className="border-t border-slate-100 px-2 py-1.5">
                       {missing === null ? <span className="text-slate-400">—</span>
                         : missing === 0 ? <span className="inline-flex items-center gap-1 text-emerald-800"><CircleCheck aria-hidden="true" className="size-3.5" /> Đủ ({mine.length} tệp)</span>
                         : <span className="inline-flex items-center gap-1 text-amber-800"><TriangleAlert aria-hidden="true" className="size-3.5" /> Thiếu {missing}/{required}</span>}
@@ -169,7 +174,7 @@ export function PharmacyVendors() {
                   </tr>
                   {on && (
                     <tr>
-                      <td colSpan={5} className="border-t border-slate-100 bg-slate-50 px-3 py-3">
+                      <td colSpan={6} className="border-t border-slate-100 bg-slate-50 px-3 py-3">
                         {docsError ? <p className="text-xs text-amber-900">Tài liệu chưa dùng được: {docsError}</p>
                           : <DocTable vendor={v} docs={mine} onChange={setDocs} onView={setView} />}
                       </td>

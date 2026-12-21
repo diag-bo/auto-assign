@@ -7,7 +7,7 @@
 import { prescriptionFromReg } from "@/lib/pharmacy-decree163";
 import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
-export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string }
+export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string; email?: string }
 
 /** Fired on window after a vendor is added, changed or deleted anywhere on /pharmacy.
  *  The tabs are hidden, never unmounted, so the batch table's vendor picker loads its
@@ -159,7 +159,13 @@ export function batchName(at: Date): string {
 // "rx" is the Loại column (Thuốc kê đơn / không kê đơn / TPCN / TBYT); the typed
 // selling price of a TPCN / TBYT comes last so pastes laid out before it still fit.
 export const PASTE_COLUMNS = ["name", "code", "active", "unit", "packaging", "per_box", "box_cost", "vat", "reg_no", "rx", "sell_price"] as const;
-export type PasteColumn = (typeof PASTE_COLUMNS)[number] | "vendor_id";
+export type PasteColumn = (typeof PASTE_COLUMNS)[number] | "strength" | "vendor_id";
+/** The columns a paste fills from the cell it starts in. "Hàm lượng" (2026-12-21) sits
+ *  after Hoạt chất on screen but is no part of a wider paste, so sheets laid out before
+ *  it still land right; a paste INTO it goes on to Đơn vị as the table shows. */
+export const pasteFrom = (col: PasteColumn): PasteColumn[] => (col === "strength"
+  ? ["strength", ...PASTE_COLUMNS.slice(PASTE_COLUMNS.indexOf("unit"))]
+  : PASTE_COLUMNS.slice(PASTE_COLUMNS.indexOf(col as (typeof PASTE_COLUMNS)[number])));
 
 /** Excel puts tabs between cells and newlines between rows; a quoted cell may hold
  *  a newline. Trailing empty line dropped. */
