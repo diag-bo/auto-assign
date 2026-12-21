@@ -12,10 +12,10 @@ Start with [AGENTS.md](../AGENTS.md), the [feature guide](handbook/features.md) 
 | An integration works in one environment | Check the consumers in [operations](handbook/operations.md#configuration). The Cartrack environment switch does not isolate every external client, browser session, database or message destination. |
 | A punch is in Cartrack but missing in MISA | Check pilot membership, API configuration and the check-in log. A successful tap can return before the optional MISA push runs. [MISA integration boundaries](../misa-fetcher/README.md#integration-boundaries) distinguish this from shift imports. |
 | Pharmacy revenue differs from a stock report | Trace the report interval and Labcenter payment rows. The historical KiotViet bot name survives in files and configuration. |
-| The feature exists on another machine | Compare worktree, commit, unstaged changes and the [catalog](handbook/catalog.md). `git ls-files` omits untracked source, including local experiments. |
+| The feature exists on another machine | Compare worktree, commit and unstaged changes. `git ls-files` omits untracked source, including local experiments. |
 
 ## Tools and earlier observations
 
-Use `node scripts/repo-map.mjs --find <term>` and `git grep` in any checkout. Optional local graphs can be stale or infer edges from filenames. Verify findings against imports and tests. [Claude commands](../.claude/commands/) can contact external systems. Review each command and its environment before use.
+Use `git grep` and `git ls-files` in any checkout. Optional local graphs can be stale or infer edges from filenames. Verify findings against imports and tests. [Claude commands](../.claude/commands/) can contact external systems. Review each command and its environment before use.
 
 The pre-handbook observations can be retrieved with `git show 46dc1d59:docs/agent-notes.md`. That version discusses retired wrappers, a spreadsheet reader and a browser timer. For current code, use the links above.

@@ -9,7 +9,7 @@ Repo-derived knowledge. Where behaviour is inferred from calling code it is labe
 | REST delivery API | `https://fleetapi-vn.cartrack.com/rest/delivery` | jobs, drivers, customers, assignment |
 | Fleetweb JSON-RPC | `https://fleetweb-vn.cartrack.com/jsonrpc/index.php` | session login, route timeline, route optimisation, job rejection |
 
-See the [current wrappers](../dashboard/src/lib/cartrack.ts), [dispatch flow](handbook/architecture.md#trace-a-dispatch-decision) and [API catalog](handbook/catalog.md#api). The examples below describe external Cartrack calls. The Next.js handlers have their own paths and access controls.
+See the [current wrappers](../dashboard/src/lib/cartrack.ts), [dispatch flow](handbook/architecture.md#trace-a-dispatch-decision) and [API routes](handbook/api-routes.md). The examples below describe external Cartrack calls. The Next.js handlers have their own paths and access controls.
 
 ## Authentication
 

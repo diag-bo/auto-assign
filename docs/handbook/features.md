@@ -1,8 +1,8 @@
 # Feature guide
 
-[Home](../../README.md) · [Architecture](architecture.md) · [Catalog](catalog.md) · [Operations](operations.md)
+[Home](../../README.md) · [Architecture](architecture.md) · [Operations](operations.md)
 
-Find the operator's term below, then follow the row from left to right. UI names without a slash live in [components](../../dashboard/src/components/). For an API such as `assign/held` open `dashboard/src/app/api/assign/held/route.ts`. Logic names refer to [lib](../../dashboard/src/lib/). Test names omit `.test.mts`, `.test.cjs`, `.test.mjs` or `.test.sql`. Use the [catalog](catalog.md#dashboard-tests) for exact paths. The tests are starting points, not a coverage guarantee.
+Find the operator's term below, then follow the row from left to right. UI names without a slash live in [components](../../dashboard/src/components/). For an API such as `assign/held` open `dashboard/src/app/api/assign/held/route.ts`. Logic names refer to [lib](../../dashboard/src/lib/). Test names omit `.test.mts`, `.test.cjs`, `.test.mjs` or `.test.sql`. List them with `git ls-files dashboard/scripts`. The tests are starting points, not a coverage guarantee.
 
 ## Dispatch and setup
 
@@ -45,7 +45,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | Lịch ca năm, MISA file import and punch log | `ft-plan`, `ft-plan/misa`, `admin/misa-checkins` | `ft-plan-store`, `ft-plan-alerts`, `misa-native`, `misa-open` | `ft-plan`, `misa-open`, MISA `shift-import` |
 | Ngày lễ and split shifts | `pay/holidays`, `pay/me/holiday`, `driver-shifts` | `holidays`, `shift-day`, `pay-days` | `shift-day`, `pay` |
 | Nghỉ phép, Thay ca, shift grid | `nghi-phep`, `leave-status/*`, `driver-shifts`, `shift-grid` | `master-leave`, `leave-suppression`, `pt-companion`, `thay-ca`, `shift-window` | `leave-split`, `leave-suppression`, `thay-ca`, `driver-shifts` |
-| Đồng Bộ Thông Tin, MISA and overtime | `morning-sync`, `misa-sync/*`, `overtime/*` | `misa-native`, `misa-sync`, [shared runner](../../misa-fetcher/lib/run.mjs), `overtime-review` | `misa-native`, `misa-cron`, `overtime`, [MISA tests](catalog.md#misa) |
+| Đồng Bộ Thông Tin, MISA and overtime | `morning-sync`, `misa-sync/*`, `overtime/*` | `misa-native`, `misa-sync`, [shared runner](../../misa-fetcher/lib/run.mjs), `overtime-review` | `misa-native`, `misa-cron`, `overtime`, [MISA tests](../../misa-fetcher/scripts/) |
 | Hiệu Suất, idle time | `tat/*`, `idle/team` | `tat`, `tat-archive`, `idle` | `tat-legs`, `tat-seal`, `idle` |
 | Lương, Thu Nhập, corrections, fuel and parking | `pay/*`, `parking-fee` | `pay`, `pay-days`, `pay-corrections`, `pay-compare`, `gas-allowance`, `parking-fee` | `pay`, `pay-period`, `pay-compare`, `gas-allowance`, `parking-fee` |
 | `/pharmacy` and `/pharmacy/gia`, drug registry and pricing | `pharmacy/drugs`, `pharmacy/dav-registry/*`, `pharmacy/reg-audit`, `pharmacy/kiotviet` | `pharmacy-catalog`, `pharmacy-decree163`, `pharmacy-pricing`, `kiotviet-drug` | `pharmacy-catalog`, `pharmacy-decree163`, `pharmacy-reg-audit`, `kiotviet-drug` |
@@ -57,10 +57,10 @@ Find the operator's term below, then follow the row from left to right. UI names
 
 ## Finding a new feature
 
-Run these from the root. The first command searches tracked paths and direct imports. The next two find the UI caller and the relevant rule even if they live in differently named files.
+Run these from the root. The first lists the feature's files. The next two find the UI caller and the relevant rule even if they live in differently named files.
 
 ```sh
-node scripts/repo-map.mjs --find cham-cong
+git ls-files dashboard | grep -i cham-cong
 git grep -n -F "/api/cham-cong/tap" -- dashboard/src
 git grep -n -F "coverPlaceIds" -- dashboard/src dashboard/scripts
 ```

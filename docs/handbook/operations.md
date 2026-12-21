@@ -8,7 +8,7 @@ There are two npm packages. Run commands in the package that owns the code. Use 
 
 | Directory | Commands and effect |
 | --- | --- |
-| Root | `git status --short --branch`, `git worktree list`, `node scripts/repo-map.mjs --find <term>`. No root npm install. |
+| Root | `git status --short --branch`, `git worktree list`, `git grep -n <term>`. No root npm install. |
 | [dashboard](../../dashboard/) | `npm ci` for a clean install, `npm run dev` for localhost:3000, `npm run lint` for ESLint, `npm run build` for a production build, `npm start` to serve that build. |
 | [misa-fetcher](../../misa-fetcher/) | `npm ci` for the standalone package. Read [the CLI](../../misa-fetcher/fetch-shifts.mjs) before running it. `npm run dry-run` can still log in and read external systems. `npm run fetch` can write shifts and leave. |
 
@@ -83,11 +83,10 @@ For SQL changes inspect [fleet migrations](../../supabase/migrations/), [pharmac
 
 ## Release and automation
 
-An authorized push to `master` triggers the GitHub → Vercel production deployment. Check the intended commit and deployment status for [the public site](https://diag-logistics.vercel.app). A local build alone does not deploy. Avoid duplicate CLI deployments and never run `npx vercel --prod` directly. The historical [deploy.sh](../../deploy.sh) targets a scope described as retired in [CLAUDE.md](../../CLAUDE.md#cicd). If integration stalls, verify the current project, account, domain and link before considering a fallback.
+An authorized push to `master` triggers the GitHub → Vercel production deployment. Check the intended commit before pushing, then stop: do not watch the deploy (see rule 5 in [AGENTS.md](../../AGENTS.md)). A local build alone does not deploy. Avoid duplicate CLI deployments and never run `npx vercel --prod` directly. The historical [deploy.sh](../../deploy.sh) targets a scope described as retired in [deploy and CPU](deploy-and-cpu.md). If integration stalls, verify the current project, account, domain and link before considering a fallback.
 
 | Automation | Trigger and effect |
 | --- | --- |
-| [Documentation checks](../../.github/workflows/documentation.yml) | Pull requests and pushes to `master`. Compares the catalog, agent entry points and written guides with the change set. |
 | Dispatch and daily maintenance | External ping, described in [architecture](architecture.md). Vercel's separate scheduled job is defined in [vercel.json](../../dashboard/vercel.json). |
 | [Vercel rotate](../../.github/workflows/vercel-rotate.yml) | Five-minute schedule gated by a repository variable, or manual dispatch. Can move the production domain. |
 | [Vercel env sync](../../.github/workflows/vercel-env-sync.yml) | Manual. Review source and targets before changing shared deployment settings. |
@@ -96,43 +95,6 @@ An authorized push to `master` triggers the GitHub → Vercel production deploym
 
 Repository definitions document expected wiring. Confirm actual enabled schedules and deployment state in the relevant service when doing operations work.
 
-## Documentation checks
-
-**Start of a task.** Run `node scripts/agent-start.mjs` from the repository root. Read its output, then the task handoff and relevant domain references. Report the checkout revision, guide version and a rule that affects this task before editing. The guide version covers AGENTS.md, README.md and the feature guide, including local edits with normalized line endings. Compare it with `node scripts/agent-start.mjs --status`. The version identifies the files an agent could read. Git cannot attest to comprehension or refresh an existing chat. Ask a running agent to rerun the command after a sync or handoff.
-
-**Once per clone.** Run `node scripts/install-docs-hook.mjs`. It installs a pre-commit hook in the default Git hooks directory. If another hook or `core.hooksPath` exists, keep that setup and integrate `node scripts/check-docs.mjs` with failure propagation. Linked worktrees can share the hook. Older checkouts without the checker are skipped. New clones need the installer even after the workflow is published.
-
-**Before committing**, stage only the intended files, including the affected written guide. Then run these from the root.
-
-```sh
-node scripts/repo-map.mjs --write --staged
-git diff -- docs/handbook/catalog.md
-git add -- docs/handbook/catalog.md
-node scripts/check-docs.mjs
-```
-
-The generator overwrites the catalog file only. Coordinate with anyone editing that file. The hook checks the actual Git index and never stages files. An unstaged guide cannot satisfy a commit. To exercise the installed hook without making a commit, use `git hook run pre-commit`. Run `node --test scripts/check-docs.test.mjs` for isolated integration tests.
-
-| Change | Requirement |
-| --- | --- |
-| Dashboard source, operational scripts, dashboard configuration, MISA, database migrations, deployment scripts, workflows or repository tooling | Include a nonempty, non-whitespace change to an applicable `docs/**/*.md` guide, root or package README, or `PRODUCT.md`. Explain the changed behavior, contract or verification steps. |
-| Tests, lockfiles and public assets alone | No prose requirement. Indexed path changes still need a catalog refresh. |
-| All commits | Keep the catalog current and the required instructions, guides, workflow and checking scripts present. Preserve the reading directions in all four agent entry points. |
-
-The generated catalog alone never satisfies the written guide rule. The check detects text changes, so reviewers must still verify relevance and accuracy.
-
-**On GitHub**, the [workflow](../../.github/workflows/documentation.yml) compares a pull request with its merge base and a push to `master` with the previous tip. The job needs Git and Node only. To require it for merging, make **Documentation checks** a required status check in the branch rules after the workflow has run. A push check reports after a push and cannot prevent a direct Vercel deployment. Local hooks can be bypassed. Neither Git nor CI proves that a particular agent has read a file.
-
 ## Maintaining the handbook
 
-Keep stable rules in [AGENTS.md](../../AGENTS.md), feature paths in [features.md](features.md), runtime behavior in [architecture.md](architecture.md) and commands here. Update [dispatch rules](../business-rules.md), [TAT](../driver-tat.md) and [pay](driver-pay.md) when the underlying rules change. Keep provider-specific pointers short. From the root run
-
-```sh
-node scripts/repo-map.mjs --find leave
-node scripts/repo-map.mjs --check
-node scripts/repo-map.mjs --write
-```
-
-`--find` searches file paths and selected direct imports. `--check` compares the catalog to tracked working tree files and exits nonzero on drift. `--write` regenerates only [catalog.md](catalog.md). New source paths must be tracked to appear. Without `--staged` the generator includes edits by other agents in the working tree. Add `--staged` to read source from the index when preparing a commit. For a partially staged change, the staged check and working tree check can legitimately differ.
-
-The [generator](../../scripts/repo-map.mjs) follows current `page.tsx` and `route.ts` conventions, scans explicit HTTP exports and selected alias imports, and lists libraries, components, scripts, SQL and workflows. Extend it when those conventions change. It does not infer access rights, validate payloads or execute application code.
+Keep the hard rules in [AGENTS.md](../../AGENTS.md), one line each with its reason. Detail goes in the page for its area: [features](features.md), [architecture](architecture.md), [dispatch](dispatch.md), [API routes](api-routes.md), [data and leave](data-and-leave.md), [footguns](footguns.md), [deploy and CPU](deploy-and-cpu.md), [environment](environment.md), plus [dispatch rules](../business-rules.md), [TAT](../driver-tat.md) and [pay](driver-pay.md). Update the page in the same change when behaviour changes. Nothing checks this automatically; it is the reviewer's call.

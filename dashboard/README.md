@@ -9,7 +9,7 @@ From this directory, install dependencies with `npm ci` and start the developmen
 | Where | What to look for |
 | --- | --- |
 | [src/app/page.tsx](src/app/page.tsx) and [src/components/dashboard.tsx](src/components/dashboard.tsx) | Dispatcher sign-in, tabs and engine controls |
-| [src/app](src/app/) and [src/app/api](src/app/api/) | App Router pages and HTTP handlers, indexed in the [catalog](../docs/handbook/catalog.md) |
+| [src/app](src/app/) and [src/app/api](src/app/api/) | App Router pages and HTTP handlers, described in the [API routes page](../docs/handbook/api-routes.md) |
 | [src/proxy.ts](src/proxy.ts) | Dashboard API access checks |
 | [src/lib/poll-schedule.ts](src/lib/poll-schedule.ts) and [assign cron](src/app/api/assign/cron/route.ts) | Dashboard refresh timing and server dispatch |
 | [Full-time shift planning](src/app/api/ft-plan/) and [attendance](src/app/api/cham-cong/) | MISA shift imports and selected one-tap punches |

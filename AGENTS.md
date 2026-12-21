@@ -1,42 +1,71 @@
-# Shared instructions for Fleet Auto-Assign
+# Fleet Auto-Assign: shared instructions
 
-This file applies across the repository. Use [README.md](README.md) for the layout and [the handbook](docs/handbook/features.md) to find a feature by English or Vietnamese name. No particular assistant, plugin or MCP server is required.
+For every assistant (Claude, Codex and others). Claude reads this through [CLAUDE.md](CLAUDE.md). **This file is loaded on every task, so keep it short:** one line per rule, with its reason. Detail belongs in the [handbook pages](#where-the-detail-lives), read only when a task touches that area.
 
-## Required reading before work
+## What this is
 
-Every new or resumed agent must first run `node scripts/agent-start.mjs` from the root and read its output. It prints this file, [README.md](README.md) and [the feature guide](docs/handbook/features.md). If output is truncated, read the files directly. Read the relevant [architecture](docs/handbook/architecture.md), [operations](docs/handbook/operations.md) and any task handoff before editing or running other project commands.
-
-**Before the first edit**, tell the user the branch, short commit, guide version printed by the command, and one rule relevant to this task. If the command is unavailable, read the three files directly, state the limitation and never guess the version. Verify the checkout if a required file is missing. Repeat the check after switching worktrees or receiving a handoff.
-
-1. Check `git status --short --branch`, `git log -1 --oneline` and `git worktree list`. Preserve existing edits and work in the intended checkout. A local branch, a release worktree and the deployed revision can differ.
-2. From the root run `node scripts/repo-map.mjs --find <term>`, for example `--find cham-cong`. See the [catalog](docs/handbook/catalog.md) for exact page, route, library, migration and test paths. Verify behavior from the current handler, callers and tests. Earlier notes contain retired Sheet and browser-polling flows.
-3. Trace the change through UI → API → library → storage or external service. Check [architecture](docs/handbook/architecture.md) for dispatch, jobs and caches, [operations](docs/handbook/operations.md) for setup and deployment, and [PRODUCT.md](PRODUCT.md) for UI work.
+A dispatch service for Diag's sample-transport fleet in Ho Chi Minh City. It assigns Cartrack delivery jobs to drivers from config rules in Supabase. The same app serves branch bookings (/qr, /psc-tinh), driver attendance, leave, shifts, TAT, part-time pay and the pharmacy tools. Operator labels are Vietnamese.
 
 ## Where to edit
 
-- `dashboard/` is the Next.js App Router application (React, TypeScript). `@/` maps to `dashboard/src/`. Pages and handlers live in `app/`, shared UI in `components/` and business logic in `lib/`. `auto_assign_source_code/` contains older copies.
-- `misa-fetcher/` has a separate npm package and a shared browser runner imported by the dashboard. Check both consumers when changing it.
-- `supabase/migrations/` and `supabase/pharmacy/migrations/` target different databases. Check schema changes against the correct project. Keep service credentials server-side.
-- For new dashboard-only routes update the literal matcher in [proxy.ts](dashboard/src/proxy.ts) and [admin-gate.test.mts](dashboard/scripts/admin-gate.test.mts). Review separate driver, sales, webhook and cron guards in the handlers.
+- `dashboard/` is the app: Next.js 16 App Router, React 19, TypeScript, deployed to Vercel. `@/` maps to `dashboard/src/`. Pages and handlers in `app/`, shared UI in `components/`, logic in `lib/`. `auto_assign_source_code/` holds old copies and is not used.
+- `misa-fetcher/` is a separate npm package, also imported by the dashboard. Check both consumers when changing it.
+- `supabase/migrations/` and `supabase/pharmacy/migrations/` target different databases.
+- Commands run from `dashboard/`: `npm ci`, `npm run dev`, `npm run lint`, `npm run build`. Focused tests live in `dashboard/scripts/` and `misa-fetcher/scripts/`, each with its run command in its header. There is no combined test command.
 
-## Rules to preserve
+## Hard rules
 
-- All business dates use `Asia/Ho_Chi_Minh`. Use [time.ts](dashboard/src/lib/time.ts). Treat timezone-free Cartrack timestamps as Vietnam time.
-- For open jobs, trust `delivery_driver_id` over inconsistent statuses 2 and 4. Fetch the scheduled day using `scheduled_delivery_ts`. Filtering by creation date loses parked and planned jobs.
-- [The engine](dashboard/src/lib/assign.ts) runs server-side via `assign/cron` and the first cycle on arm. Preserve locks, holds and idempotency. Direct `POST /api/assign` can change real jobs. Some GETs also write. Localhost and `env=uat` do not guarantee integration isolation.
-- Configuration comes from Supabase master rules with process and Redis caches. Preserve ID/revision checks, cache invalidation, Sunday area resolution and leave suppressions. PSC routes and hours live in `psc-routes-data.ts`. Third-party choices come from `master_tpl_entries`.
-- Preserve PSC tỉnh and other duplicate exemptions. Check `isDuplicateExemptJob` and the separate creation guards. Keep `PSC_TINH_LABEL` in `psc-config.ts`. Fleetweb rejection and optimization require `CARTRACK_WEB_PASS`.
-- Recurring failures go in `failedJobs` via `setCycleSnapshot` and `LOG_DROP_PATTERNS` in `smart-log-kv.ts`. Keep one-off action errors in the rolling log.
-- Use mocks for routine checks. Keep secrets, raw API responses, personal records and local browser state out of diffs and handoffs. Run live assignments, imports, notifications, migrations and releases only within the requested scope.
+### Production and money
 
-## Checks and handoff
+1. **Never deploy from the command line** (`npx vercel --prod`, `./deploy.sh`). A push to `master` already deploys through GitHub → Vercel. A CLI deploy from `dashboard/` creates an orphan project, and the old script targets a retired account.
+2. **Run `npm run build` in `dashboard/` before every push.** Master is production and Vercel runs the same build: if it fails locally, it fails live.
+3. **No writes to live Cartrack or Labcenter unless the user asks.** Those are real jobs, drivers and customer records. `POST /api/assign` moves real jobs, some GET routes also write, and localhost or `env=uat` is not a sandbox.
+4. **Never replace TAT history (`/api/tat/archive` backfills, deletes on `tat_legs`) unless asked.** It replaces a whole day of records.
+5. **After pushing, stop.** Do not check production or watch the deploy. Every probe spends the 4 hours of monthly CPU each free Vercel account gets.
+6. **Never add a second schedule** for work that rides the engine's cron: TAT seal, pay archive, failed-delivery alerts, Sunday posts, the daily KiotViet report. A second trigger doubles the work and the Zalo posts, and burns CPU.
+7. **App settings live in GitHub secrets, never on one Vercel account.** The domain rotates across four accounts and the env sync overwrites them. One account with a different login broke every AO lookup on 2026-11-09.
+8. **Code that calls its own site uses `SELF_URL`, never a fixed host.** The domain moves between accounts.
+9. **The morning sync never chains more than 2 calls to itself.** Vercel refuses longer chains (508), which is how MISA leave silently stopped being written from 16/10.
+10. **Every new API route is either behind the dashboard sign-in (the matcher in `dashboard/src/proxy.ts`) or listed as open in `dashboard/scripts/admin-gate.test.mts`.** Otherwise dispatch data is public. The test fails on a route in neither.
+11. **No secrets, raw API answers or personal records in commits.** The repository is public.
 
-Run dashboard commands from `dashboard/`. Use `npm ci` for a clean install, `npm run dev` for local development and `npm run lint` for ESLint. Run relevant focused tests under `dashboard/scripts/` or `misa-fetcher/scripts/` per their headers. See [test examples](docs/handbook/operations.md#tests). There is no combined test command.
+### Working in the repository
 
-**Always run `npm run build` from `dashboard/` before pushing.** A push to `master` deploys via GitHub → Vercel. Never run `npx vercel --prod` directly or combine a normal push with `deploy.sh`. Check the [release notes](docs/handbook/operations.md#release-and-automation) before considering any fallback.
+12. **Other sessions edit the same folder at the same time.** Stage only the files you wrote, by name, never `git add -A` or `git add .`. Otherwise you ship someone's half-finished work to production. To isolate work, use a worktree with its own `npm ci`, never one that links the main `node_modules`.
+13. **Never start `dashboard/scripts/redis-stub.mjs`.** It silently changes what every local dev server sees, outlives the session, and gives false results. Say what could not be verified instead.
+14. **Never propose paid plans or paid APIs.** Work within the free tiers.
 
-## Documentation before handoff
+### Code traps
 
-1. Review the diff and `git status --short`. Update the relevant [handbook pages](docs/handbook/operations.md#maintaining-the-handbook) in the same change when behavior, routes, data ownership, setup, tests or deployment change. Check specialist references too. Document durable decisions once and link to them from the assistant entry points.
-2. Run `node scripts/repo-map.mjs --check` from root for the working tree. When preparing a commit, stage only the intended source and written guide changes. Run `node scripts/repo-map.mjs --write --staged`, review the catalog diff, stage the catalog and run `node scripts/check-docs.mjs`. Follow [documentation checks](docs/handbook/operations.md#documentation-checks) for partial commits. Never stage another agent's work to satisfy a check.
-3. Use the [handoff template](docs/handbook/handoff.md) to report decisions, changed paths, checks, outstanding risks and what remains local. Include which docs changed or why the existing docs still apply.
+Full text and the incidents behind them: [footguns](docs/handbook/footguns.md).
+
+15. **A job is assigned when `delivery_driver_id` is set, whatever its status says.** Cartrack's status lags, and manual assignments got re-flagged every cycle.
+16. **Pick the dispatch day by `scheduled_delivery_ts`, not creation time.** Creation time loses parked and planned jobs.
+17. **All dates are `Asia/Ho_Chi_Minh`, through `lib/time.ts`.** Cartrack timestamps carry no timezone.
+18. **Config records are matched by id plus revision, never by row number.** A stale screen would otherwise overwrite the wrong rule.
+19. **Never send `customer_name` to Cartrack, only `customer_id`.** A stale name diverges from the customer record.
+20. **Never edit stops through the `delivery_update_job` RPC; use the REST PUT.** The RPC is a full replace and wipes the drivers' proof-of-delivery steps without any error.
+21. **Rank drivers from where they have been, not where they are due, and by our own measured ride minutes, not the map providers' ETAs.** Both caused wrong winners (27/08, 14/12).
+22. **The stop-note safe-list matches the whole note exactly, stops at 19:30, and never promotes a sentence by itself.** The words around a safe sentence are the instruction, and a wrongly promoted sentence can never be demoted.
+23. **Distance providers run in a fixed order (VietMap, Goong, second Goong), and a cached distance is never asked again.** Daily caps and per-request billing.
+24. **TAT legs and pay jobs measure different things.** Never "fix" one to match the other.
+25. **MISA overtime approval is sent once and never retried. The MISA shift push only touches months that have not started.** A blank cell in the push clears that day in MISA.
+
+## Where the detail lives
+
+| Page | What is in it |
+| --- | --- |
+| [Feature guide](docs/handbook/features.md) | Find a screen, API, library and test by English or Vietnamese name |
+| [Footguns](docs/handbook/footguns.md) | The traps above in full, with incidents and tests |
+| [Dispatch](docs/handbook/dispatch.md) | Engine data flow, sign-in, shared libraries, config rule fields, PSC closing hours, gaps and overlaps |
+| [API routes](docs/handbook/api-routes.md) | Behaviour notes per route |
+| [Data and leave](docs/handbook/data-and-leave.md) | Which Supabase table holds what; leave, MISA rows, suppressions, resignations |
+| [Environment](docs/handbook/environment.md) | Every environment variable and what it switches |
+| [Deploy and CPU](docs/handbook/deploy-and-cpu.md) | Push-to-deploy, account rotation, env sync, the CPU budget trace (check it before trimming anything) |
+| [Architecture](docs/handbook/architecture.md), [operations](docs/handbook/operations.md) | Caches, background tasks, setup, tests, workflows |
+| [Dispatch rules](docs/business-rules.md), [TAT](docs/driver-tat.md), [pay](docs/handbook/driver-pay.md), [Cartrack API](docs/cartrack-api.md) | Domain references |
+| [Handoff template](docs/handbook/handoff.md) | When passing work to another assistant |
+
+## When you change something
+
+Update the handbook page for that area in the same change when behaviour changes. A new hard rule gets one line here with its reason; its story goes in the handbook. Nothing checks this automatically.
