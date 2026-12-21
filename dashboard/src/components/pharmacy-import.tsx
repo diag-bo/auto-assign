@@ -6,6 +6,7 @@ import { Popover } from "radix-ui";
 import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Mail, MessagesSquare, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
+import { LongText } from "@/components/pharmacy-long-text";
 import { RegBadge } from "@/components/pharmacy-reg-badge";
 import { VendorSend, type SendVia } from "@/components/pharmacy-vendor-send";
 import { finalPrice, PackField, packPending, PerBoxField, TierCard, vnd } from "@/components/pharmacy-price-calc";
@@ -546,17 +547,14 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                   </td>
                   <td className="px-0.5 py-0.5">{field("code", { onFocus: () => setRows((rs) => withCode(rs, i)) })}</td>
                   <td className="px-0.5 py-0.5">
-                    {/* the whole text, wrapped: an ingredient list with its strengths runs long (user, 2026-12-10) */}
-                    <textarea rows={1} className={`${cell.replace("h-8", "min-h-8")} block resize-none py-1.5 leading-snug [field-sizing:content]`} value={r.active} disabled={off}
-                      placeholder={drugRow ? undefined : "Thành phần (không bắt buộc)"}
-                      onPaste={paste(i, "active")} aria-label={`Hoạt chất dòng ${num}`}
-                      title={r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined}
-                      onChange={(e) => edit(i, { active: e.target.value.replace(/\n/g, " ") })} />
+                    <LongText className={cell} value={r.active} disabled={off} label={`Hoạt chất dòng ${num}`}
+                      placeholder={drugRow ? undefined : "Thành phần (không bắt buộc)"} onPaste={paste(i, "active")}
+                      note={r.name && r.active ? `Tên ERP: ${r.name}/${r.active.toUpperCase()}` : undefined}
+                      onChange={(v) => edit(i, { active: v })} />
                   </td>
                   <td className="px-0.5 py-0.5">
-                    {/* a combination's amounts can run long too: wrapped like the ingredient beside it */}
-                    <textarea rows={1} className={`${cell.replace("h-8", "min-h-8")} block resize-none py-1.5 leading-snug [field-sizing:content]`} value={r.strength} disabled={off}
-                      onPaste={paste(i, "strength")} aria-label={`Hàm lượng dòng ${num}`} onChange={(e) => edit(i, { strength: e.target.value.replace(/\n/g, " ") })} />
+                    <LongText narrow className={cell} value={r.strength} disabled={off} label={`Hàm lượng dòng ${num}`}
+                      onPaste={paste(i, "strength")} onChange={(v) => edit(i, { strength: v })} />
                   </td>
                   <td className="px-0.5 py-0.5">{field("unit", { list: "selling-units" })}</td>
                   <td className="px-0.5 py-0.5">
