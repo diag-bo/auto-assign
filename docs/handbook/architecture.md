@@ -1,6 +1,6 @@
 # How the application works
 
-[Home](../../README.md) · [Feature guide](features.md) · [Source catalog](catalog.md) · [Operations](operations.md)
+[Home](../../README.md) · [Feature guide](features.md) · [Operations](operations.md)
 
 The [Next.js app](../../dashboard/package.json) contains the web UI, API handlers and dispatch engine. The [MISA runner](../../misa-fetcher/lib/run.mjs) is shared with a standalone CLI. Paths below are relative to [dashboard/src](../../dashboard/src/) unless stated otherwise. The alias `@/` resolves there.
 

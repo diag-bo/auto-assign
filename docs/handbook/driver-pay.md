@@ -13,6 +13,6 @@ See [TAT](../driver-tat.md) for leg performance and [MISA](../../misa-fetcher/RE
 
 ## Checks and operational effects
 
-Search `node scripts/repo-map.mjs --find pay` from the repository root. Start with the pay, pay-period, shift-day, gas-allowance and parking-fee fixtures. Use synthetic cases around the 14th/15th boundary, missing taps, split shifts, substitutions and approved corrections. Check the driver and dispatcher views against the same day.
+List them with `git ls-files dashboard/scripts | grep -i pay` from the repository root. Start with the pay, pay-period, shift-day, gas-allowance and parking-fee fixtures. Use synthetic cases around the 14th/15th boundary, missing taps, split shifts, substitutions and approved corrections. Check the driver and dispatcher views against the same day.
 
 [Reconciliation](../../dashboard/src/lib/pay-reconcile.ts) and the [manual workflow](../../.github/workflows/pay-reconcile.yml) can rewrite payroll records. Confirm scope and backup availability before applying or restoring a range. Never attach employee-level output to a public issue.
