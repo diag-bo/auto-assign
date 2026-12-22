@@ -19,6 +19,7 @@ type Payment = { orderCode: string; total: number };
 
 async function fetchItems(orderCode: string): Promise<SaleItem[]> {
   const res = await receptionistFetch(ORDER + encodeURIComponent(orderCode), { signal: AbortSignal.timeout(8_000) });
+  if (res?.status === 404) return []; // no such order: nothing says "drug", and asking again won't
   if (!res?.ok) throw new Error(`Labcenter ${res?.status ?? "login failed"}: pharmacy order`);
   return itemsOf(await res.json());
 }
@@ -29,30 +30,35 @@ async function itemsByOrder(codes: string[], month: string): Promise<Map<string,
   const cached = (await redis?.get<Record<string, SaleItem[]>>(key).catch(() => null)) ?? {};
   const known = new Map(Object.entries(cached));
   const missing = [...new Set(codes)].filter((c) => c && !known.has(c));
-  let failed = 0;
   for (let i = 0; i < missing.length; i += PARALLEL) {
     const batch = missing.slice(i, i + PARALLEL);
-    const got = await Promise.allSettled(batch.map(fetchItems));
-    got.forEach((g, k) => { if (g.status === "fulfilled") known.set(batch[k], g.value); else failed++; });
-    // Nothing answers: stop here rather than call everything "chưa phân loại".
-    if (failed > 0 && failed === i + batch.length) throw new Error("Labcenter answered no pharmacy order");
+    const got = await Promise.allSettled(batch.map((c) => fetchItems(c).catch(() => fetchItems(c))));
+    got.forEach((g, k) => { if (g.status === "fulfilled") known.set(batch[k], g.value); });
+    if (got.every((g) => g.status === "rejected")) break; // Labcenter is down: don't ask for the rest
   }
-  if (failed) console.warn(`[pharmacy-items] ${failed}/${missing.length} orders unreadable, shown as unclassified`);
-  if (missing.length > failed) await redis?.set(key, Object.fromEntries(known), { ex: KEEP_S }).catch(() => null);
+  const unread = missing.filter((c) => !known.has(c)).length;
+  if (missing.length > unread) await redis?.set(key, Object.fromEntries(known), { ex: KEEP_S }).catch(() => null);
+  // An order that did not answer may well be drugs: no split rather than a wrong one.
+  if (unread) throw new Error(`${unread}/${missing.length} pharmacy orders unreadable`);
   return known;
 }
 
 async function load(day: Payment[], month: Payment[], monthKey: string): Promise<{ day: Split; month: Split }> {
   if (month.length === 0) return { day: emptySplit(), month: emptySplit() };
-  const [items, products, batches] = await Promise.all([
+  const [items, products, retired, batches] = await Promise.all([
     itemsByOrder(month.map((p) => p.orderCode), monthKey),
     listProducts(),
+    // Products taken off sale are gone from KiotViet's list but were sold this month.
+    sbSelect<{ code: string; category: string }>("pharmacy_skus", "select=code,category&is_active=is.false").catch((e: unknown) => {
+      console.warn("[pharmacy-items] retired products unreadable", e);
+      return [];
+    }),
     sbSelect<{ rows: unknown }>("pharmacy_import_batches", "select=rows&order=created_at.asc").catch((e: unknown) => {
       console.warn("[pharmacy-items] import batches unreadable", e);
       return [];
     }),
   ]);
-  const kinds = kindsByCode(products, batches);
+  const kinds = kindsByCode([...retired.map((r) => ({ ...r, regNo: "" })), ...products], batches);
   return { day: splitPayments(day, items, kinds), month: splitPayments(month, items, kinds) };
 }
 
