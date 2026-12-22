@@ -14,8 +14,8 @@ assert.equal(saleKind(P("A", "220000123/PCBB-HN", "Thuốc")), "nonDrug");
 assert.equal(saleKind(P("A", "", "Thuốc")), "drug");
 assert.equal(saleKind(P("A", "", "Thực phẩm chức năng")), "nonDrug");
 assert.equal(saleKind(P("A", "TCCS 01:2020", "Bông Băng")), "nonDrug");
-assert.equal(saleKind(P("A", "", "Thuốc bổ")), "unknown");
-assert.equal(saleKind(P("A", "", "")), "unknown");
+assert.equal(saleKind(P("A", "", "Thuốc bổ")), "nonDrug");
+assert.equal(saleKind(P("A", "", "")), "nonDrug");
 
 // Loại picked in Thuốc mới wins; the latest batch wins over an earlier one.
 const kinds = kindsByCode(
@@ -26,7 +26,7 @@ const kinds = kindsByCode(
     { rows: [{ code: "FIX-001", kind: "drug" }] },
   ]
 );
-assert.deepEqual([...kinds], [["LIPAN-001", "drug"], ["BLACK-001", "nonDrug"], ["GLOVE-001", "nonDrug"], ["OLD-001", "unknown"], ["FIX-001", "drug"]]);
+assert.deepEqual([...kinds], [["LIPAN-001", "drug"], ["BLACK-001", "nonDrug"], ["GLOVE-001", "nonDrug"], ["OLD-001", "nonDrug"], ["FIX-001", "drug"]]);
 
 // Payments are shared by item value and always add up.
 const pay = [
@@ -44,12 +44,12 @@ const s = splitPayments(pay, new Map([
   ["5", [{ code: "GONE-001", amount: 7_000 }]],
   ["6", [{ code: "LIPAN-001", amount: 1 }]],
 ]), kinds);
-assert.deepEqual(s, { drug: 160_033, nonDrug: 30_067, unknown: 12_000 });
-assert.equal(s.drug + s.nonDrug + s.unknown, pay.reduce((n, p) => n + p.total, 0));
-// What the message shows: both always, unclassified only with money in it.
-assert.deepEqual(splitLines({ drug: 1_000_000, nonDrug: 0, unknown: 0 }), ["   💊 Thuốc: 1.000.000đ (100%)", "   🌿 Không phải thuốc: 0đ (0%)"]);
-assert.deepEqual(splitLines({ drug: 0, nonDrug: 0, unknown: 0 }), ["   💊 Thuốc: 0đ", "   🌿 Không phải thuốc: 0đ"]);
-assert.equal(splitLines(s).length, 3);
+assert.deepEqual(s, { drug: 160_033, nonDrug: 42_067 });
+assert.equal(s.drug + s.nonDrug, pay.reduce((n, p) => n + p.total, 0));
+// What the message shows: two lines, always.
+assert.deepEqual(splitLines({ drug: 1_000_000, nonDrug: 0 }), ["   💊 Thuốc: 1.000.000đ (100%)", "   🌿 TPCN/TBYT: 0đ (0%)"]);
+assert.deepEqual(splitLines({ drug: 0, nonDrug: 0 }), ["   💊 Thuốc: 0đ", "   🌿 TPCN/TBYT: 0đ"]);
+assert.equal(splitLines(s).length, 2);
 
 // Labcenter's one-order answer.
 assert.deepEqual(itemsOf({ data: { order_product_details: [
@@ -60,12 +60,12 @@ assert.throws(() => itemsOf({ meta: { code: "resource_not_found" } }));
 
 // The whole message, with and without a split.
 const month = { orders: 9, revenue: 4_000_000 };
-const drugOnly = { drug: 900_000, nonDrug: 100_000, unknown: 0 };
-assert.equal(statsLines("Doanh thu hôm nay", { orders: 2, revenue: 1_000_000 }, null, month, { day: drugOnly, month: { drug: 4_000_000, nonDrug: 0, unknown: 0 } }), [
+const drugOnly = { drug: 900_000, nonDrug: 100_000 };
+assert.equal(statsLines("Doanh thu hôm nay", { orders: 2, revenue: 1_000_000 }, null, month, { day: drugOnly, month: { drug: 4_000_000, nonDrug: 0 } }), [
   "📊 **Doanh thu hôm nay**", "🧾 Số đơn: **2**", "💰 Doanh thu: **1.000.000đ**",
-  "   💊 Thuốc: 900.000đ (90%)", "   🌿 Không phải thuốc: 100.000đ (10%)",
+  "   💊 Thuốc: 900.000đ (90%)", "   🌿 TPCN/TBYT: 100.000đ (10%)",
   "📈 Trung bình/đơn: 500.000đ", "🗓 Luỹ kế tháng: **4.000.000đ** (9 đơn)",
-  "   💊 Thuốc: 4.000.000đ (100%)", "   🌿 Không phải thuốc: 0đ (0%)",
+  "   💊 Thuốc: 4.000.000đ (100%)", "   🌿 TPCN/TBYT: 0đ (0%)",
 ].join("\n"));
 assert.match(statsLines("x", { orders: 2, revenue: 1_000_000 }, null, month, null), /1\.000\.000đ\*\*\n {3}⚠️ Chưa tách được/);
 console.log("ok");

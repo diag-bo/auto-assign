@@ -171,14 +171,11 @@ export function parseCommand(raw: string, today: string = vnDate()): Command {
  *  if Zalo ever rejects it, so formatting can never cost us the report itself. */
 export const PARSE_MODE = "markdown" as const;
 
-/** Drug / non-drug (user, 2026-12-22). Both always, 0đ included; "chưa phân loại"
- *  only when there is money in it, so the lines add up to the total. */
+/** Thuốc, and everything else as TPCN/TBYT (user, 2026-12-22). Both always, 0đ included. */
 export function splitLines(split: Split): string[] {
-  const total = split.drug + split.nonDrug + split.unknown;
+  const total = split.drug + split.nonDrug;
   const line = (label: string, v: number) => `   ${label}: ${formatVnd(v)}${total > 0 ? ` (${pct(v, total)})` : ""}`;
-  const out = [line("💊 Thuốc", split.drug), line("🌿 Không phải thuốc", split.nonDrug)];
-  if (split.unknown !== 0) out.push(line("❔ Chưa phân loại", split.unknown));
-  return out;
+  return [line("💊 Thuốc", split.drug), line("🌿 TPCN/TBYT", split.nonDrug)];
 }
 
 /** Shared body for both the on-demand reply and the scheduled push.
@@ -198,7 +195,7 @@ export function statsLines(
     `📊 **${headline}**`,
     `🧾 Số đơn: **${stats.orders.toLocaleString("vi-VN")}**`,
     `💰 Doanh thu: **${formatVnd(stats.revenue)}**`,
-    ...(split ? splitLines(split.day) : ["   ⚠️ Chưa tách được thuốc / không phải thuốc, thử lại sau"]),
+    ...(split ? splitLines(split.day) : ["   ⚠️ Chưa tách được Thuốc / TPCN/TBYT, thử lại sau"]),
   ];
   if (stats.orders > 0) {
     lines.push(`📈 Trung bình/đơn: ${formatVnd(Math.round(stats.revenue / stats.orders))}`);
