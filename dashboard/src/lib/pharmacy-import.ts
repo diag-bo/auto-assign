@@ -5,6 +5,7 @@
 // only, so scripts/pharmacy-import.test.mts can pin the file offline.
 
 import { prescriptionFromReg } from "@/lib/pharmacy-decree163";
+import { maxRetailPrice } from "@/lib/pharmacy-pricing";
 import { fold, packOptions, sellingUnit, unitCostFromBox, unitsPerBox, type DavItem } from "@/lib/pharmacy-drugs";
 
 export interface Vendor { id: number; code: string | null; name: string; zalo_group?: string; email?: string }
@@ -147,6 +148,33 @@ export function erpCsv(rows: ImportRow[], vendors: Vendor[]): string {
   });
   return "﻿" + [ERP_HEADER.map(cell).join(","), ...lines].join("\r\n") + "\r\n";
 }
+
+/** The price a patient pays for ONE unit, VAT included, 0 = not known yet: the
+ *  Nghị định 163 maximum for a drug, the typed price for a TPCN / TBYT. What the
+ *  row's product is created with in KiotViet, and what the price file says. */
+export const patientPrice = (r: ImportRow) => (isDrug(r) ? maxRetailPrice(costInclVat(r))?.walkin ?? 0 : sellPrice(r));
+
+/** The price file (user, 2026-12-22: "Gia Thuoc 16.12.csv"): SELLING price of one unit
+ *  before and after tax, whole đồng, VAT as a plain number. The sample row
+ *  TWYNS-003,15693,16478,5 is a 15,400đ unit at the 7% tier. */
+export const PRICE_HEADER = ["sku", "price_before_tax", "price_after_tax", "vat_rate"];
+export function priceCsv(rows: ImportRow[]): string {
+  const lines = rows.map((r) => {
+    const after = patientPrice(r), vat = vatRate(r);
+    return [r.code.trim(), String(Math.round(after / (1 + vat / 100))), String(after), String(vat)].map(cell).join(",");
+  });
+  return [PRICE_HEADER.join(","), ...lines].join("\r\n") + "\r\n";
+}
+/** What keeps a row out of the price file: only what the file itself says, so a row
+ *  still missing its vendor's code or its unit name can go. */
+export function priceProblems(r: ImportRow): string[] {
+  const shown = new Set(["mã hàng", "giá bán 1 đv", "giá mua 1 hộp", "số đơn vị / hộp", "chọn hộp ở quy cách", "VAT"]);
+  // a drug's price comes from its box, a TPCN / TBYT's is typed
+  if (!isDrug(r)) for (const k of ["giá mua 1 hộp", "số đơn vị / hộp", "chọn hộp ở quy cách"]) shown.delete(k);
+  return rowProblems(r, []).filter((p) => shown.has(p));
+}
+/** "Gia Thuoc 16.12.26", Vietnam's date. */
+export const priceName = (at: Date) => batchName(at).replace("ERP Pharmacy Import", "Gia Thuoc");
 
 /** "ERP Pharmacy Import 09.12.26", Vietnam's date. */
 export function batchName(at: Date): string {

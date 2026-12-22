@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type InputHTMLAttributes } from "react";
 import { toast } from "sonner";
 import { Popover } from "radix-ui";
-import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Mail, MessagesSquare, Search, X, Stethoscope, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Building2, ChevronDown, ChevronRight, History, Calculator, Cloud, GripVertical, Mail, MessagesSquare, Search, X, Stethoscope, Tag, CircleCheck, CircleX, ClipboardPaste, Download, Loader2, Package, Pill, Plus, ShoppingCart, Trash2, TriangleAlert, Upload, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DrugNameBox } from "@/components/pharmacy-dav-registry";
 import { LongText } from "@/components/pharmacy-long-text";
@@ -16,7 +16,7 @@ import { nextDrugCode } from "@/lib/pharmacy-pricing";
 import { normalizeRegNo } from "@/lib/pharmacy-decree163";
 import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
-  batchName, costExVat, costInclVat, emptyRow, erpCsv, isDrug, KIND_LABEL, normalizeRow, packAll, pasteFrom, perBox, pickIntoRow, isBlank, parseClipboard, rowProblems, sellPrice, setPasted,
+  batchName, costExVat, costInclVat, emptyRow, erpCsv, isDrug, KIND_LABEL, normalizeRow, packAll, pasteFrom, patientPrice, perBox, priceCsv, priceName, priceProblems, pickIntoRow, isBlank, parseClipboard, rowProblems, sellPrice, setPasted,
   type ImportRow, type ItemKind, type PasteColumn, type Vendor, vendorLabel, VENDORS_CHANGED,
 } from "@/lib/pharmacy-import";
 import type { SkuCode, UnmappedName } from "@/app/api/pharmacy/drugs/route";
@@ -330,7 +330,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
         setProgress(`Đang tạo trên KiotViet ${n + 1} / ${seq.length}: ${r.name}`);
         const drugRow = isDrug(r);
         // a TPCN / TBYT is outside Nghị định 163: its price is the one typed (user, 2026-12-19)
-        const price = drugRow ? finalPrice(String(costInclVat(r) || ""), null)?.price ?? 0 : sellPrice(r);
+        const price = patientPrice(r);
         let done = "", error = "";
         try {
           const res = await getJson<{ product: { code: string; warning?: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
@@ -388,6 +388,13 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     try { const r = await batchFile(b); download(r.name, r.csv); }
     catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   };
+  const batchPrices = async (b: Batch) => {
+    try {
+      const { rows: raw } = await batchFile(b);
+      const list = (Array.isArray(raw) ? raw : []).filter((x) => x && typeof x === "object").map((x) => normalizeRow(x as Partial<ImportRow>));
+      download(b.name.replace("ERP Pharmacy Import", "Gia Thuoc"), priceCsv(list));
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
   const toggleBatch = async (b: Batch) => {
     if (opened[b.id]) { setOpened(({ [b.id]: _gone, ...o }) => { void _gone; return o; }); return; }
     setOpened((o) => ({ ...o, [b.id]: "loading" }));
@@ -434,14 +441,24 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     const vendor = vendors.find((v) => v.id === k);
     if (vendor) setSending({ via, vendor, rows: rowsOf(k).map((i) => strip(rows[i])) });
   };
+  /** Rows that cannot go into a file yet, named in a toast. */
+  const missing = (mine: number[], check: (r: Row) => string[]) => {
+    const bad = mine.map((i) => ({ i, p: check(rows[i]) })).filter((x) => x.p.length);
+    if (bad.length) toast.error(`Chưa xuất được: ${bad.length} dòng còn thiếu`, { description: bad.slice(0, 5).map(({ i, p }) => `Dòng ${shownAs[i]}: ${p.join(", ")}`).join(" · ") });
+    return bad.length > 0;
+  };
+  /** The selling prices of ONE vendor's rows (user, 2026-12-22). */
+  const exportPrices = (k: number) => {
+    const mine = rowsOf(k);
+    if (missing(mine, priceProblems)) return;
+    const name = `${priceName(new Date())} - ${vendors.find((v) => v.id === k)?.code ?? groupName(k)}`;
+    download(name, priceCsv(mine.map((i) => strip(rows[i]))));
+    toast.success(`Đã tải ${name}.csv`, { description: "Giá bán 1 đơn vị, trước và sau VAT" });
+  };
   /** The ERP file of ONE vendor, built here: nothing is created in KiotViet, no batch is kept. */
   const exportErp = (k: number) => {
     const mine = rowsOf(k);
-    const bad = mine.map((i) => ({ i, p: rowProblems(rows[i], vendors) })).filter((x) => x.p.length);
-    if (bad.length) {
-      toast.error(`Chưa xuất được: ${bad.length} dòng còn thiếu`, { description: bad.slice(0, 5).map(({ i, p }) => `Dòng ${shownAs[i]}: ${p.join(", ")}`).join(" · ") });
-      return;
-    }
+    if (missing(mine, (r) => rowProblems(r, vendors))) return;
     const name = `${batchName(new Date())} - ${vendors.find((v) => v.id === k)?.code}`;
     download(name, erpCsv(mine.map((i) => strip(rows[i])), vendors));
     toast.success(`Đã tải ${name}.csv`, { description: "Chỉ là file: chưa tạo sản phẩm trên KiotViet" });
@@ -492,6 +509,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                       <Button type="button" size="xs" variant="outline" disabled={busy} title="Soạn tin rồi mở Zalo của nhà cung cấp; bạn bấm gửi" onClick={() => send("zalo", k)}><MessagesSquare aria-hidden="true" /> Zalo</Button>
                       <Button type="button" size="xs" variant="outline" disabled={busy} title="Soạn thư rồi mở Gmail hoặc ứng dụng email; bạn bấm gửi" onClick={() => send("email", k)}><Mail aria-hidden="true" /> Email</Button>
                       <Button type="button" size="xs" variant="outline" disabled={busy} title="Tải file ERP của riêng nhà cung cấp này. Không tạo sản phẩm trên KiotViet" onClick={() => exportErp(k)}><Download aria-hidden="true" /> File ERP</Button>
+                      <Button type="button" size="xs" variant="outline" disabled={busy} title="Tải file giá bán 1 đơn vị của nhà cung cấp này: sku, giá trước VAT, giá sau VAT, VAT %" onClick={() => exportPrices(k)}><Tag aria-hidden="true" /> File giá</Button>
                     </>
                   )}
                   {filled === 0 && keys.length > 1 && (
@@ -678,6 +696,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                     </button>
                     <span className="text-slate-500">{b.row_count} thuốc · {when(b.created_at)}{b.created_by ? ` · ${b.created_by}` : ""}</span>
                     <Button type="button" size="xs" variant="ghost" className="ml-auto" onClick={() => void redownload(b)}><Download aria-hidden="true" /> Tải file ERP</Button>
+                    <Button type="button" size="xs" variant="ghost" title="Giá bán 1 đơn vị: sku, giá trước VAT, giá sau VAT, VAT %" onClick={() => void batchPrices(b)}><Tag aria-hidden="true" /> Tải file giá</Button>
                   </div>
                   {got === "loading" && <p className="flex items-center gap-1 py-1 pl-5 text-slate-500"><Loader2 aria-hidden="true" className="size-3.5 animate-spin" /> Đang mở…</p>}
                   {Array.isArray(got) && <PastRows rows={got} vendors={vendors} />}
