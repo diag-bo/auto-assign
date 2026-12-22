@@ -27,6 +27,19 @@ assert.deepEqual(ids("uong"), []);
 // "Trí, Phường" is not the phrase "tri phuong"; inactive customers never show.
 assert.ok(!ids("tri phuong").includes("e"));
 assert.ok(!ids("tri phuong cu").includes("f"));
+// A number glued to letters is found by the number alone ("315" missed every PS315).
+const chain = [
+  { customer_id: "ps", customer_name: "16 - PS315 Phạm Hùng", address_line_1: "1 Phạm Hùng, Bình Hưng" },
+  { customer_id: "nd", customer_name: "17 - ND315 Tô Ký", address_line_1: "2 Tô Ký" },
+  { customer_id: "no", customer_name: "23151 - Phòng xét nghiệm", address_line_1: "3 Nguyễn Tiểu La, Quận 10" },
+  { customer_id: "far", customer_name: "99 - Nha khoa Dung", address_line_1: "10 Hòa Bình" },
+].map(indexCustomer);
+const chainIds = (q: string) => rankCustomers(chain, q).map((c) => c.customer_id);
+assert.deepEqual(chainIds("315"), ["ps", "nd"]);
+for (const q of ["ps315", "PS 315", "315 pham hung", "hung 315", "ps315 binh hung"]) assert.deepEqual(chainIds(q), ["ps"], q);
+// "d10" is one thing: not a "D…" word plus a "10" elsewhere.
+assert.deepEqual(chainIds("d10 nha khoa"), []);
+assert.deepEqual(ids("d10 hoa hao"), ["b"]);
 // Too short to search.
 assert.deepEqual(ids("t"), []);
 console.log("customer-search: ok");

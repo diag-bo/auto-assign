@@ -7,10 +7,14 @@ import { foldName } from "./driver-cell";
 
 export interface Customer { customer_id: string; customer_name: string; address_line_1?: string | null }
 
+const foldWords = (s: string) => foldName(s).replace(/[^a-z0-9\s]+/g, " | ").replace(/\s+/g, " ").trim();
+/** A number glued to letters starts its own word: "315" has to find "PS315 Phạm Hùng",
+ *  and "ps315" and "ps 315" are the same thing. */
+const splitNumbers = (s: string) => s.replace(/([a-z])(?=\d)/g, "$1 ");
+
 /** Folded and padded so " word" finds a word start. Punctuation becomes a "|" so a
  *  phrase never runs across it: "Nguyễn Gia Trí, Phường 25" is not "tri phuong". */
-export const searchKey = (s: string) =>
-  ` ${foldName(s).replace(/[^a-z0-9\s]+/g, " | ").replace(/\s+/g, " ").trim()} `;
+export const searchKey = (s: string) => ` ${splitNumbers(foldWords(s))} `;
 
 /** Cartrack marks a retired customer by prefixing its name; never deliver to one. */
 export const isInactive = (c: Customer) => /^\s*\{inactive\}/i.test(c.customer_name);
@@ -35,7 +39,8 @@ export function rankCustomers(all: Iterable<Indexed>, q: string, limit = 15): Cu
   const key = searchKey(q).trim();
   if (key.replace(/ /g, "").length < 2) return [];
   const phrase = ` ${key}`;
-  const words = key.split(" ").map((w) => ` ${w}`);
+  // Split per typed word, so "d10" stays one thing to find (" d 10"), not any "d…" plus any "10…".
+  const words = foldWords(q).split(" ").map((w) => ` ${splitNumbers(w)}`);
   const hits: { c: Indexed; s: number }[] = [];
   for (const c of all) {
     if (isInactive(c)) continue;
