@@ -620,9 +620,9 @@ const shiftImportBody = (SUB, serverFileName, captions, keepBlank) => ({
  *
  * So the import is sent again only after MISA answered Success false with a
  * ValidateInfo list (nothing written), at most twice, as its screen would:
- * - shifts identical to what MISA already has (IMPORT_EXISTING_OVERLAP with no
- *   overlap, only duplicates) always go on — writing the same shift again changes
- *   nothing, and asking for a code each month for it was the clunk (user 2026-12-16);
+ * - shifts already in MISA (IMPORT_EXISTING_OVERLAP, same hours or different) are
+ *   always overwritten without asking: the plan is what MISA must hold (user
+ *   2026-12-22; before that only identical ones went on by themselves);
  * - with `skipConflicts` (the person's "Vẫn đẩy"), every NON-blocking conflict goes
  *   on too. A blocking one never does. `passed` lists what was gone past.
  */
@@ -659,12 +659,11 @@ export async function importShiftFile(page, { bytes, fileName, captions, keepBla
 }
 
 /** MISA's "Tiếp tục" for an import it answered with `conflicts`, or null = stop and
- *  ask. Duplicates of what MISA already holds always go on; anything else only with
- *  the person's go-ahead (`skip`), and never a blocking one. */
+ *  ask. Shifts MISA already holds are always overwritten; anything else goes on only
+ *  with the person's go-ahead (`skip`), and never a blocking one. */
 export function nextImportParam(param, conflicts, skip) {
   if (!conflicts.length || conflicts.some((c) => c.blocking)) return null;
-  const dupOnly = (c) => c.code === "IMPORT_EXISTING_OVERLAP" && c.duplicates > 0 && !c.overlaps;
-  if (!skip && !conflicts.every(dupOnly)) return null;
+  if (!skip && !conflicts.every((c) => c.code === "IMPORT_EXISTING_OVERLAP")) return null;
   if (conflicts.some((c) => c.code === "IMPORT_EXISTING_OVERLAP") && !param.SkipConflictCheck) return { ...param, SkipConflictCheck: true };
   if (conflicts.every((c) => c.code === "OVER_RANGE_STANDARD" || c.code === "IMPORT_EXISTING_OVERLAP") && param.CheckValidateImport !== false)
     return { ...param, CheckValidateImport: false };

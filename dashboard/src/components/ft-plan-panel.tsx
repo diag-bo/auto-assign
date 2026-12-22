@@ -14,13 +14,12 @@ import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, clearedCodes, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, clearedCodes, editWeekDay, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, isMisaShift, leadDay, MISA_SHIFTS, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
 import { employmentOf } from "@/lib/driver-label";
 import { foldName } from "@/lib/driver-cell";
 import { openRange } from "@/lib/pay-corrections";
-import { PatternTimeSelect } from "./pattern-time-select";
 import { DriverCombobox } from "./driver-combobox";
 
 type FtDriver = { driver_id: string; employee_code: string; name: string };
@@ -28,11 +27,11 @@ type Check = { checked_at: string; range_from: string; range_to: string; finding
 type MisaPush = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: number | null; code: string | null; message: string }[]; imported: boolean; import_error: string | null;
   conflicts?: MisaConflict[]; findings: FtFinding[] | null; skipped?: string; no_code?: string[]; cleared?: string[]; passed?: string[] };
-/** What a written month went past, in a few words ("bỏ qua: trùng ca có sẵn"). */
+/** What a written month went past, in a few words ("ghi đè ca có sẵn"). */
 const passedText = (codes?: string[]) => {
-  const words = [...new Set((codes ?? []).map((c) => c === "IMPORT_EXISTING_OVERLAP" ? "trùng ca có sẵn" : c === "OVER_RANGE_STANDARD" ? "vượt công chuẩn"
+  const words = [...new Set((codes ?? []).map((c) => c === "IMPORT_EXISTING_OVERLAP" ? "ghi đè ca có sẵn" : c === "OVER_RANGE_STANDARD" ? "vượt công chuẩn"
     : c === "IMPORT_MIN_REST_HOURS" ? "nghỉ giữa ca ngắn" : c))];
-  return words.length ? ` (bỏ qua cảnh báo: ${words.join(", ")})` : "";
+  return words.length ? ` (${words.join(", ")})` : "";
 };
 /** "2027-03" → "03/2027". */
 const monthLabel = (m: string) => `${m.slice(5, 7)}/${m.slice(0, 4)}`;
@@ -102,29 +101,35 @@ function downloadMisaFile(plans: FtPlan[], holidays: Set<string>, from: string, 
   return { rows: rows.length, noCode };
 }
 
-/** The week editor: Monday first, each day "Nghỉ" or a window. */
+/** The week editor: Monday first, each day "Nghỉ" or one of MISA's own shifts. */
 function WeekEditor({ days, onChange, disabled }: { days: FtDay[]; onChange: (d: FtDay[]) => void; disabled: boolean }) {
-  const set = (i: number, v: FtDay) => onChange(days.map((d, j) => (j === i ? v : d)));
+  const set = (i: number, v: FtDay) => onChange(editWeekDay(days, i, v));
+  const lead = leadDay(days);
   return (
+    <div className="flex flex-col gap-1.5">
+    {lead >= 0 && <p className="text-xs text-slate-700">Đổi ca {WEEKDAY_SHORT[lead]} thì các ngày làm khác đổi theo; sau đó sửa riêng từng ngày nếu cần.</p>}
     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
       {WEEK_ORDER.map((i) => {
         const d = days[i];
         return (
           <div key={i} className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5">
             <label className="flex w-12 shrink-0 items-center gap-1 text-sm font-medium text-slate-800">
-              <input type="checkbox" checked={!!d} disabled={disabled} onChange={(e) => set(i, e.target.checked ? { start: "08:00", end: "17:00" } : null)} />
+              <input type="checkbox" checked={!!d} disabled={disabled} onChange={(e) => set(i, e.target.checked ? { ...(days[lead] ?? { start: "08:00", end: "17:00" }) } : null)} />
               {WEEKDAY_SHORT[i]}
             </label>
             {d ? (
-              <>
-                <PatternTimeSelect label={`${WEEKDAY_SHORT[i]} bắt đầu`} value={d.start} disabled={disabled} onChange={(v) => set(i, { ...d, start: v })} />
-                <span className="text-slate-400">–</span>
-                <PatternTimeSelect label={`${WEEKDAY_SHORT[i]} kết thúc`} value={d.end} disabled={disabled} onChange={(v) => set(i, { ...d, end: v })} />
-              </>
+              <select aria-label={`Ca ${WEEKDAY_SHORT[i]}`} disabled={disabled} value={`${d.start}-${d.end}`}
+                className={`${input} min-w-0 flex-1 tabular-nums ${isMisaShift(d) ? "" : "border-red-500 text-red-700"}`}
+                onChange={(e) => { const [start, end] = e.target.value.split("-"); set(i, { start, end }); }}>
+                {/* A saved shift MISA does not have stays visible, but cannot be picked again. */}
+                {!isMisaShift(d) && <option value={`${d.start}-${d.end}`} disabled>{fmtDay(d)} (MISA không có)</option>}
+                {MISA_SHIFTS.map((s) => <option key={`${s.start}-${s.end}`} value={`${s.start}-${s.end}`}>{fmtDay(s)}</option>)}
+              </select>
             ) : <span className="text-sm text-slate-500">Nghỉ</span>}
           </div>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -310,7 +315,7 @@ export function FtPlanPanel() {
         <label className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={writeMisa} onChange={(e) => setWriteMisa(e.target.checked)} />
           <Upload className="h-4 w-4" />Ghi luôn vào MISA
-          <span className="text-slate-500">{edit.mode === "handoff" ? `xoá ca của ${edit.name} và ghi ca người nhận` : "chỉ tài xế này"}, từ ngày áp dụng (không trước hôm nay) tới tháng cuối đã đẩy. Bỏ chọn = chỉ lưu lịch.</span>
+          <span className="text-slate-500">{edit.mode === "handoff" ? `xoá ca của ${edit.name} và ghi ca người nhận` : "chỉ tài xế này"}, từ ngày áp dụng (không trước hôm nay) tới tháng cuối đã đẩy; ca có sẵn trong MISA bị ghi đè. Bỏ chọn = chỉ lưu lịch.</span>
         </label>
         <div className="flex gap-2">
           <button className={primary} disabled={busy} onClick={save}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{writeMisa ? "Lưu + ghi MISA" : "Lưu"}</button>
@@ -502,7 +507,7 @@ export function FtPlanPanel() {
                           <Upload className="h-4 w-4" />Ghi
                         </button>
                         <button className={btn} onClick={() => setFix(null)}>Huỷ</button>
-                        <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo lịch năm — ngày lịch năm nghỉ hoặc đã hết lịch được xoá trong MISA. Người khác không bị đụng.</span>
+                        <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo lịch năm — ngày lịch năm nghỉ hoặc đã hết lịch được xoá trong MISA. Ca có sẵn trong MISA bị ghi đè. Người khác không bị đụng.</span>
                         {fix.from < today() && <span className="flex w-full items-center gap-1 text-xs font-medium text-amber-800"><History className="h-3.5 w-3.5" />Có cả ngày đã qua (kỳ lương chưa chốt, sớm nhất {dmy(openFrom())}): ca trong MISA những ngày đó sẽ thay theo lịch năm.</span>}
                       </div>
                     )}
@@ -577,7 +582,7 @@ export function FtPlanPanel() {
               );
             })}
           </ul>
-          <p className="text-xs text-slate-500">Mỗi thay đổi có ngày áp dụng; ngày trước đó giữ nguyên. Giờ ca phải trùng một ca đã khai báo trong MISA (ca MISA mang sẵn giờ nghỉ trưa). {fmtDay(null)} = không có ca.</p>
+          <p className="text-xs text-slate-500">Mỗi thay đổi có ngày áp dụng; ngày trước đó giữ nguyên. Danh sách ca lấy từ Danh mục ca của MISA (22/12/2026; ca MISA mang sẵn giờ nghỉ trưa) — HR thêm ca mới trong MISA thì báo để thêm vào đây. {fmtDay(null)} = không có ca.</p>
         </>
       )}
     </div>

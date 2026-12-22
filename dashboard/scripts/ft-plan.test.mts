@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/ft-plan.test.mts
  */
 import assert from "node:assert/strict";
-import { clearedCodes, comparePlan, groupByWeek, hasMisaCode, matchMisaCodes, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
+import { clearedCodes, comparePlan, editWeekDay, groupByWeek, hasMisaCode, isMisaShift, matchMisaCodes, MISA_SHIFTS, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
 
 const w = (s: string, e: string): FtDay => ({ start: s, end: e });
 const monSat = (s: string, e: string): FtDay[] => [null, w(s, e), w(s, e), w(s, e), w(s, e), w(s, e), w(s, e)];
@@ -38,6 +38,21 @@ assert.equal(weekError(monSat("06:00", "15:00")), null);
 assert.match(weekError([null, null, null, null, null, null, null])!, /ít nhất/);
 assert.match(weekError(monSat("15:00", "06:00"))!, /sau giờ bắt đầu/);
 assert.match(weekError(monSat("6:00", "15:00"))!, /HH:MM/);
+// Only shifts MISA has: one bad day (T5 06:00–16:00, 2026-12-22) refused the whole month.
+const badThu = monSat("07:00", "16:00"); badThu[4] = w("06:00", "16:00");
+assert.match(weekError(badThu)!, /^T5: MISA không có ca 06:00–16:00/);
+assert.equal(new Set(MISA_SHIFTS.map(misaCode)).size, 48);
+assert.ok(MISA_SHIFTS.every((s) => s && s.start < s.end));
+// Week editor: the first working day fills the others, a later one changes alone, off stays off.
+const filled = editWeekDay(badThu, 1, w("08:00", "17:00"));
+assert.deepEqual(filled, monSat("08:00", "17:00"));
+const oneOff = editWeekDay(filled, 4, w("07:00", "16:00"));
+assert.deepEqual([oneOff[1], oneOff[4], oneOff[5], oneOff[0]], [w("08:00", "17:00"), w("07:00", "16:00"), w("08:00", "17:00"), null]);
+assert.deepEqual(editWeekDay(filled, 1, null), filled.map((d, i) => (i === 1 ? null : d)));
+assert.deepEqual(editWeekDay([null, null, ...filled.slice(2)], 1, w("06:00", "15:00"))[2], w("08:00", "17:00")); // ticking a day on copies nothing
+// Every shift MISA took in past pushes is offered.
+for (const c of "06001500 06001900 06301530 06301930 07001600 07002000 07301630 08001700 08002100 08301730 10001900 12002100".split(" "))
+  assert.ok(isMisaShift({ start: `${c.slice(0, 2)}:${c.slice(2, 4)}`, end: `${c.slice(4, 6)}:${c.slice(6)}` }), c);
 
 // Grouping: same week = one group; biggest first.
 const g = groupByWeek([plan("A", monSat("06:00", "15:00"), "2026-12-01"), plan("B", monSat("06:00", "15:00"), "2026-12-01", null, 2),

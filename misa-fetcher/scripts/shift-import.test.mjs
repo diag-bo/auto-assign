@@ -115,8 +115,16 @@ importReply = { Success: false, ValidateInfo: [dup] };
 r = await importShiftFile(page, { ...args, apply: true, skipConflicts: true });
 assert.equal(r.imported, false);
 assert.ok(calls.filter((c) => c.path === "api/BaseImport").length <= 3);
-// overlaps (not duplicates) wait for the person
-assert.equal(nextImportParam({ CheckValidateImport: true }, importConflicts([{ ...dup, AdditionInfo: { ExistingConflicts: { DuplicateCount: 2, OverlapCount: 1 } } }]), false), null);
+// a different shift already in MISA is overwritten without asking (user 2026-12-22)
+const other = { ...dup, AdditionInfo: { ExistingConflicts: { DuplicateCount: 0, OverlapCount: 8 } } };
+calls.length = 0;
+importReply = [{ Success: false, ValidateInfo: [other] }];
+r = await importShiftFile(page, { ...args, apply: true });
+assert.equal(r.imported, true);
+assert.deepEqual(calls.filter((c) => c.path === "api/BaseImport").map((c) => c.body.CustomParam.SkipConflictCheck), [undefined, true]);
+// but not when MISA also warns about something else: that still waits for the person
+const rest = { Code: "IMPORT_MIN_REST_HOURS", AdditionInfo: { MinRestHoursViolation: { Action: 0 } } };
+assert.equal(nextImportParam({ CheckValidateImport: true }, importConflicts([other, rest]), false), null);
 importReply = null;
 
 // 200 with no reason at all still says what MISA sent

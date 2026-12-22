@@ -10,10 +10,11 @@
  *                                              months are listed as not sent
  *   POST {…, skip_conflicts: true}             every month of the call goes past MISA's
  *                                              non-blocking warnings (its screen's "Tiếp tục":
- *                                              shifts already there, vượt công chuẩn) — one
+ *                                              vượt công chuẩn, nghỉ giữa ca ngắn) — one
  *                                              "Vẫn đẩy" for the rest of the run
  *                                              (user 2026-12-16: a press a month was clunky).
- *                                              Shifts identical to MISA's go on without it.
+ *                                              Shifts already in MISA are overwritten without it
+ *                                              (user 2026-12-22).
  *
  * Answers {months: [one result per month]}.
  *
@@ -77,7 +78,7 @@ const nextMonth = (m: string) => {
 type MonthResult = { month: string; drivers: number; total: number | null; valid: number | null; invalid: number | null;
   errors: { row: unknown; code: unknown; message: string }[]; imported: boolean; import_error: string | null;
   conflicts: unknown[]; findings: unknown[] | null; skipped?: string;
-  /** MISA warnings the import went past (duplicates always; the rest on "Vẫn đẩy"). */
+  /** MISA warnings the import went past (shifts already there always; the rest on "Vẫn đẩy"). */
   passed?: string[];
   /** Left out: planned drivers with no MISA code yet. Sent blank: ended plans being cleared. */
   no_code: string[]; cleared: string[] };

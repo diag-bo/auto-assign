@@ -91,18 +91,45 @@ export const addDays = (date: string, n: number) => {
 };
 export function* eachDay(from: string, to: string) { for (let d = from; d <= to; d = addDays(d, 1)) yield d; }
 
-/** A week as saved: 7 entries, each null or a valid same-day window. Null = fine. */
+/**
+ * The shifts MISA's import accepts from a plan: Chấm công → Ca làm việc → Danh mục ca,
+ * "Đang sử dụng", read 2026-12-22. A cell is start+end ("07001600"), so only shifts
+ * whose code is exactly their hours are here; hours MISA has no code for (06:00–16:00)
+ * fail the person's whole month with "Mã ca không tồn tại". Left out on purpose:
+ * overnight and all-day shifts, the BE_/BO_/HC codes, and 07001130 (MISA has it
+ * starting at 08:00). HR adds a shift in MISA → add its code here.
+ */
+const MISA_SHIFT_CODES = `05300930 05301200 05301330 05301430 06001000 06001200 06001400 06001500 06001900
+ 06301430 06301530 06301930 07001100 07001200 07001500 07001600 07002000 07301530 07301630 08001200 08001500
+ 08001600 08001700 08002100 08301630 08301730 09001700 09001800 09002200 10001800 10001900 11001500 11001900
+ 11002000 11301930 12002000 12002100 12302130 13002100 13002200 14002200 15001900 15002000 15002100 17002000
+ 17002100 17302130 18002200`.split(/\s+/);
+export const MISA_SHIFTS: NonNullable<FtDay>[] = MISA_SHIFT_CODES.map((c) =>
+  ({ start: `${c.slice(0, 2)}:${c.slice(2, 4)}`, end: `${c.slice(4, 6)}:${c.slice(6)}` }));
+export const isMisaShift = (d: NonNullable<FtDay>) => MISA_SHIFTS.some((s) => s.start === d.start && s.end === d.end);
+
+/** A week as saved: 7 entries, each null or a shift MISA has. Null = fine. */
 export function weekError(days: unknown): string | null {
   if (!Array.isArray(days) || days.length !== 7) return "Cần đủ 7 ngày trong tuần";
-  for (const d of days) {
+  for (const [i, d] of days.entries()) {
     if (d === null) continue;
     const w = d as { start?: unknown; end?: unknown };
     if (typeof w.start !== "string" || typeof w.end !== "string" || !HHMM.test(w.start) || !HHMM.test(w.end))
       return "Giờ phải theo dạng HH:MM";
     if (w.start >= w.end) return "Giờ kết thúc phải sau giờ bắt đầu, trong cùng ngày";
+    if (!isMisaShift({ start: w.start, end: w.end }))
+      return `${WEEKDAY_SHORT[i]}: MISA không có ca ${w.start}–${w.end} — chọn một ca trong danh sách`;
   }
   if (!days.some(Boolean)) return "Tuần phải có ít nhất một ngày làm — muốn ngừng thì dùng \"Ngừng lịch\"";
   return null;
+}
+/** The day the week editor copies from: the first working day, Monday first. */
+export const leadDay = (days: FtDay[]) => WEEK_ORDER.find((i) => days[i]) ?? -1;
+/** One day changed in the editor. Hours set on the first working day go to every
+ *  other working day too; any later day changes alone, and a day off stays off. */
+export function editWeekDay(days: FtDay[], i: number, v: FtDay): FtDay[] {
+  const all = !!v && !!days[i] && i === leadDay(days);
+  return days.map((d, j) => (j === i ? v : all && d ? { ...v } : d));
 }
 export const cleanWeek = (days: FtDay[]): FtDay[] => days.map((d) => (d ? { start: d.start, end: d.end } : null));
 
