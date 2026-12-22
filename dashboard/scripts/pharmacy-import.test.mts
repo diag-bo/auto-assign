@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-import.test.mts
  */
 import assert from "node:assert/strict";
-import { kindOf, isDrug, sellPrice, displayName, batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, pasteFrom, PASTE_COLUMNS, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
+import { kindOf, isDrug, sellPrice, displayName, batchName, costExVat, costInclVat, displayName, emptyRow, normalizeRow, packAll, perBox, erpCsv, pickIntoRow, matchVendor, parseClipboard, patientPrice, priceCsv, priceName, priceProblems, pasteFrom, PASTE_COLUMNS, rowProblems, setPasted, type Vendor } from "../src/lib/pharmacy-import.ts";
 
 const vendors: Vendor[] = [
   { id: 1, code: "V000227", name: "Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma)" },
@@ -62,6 +62,21 @@ assert.deepEqual(pasteFrom("name"), [...PASTE_COLUMNS]);
 assert.ok(!pasteFrom("active").includes("strength"));
 assert.deepEqual(pasteFrom("strength").slice(0, 3), ["strength", "unit", "packaging"]);
 assert.equal(setPasted(emptyRow(), "strength", "20mg", vendors).strength, "20mg");
+
+// The price file: the user's own sample row (2026-12-22), byte for byte: a 15.400đ
+// unit at the 7% tier sells at 16.478đ, 15.693đ before 5% VAT.
+const twy = { ...lyp, code: "TWYNS-003", box_cost: "431200", per_box: "28" };
+assert.equal(patientPrice(twy), 16478);
+assert.equal(priceCsv([twy]), "sku,price_before_tax,price_after_tax,vat_rate\r\nTWYNS-003,15693,16478,5\r\n");
+// a TPCN sells at its typed price, at its own VAT, whatever it was bought for
+const tp = { ...emptyRow(), kind: "tpcn" as const, name: "Canxi D3", code: "CANXI-001", sell_price: "6500", vat: "8" };
+assert.ok(priceCsv([tp]).endsWith("\r\nCANXI-001,6019,6500,8\r\n"));
+assert.deepEqual(priceProblems(tp), []);
+assert.deepEqual(priceProblems({ ...tp, sell_price: "" }), ["giá bán 1 đv"]);
+assert.deepEqual(priceProblems({ ...twy, vendor_id: null, unit: "" }), [], "only what the file says holds a row back");
+assert.deepEqual(priceProblems({ ...twy, box_cost: "", vat: "" }), ["giá mua 1 hộp", "VAT"]);
+assert.deepEqual(priceProblems({ ...twy, per_box: "", packaging: "Đóng theo lô" }), ["số đơn vị / hộp"]);
+assert.equal(priceName(new Date("2026-12-15T17:30:00Z")), "Gia Thuoc 16.12.26");
 
 console.log("pharmacy-import: ok");
 
