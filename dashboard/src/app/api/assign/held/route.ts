@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { getJobDetails, updateJobStops, updateJobScheduledDeliveryTs, parkOnProxy, type Env } from "@/lib/cartrack";
+import { setExactPickupTime } from "@/lib/exact-pickup";
 import { NOTE_APPROVED_MARK, isBlockingNote, normalizeNote } from "@/lib/job-filters";
 import { getHeldJobs, removeHeldJob, addHeldJob, pushRunLog, recordNoteDecision } from "@/lib/smart-log-kv";
 import { vnTimestamp, parseVnTimestamp, vnDate } from "@/lib/time";
@@ -83,7 +84,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Invalid scheduledAt format" }, { status: 400 });
     }
     const timeFrom = `${timePart}+07:00`;
-    // time_to = time_from + 30 min (Cartrack rejects zero-length windows)
+    // The pickup gets an EXACT time (setExactPickupTime). This 30-minute end is only the
+    // fallback: the REST PUT rejects a zero-length window.
     const [hh, mm, ss] = timePart.split(":").map(Number);
     const toTotal = hh * 60 + mm + 30;
     const timeTo = `${String(Math.floor(toTotal / 60) % 24).padStart(2, "0")}:${String(toTotal % 60).padStart(2, "0")}:${String(ss).padStart(2, "0")}+07:00`;
@@ -135,6 +137,25 @@ export async function POST(req: NextRequest) {
             ...(s.stop_type_id === 1 ? { delivery_windows: [{ time_from: timeFrom, time_to: timeTo }] } : {}),
           }));
 
+        // Exact time first; the 30-minute window only if that could not be saved.
+        // Returns an error for putBack, or null.
+        let exact = true;
+        const setWindow = async (): Promise<string | null> => {
+          const res = await setExactPickupTime(jobId, timePart, env);
+          const { route } = heldFields(jobId, stops);
+          if (res.lost.length) {
+            await log(`Job ${jobId} - Hẹn giờ làm thay đổi dữ liệu khác, kiểm tra lại trên Cartrack: ${res.lost.join(", ")} | ${route}`, "ERROR");
+          }
+          if (res.ok) {
+            if (res.unverified) await log(`Job ${jobId} - Đã đặt giờ chính xác nhưng chưa đọc lại được để kiểm tra | ${route}`, "WARN");
+            return null;
+          }
+          exact = false;
+          await log(`Job ${jobId} - Không đặt được giờ chính xác (${res.reason}), dùng khung 30 phút | ${route}`, "WARN");
+          const stopsRes = await updateJobStops(jobId, updatedStops, env);
+          return stopsRes.ok ? null : `stops ${stopsRes.status}`;
+        };
+
         // Park on the proxy driver now (with send_to_driver_at), instead of relying
         // on a later cycle to park it via the window heuristic — that cycle never
         // runs for +1/+2 day schedules because it fetches by scheduled_delivery_ts =
@@ -149,8 +170,8 @@ export async function POST(req: NextRequest) {
           // with a read-back (see parkOnProxy). Firing the release-time write and the
           // hand-over together loses the release time often enough to strand a job on
           // the queue driver for the rest of the day.
-          const stopsRes = await updateJobStops(jobId, updatedStops, env);
-          if (!stopsRes.ok) return putBack(`stops ${stopsRes.status}`);
+          const windowErr = await setWindow();
+          if (windowErr) return putBack(windowErr);
           const park = await parkOnProxy(jobId, sendAt, env);
           if (!park.ok) return putBack(`park ${park.detail}`);
           // Parking on the proxy driver (and writing the pickup's from_day_offset:0
@@ -165,8 +186,8 @@ export async function POST(req: NextRequest) {
           const reschedRes = await updateJobScheduledDeliveryTs(jobId, scheduledAt, env);
           if (!reschedRes.ok) return putBack(`resched ${reschedRes.status}`);
         } else {
-          const stopsRes = await updateJobStops(jobId, updatedStops, env);
-          if (!stopsRes.ok) return putBack(`stops ${stopsRes.status}`);
+          const windowErr = await setWindow();
+          if (windowErr) return putBack(windowErr);
         }
 
         await removeHeldJob(jobId).catch(() => {});
@@ -174,7 +195,7 @@ export async function POST(req: NextRequest) {
         // so its run of clean approvals goes back to zero.
         await recordNoteDecision(learnableNotes(stops), false).catch(() => {});
         const { route } = heldFields(jobId, stops);
-        log(`Job ${jobId} - Đã lên lịch lúc ${timePart.slice(0, 5)}${shouldPark ? ` · parked until ${sendAt}` : ""} | ${route}`);
+        log(`Job ${jobId} - Đã lên lịch lúc ${timePart.slice(0, 5)}${exact ? "" : `–${timeTo.slice(0, 5)}`}${shouldPark ? ` · parked until ${sendAt}` : ""} | ${route}`);
       } catch (e) {
         await putBack(String(e));
       }

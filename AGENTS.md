@@ -44,7 +44,7 @@ Full text and the incidents behind them: [footguns](docs/handbook/footguns.md).
 17. **All dates are `Asia/Ho_Chi_Minh`, through `lib/time.ts`.** Cartrack timestamps carry no timezone.
 18. **Config records are matched by id plus revision, never by row number.** A stale screen would otherwise overwrite the wrong rule.
 19. **Never send `customer_name` to Cartrack, only `customer_id`.** A stale name diverges from the customer record.
-20. **Never edit stops through the `delivery_update_job` RPC; use the REST PUT.** The RPC is a full replace and wipes the drivers' proof-of-delivery steps without any error.
+20. **Never edit stops through the `delivery_update_job` RPC; use the REST PUT.** The RPC is a full replace and wipes the drivers' proof-of-delivery steps without any error. Only exception: `lib/exact-pickup.ts` ("Hẹn giờ"), which echoes every field and reads the job back.
 21. **Rank drivers from where they have been, not where they are due, and by our own measured ride minutes, not the map providers' ETAs.** Both caused wrong winners (27/08, 14/12).
 22. **The stop-note safe-list matches the whole note exactly, stops at 19:30, and never promotes a sentence by itself.** The words around a safe sentence are the instruction, and a wrongly promoted sentence can never be demoted.
 23. **Distance providers run in a fixed order (VietMap, Goong, second Goong), and a cached distance is never asked again.** Daily caps and per-request billing.

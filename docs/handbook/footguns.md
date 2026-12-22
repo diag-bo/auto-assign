@@ -275,5 +275,17 @@ These are the things most likely to burn a future agent working on this codebase
     one is the last-resort anchor after the last stop and start_location.
     `scripts/smart-score.test.mts`.
 
+**Exact pickup time ("Hẹn giờ", 2026-12-22).** An exact time in Cartrack is a window whose
+start equals its end. The REST PUT refuses one (422), so `lib/exact-pickup.ts` uses the
+edit form's own `delivery_update_job` with the whole stop echoed from a fresh
+`delivery_get_job_details`, to-do ids included, then reads the job back and logs an ERROR
+naming any field that changed. A read with a missing field, or a started stop, sends
+nothing; that case and a refusal fall back to the old 30-minute window through REST.
+Late alerts and TAT read the window END, so an exact job is due 30 minutes sooner than
+the same pick used to be. Verified on a throwaway prod job the same day (34578756, deleted):
+to-do ids, notes, durations, label, item and drop-off window all kept, and the exact time
+survived parking and re-dating; only Cartrack's own `ordering` numbers changed.
+`scripts/exact-pickup.test.mts`.
+
 See `docs/business-rules.md` for deeper detail, `docs/cartrack-api.md` for API reference,
 `docs/driver-tat.md` for the TAT module, and `docs/handbook/driver-pay.md` for part-time pay.
