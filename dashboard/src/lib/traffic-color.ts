@@ -54,6 +54,23 @@ export function classify(r: number, g: number, b: number): Colour | null {
 /** Fewer route pixels than this share of the counted area = no route on screen. */
 const MIN_ROUTE_SHARE = 0.002;
 
+/** The connected orange / red / dark pixels around `start`, and their bounding box. */
+function shape(px: Uint8Array, start: number, seen: Uint8Array, w: number, rows: number): { patch: number[]; bw: number; bh: number } {
+  const patch: number[] = [], stack = [start];
+  let x0 = w, x1 = 0, y0 = rows, y1 = 0;
+  seen[start] = 1;
+  while (stack.length) {
+    const j = stack.pop()!;
+    patch.push(j);
+    const x = j % w, y = (j - x) / w;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    for (const k of [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < rows - 1 ? j + w : -1]) {
+      if (k >= 0 && !seen[k] && px[k] >= 2) { seen[k] = 1; stack.push(k); }
+    }
+  }
+  return { patch, bw: x1 - x0 + 1, bh: y1 - y0 + 1 };
+}
+
 /** Score RGBA pixels (canvas getImageData layout). null = no route line found. */
 export function scoreJam(data: Uint8ClampedArray | number[], w: number, h: number): JamScore | null {
   const top = Math.floor(h * 0.12), bottom = Math.ceil(h * 0.8);
@@ -99,27 +116,26 @@ export function scoreJam(data: Uint8ClampedArray | number[], w: number, h: numbe
     const t = Math.min(hRun[i], vRun[i]);
     if (cls[i] && t >= minW && t <= maxW) keep[i] = cls[i];
   }
+  // The run test alone lets the edges of a big destination pin through: its dark centre
+  // breaks it into thin runs (real screenshot, 2026-12-22: a clear route read red 8 =
+  // "Kẹt"). So also judge each warm shape WHOLE, before thinning: wider than a line in
+  // both directions AND mostly filled is a pin, an icon or a card, never a route (a
+  // diagonal or bending stretch fills only a little of its box).
+  const solid = new Uint8Array(cls.length);
+  for (let i = 0; i < cls.length; i++) {
+    if (cls[i] < 2 || solid[i]) continue;
+    const { patch, bw, bh } = shape(cls, i, solid, w, rows);
+    if (Math.min(bw, bh) > maxW && patch.length > bw * bh * 0.5) for (const j of patch) keep[j] = 0;
+  }
   // A jam on the route is a STRETCH of line; the red destination pin's tip, red text
   // or a stray orange speck is a short blob. Drop orange/red patches whose longest
   // side is under ~7% of the picture width (the pin is ~5.5%).
   const minLen = Math.max(6, Math.round(w * 0.07));
   const seen = new Uint8Array(cls.length);
-  const stack: number[] = [];
   for (let i = 0; i < keep.length; i++) {
     if (keep[i] < 2 || seen[i]) continue;
-    const patch: number[] = [];
-    let x0 = w, x1 = 0, y0 = rows, y1 = 0;
-    stack.push(i); seen[i] = 1;
-    while (stack.length) {
-      const j = stack.pop()!;
-      patch.push(j);
-      const x = j % w, y = (j - x) / w;
-      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      for (const k of [x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < rows - 1 ? j + w : -1]) {
-        if (k >= 0 && !seen[k] && keep[k] >= 2) { seen[k] = 1; stack.push(k); }
-      }
-    }
-    if (Math.max(x1 - x0, y1 - y0) + 1 < minLen) for (const j of patch) keep[j] = 0;
+    const { patch, bw, bh } = shape(keep, i, seen, w, rows);
+    if (Math.max(bw, bh) < minLen) for (const j of patch) keep[j] = 0;
   }
   const n = [0, 0, 0, 0, 0];
   for (let i = 0; i < keep.length; i++) if (keep[i]) n[keep[i]]++;
