@@ -21,7 +21,7 @@ export async function payments(from: string, to: string, clock?: string) {
 
 async function stats(from: string, to: string, clock?: string) {
   const rows = await payments(from, to, clock);
-  return { orders: rows.length, revenue: rows.reduce((sum, r) => sum + r.total, 0) };
+  return { rows, orders: rows.length, revenue: rows.reduce((sum, r) => sum + r.total, 0) };
 }
 
 export const getSalesStats = (date: string, clock?: string) => stats(date, date, clock);

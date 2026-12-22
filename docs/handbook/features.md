@@ -53,7 +53,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | Thuốc mới: Zalo, email and ERP file per vendor | `pharmacy/vendors` | `pharmacy-vendor-message`, `pharmacy-import`. Opens the message for a person to send; never sends. | `pharmacy-vendor-message`, `pharmacy-import` |
 | Vendors, documents, invoices and shared drafts | `pharmacy/vendors`, `pharmacy/vendor-docs/*`, `pharmacy/imports`, `pharmacy/import-draft`, `pharmacy/shared` | `pharmacy-import`, `pharmacy-shared`, `pharmacy-vendor-docs` | `pharmacy-import`, `pharmacy-import-draft`, `pharmacy-vendor-docs`, `pharmacy-shared` |
 | Restock, order files and stock sync | `pharmacy/restock`, `pharmacy/orders/*` | `pharmacy-restock`, `pharmacy-order-xlsx`, `pharmacy-sync` | `pharmacy-restock` |
-| Doanh thu, Zalo revenue and doctor reports | `pharmacy/login`, `pharmacy/revenue-report`, `zalo/daily-report`, `zalo/webhook` | `pharmacy-session`, `pharmacy-revenue`, `pharmacy-sales`, `pharmacy-doctors`, `kiot-bot` | `pharmacy-revenue`, `pharmacy-doctors` |
+| Doanh thu, Zalo revenue and doctor reports | `pharmacy/login`, `pharmacy/revenue-report`, `zalo/daily-report`, `zalo/webhook` | `pharmacy-session`, `pharmacy-revenue`, `pharmacy-sales`, `pharmacy-items`, `pharmacy-split`, `pharmacy-doctors`, `kiot-bot` | `pharmacy-revenue`, `pharmacy-doctors`, `pharmacy-split` |
 | Zalo messages, client bots and logistics reporting | `zalo/*`, `client-bots/*` | `client-bot-actions`, `daily-report`, `zalo` | `zalo-webhook-silence`, `zalo-sample-cancel`, `daily-report` |
 
 ## Finding a new feature

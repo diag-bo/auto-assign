@@ -2,6 +2,8 @@ import { getSalesStats, getMonthToDateStats } from "./pharmacy-sales";
 import { formatVnd, formatVnDate } from "./kiotviet";
 import { vnDate, addDays, vnHoursMinutes } from "./time";
 import { getDoctorRevenueMtd, type DoctorReport } from "./pharmacy-doctors";
+import { revenueSplit } from "./pharmacy-items";
+import type { Split } from "./pharmacy-split";
 
 // ── Shared config readers ────────────────────────────────────────────────────
 
@@ -169,22 +171,34 @@ export function parseCommand(raw: string, today: string = vnDate()): Command {
  *  if Zalo ever rejects it, so formatting can never cost us the report itself. */
 export const PARSE_MODE = "markdown" as const;
 
+/** Drug / non-drug (user, 2026-12-22). Both always, 0đ included; "chưa phân loại"
+ *  only when there is money in it, so the lines add up to the total. */
+export function splitLines(split: Split): string[] {
+  const total = split.drug + split.nonDrug + split.unknown;
+  const line = (label: string, v: number) => `   ${label}: ${formatVnd(v)}${total > 0 ? ` (${pct(v, total)})` : ""}`;
+  const out = [line("💊 Thuốc", split.drug), line("🌿 Không phải thuốc", split.nonDrug)];
+  if (split.unknown !== 0) out.push(line("❔ Chưa phân loại", split.unknown));
+  return out;
+}
+
 /** Shared body for both the on-demand reply and the scheduled push.
  *
  *  Bold carries the headline and the two numbers someone actually scans for; the
  *  average stays plain so the emphasis still means something. Nothing interpolated
  *  here can contain markdown control characters — the values are formatted numbers
  *  and a date — so there is no user input to escape. */
-function statsLines(
+export function statsLines(
   headline: string,
   stats: { orders: number; revenue: number },
   delta: string | null,
-  month: { orders: number; revenue: number } | null
+  month: { orders: number; revenue: number } | null,
+  split: { day: Split; month: Split } | null
 ): string {
   const lines = [
     `📊 **${headline}**`,
     `🧾 Số đơn: **${stats.orders.toLocaleString("vi-VN")}**`,
     `💰 Doanh thu: **${formatVnd(stats.revenue)}**`,
+    ...(split ? splitLines(split.day) : ["   ⚠️ Chưa tách được thuốc / không phải thuốc, thử lại sau"]),
   ];
   if (stats.orders > 0) {
     lines.push(`📈 Trung bình/đơn: ${formatVnd(Math.round(stats.revenue / stats.orders))}`);
@@ -194,7 +208,8 @@ function statsLines(
   // rather than in isolation. Cut at the same clock time as the daily figure.
   if (month) {
     lines.push(
-      `🗓 Luỹ kế tháng: **${formatVnd(month.revenue)}** (${month.orders.toLocaleString("vi-VN")} đơn)`
+      `🗓 Luỹ kế tháng: **${formatVnd(month.revenue)}** (${month.orders.toLocaleString("vi-VN")} đơn)`,
+      ...(split ? splitLines(split.month) : [])
     );
   }
   return lines.join("\n");
@@ -273,6 +288,8 @@ async function buildReport(date: string, headline: string): Promise<string> {
     getMonthToDateStats(date, untilClock),
   ]);
 
+  const split = await revenueSplit(stats.rows, month.rows, date.slice(0, 7));
+
   // Name the day explicitly whenever it isn't literally yesterday, so a Monday
   // report reads "so với cùng giờ Thứ Bảy 01/08" and nobody has to guess what the
   // percentage is measured against.
@@ -282,7 +299,7 @@ async function buildReport(date: string, headline: string): Promise<string> {
       : `${VN_WEEKDAYS[dayOfWeek(prevDate)]} ${formatVnDate(prevDate).slice(0, 5)}`;
   const label = isToday ? `cùng giờ ${base}` : base;
 
-  return statsLines(headline, stats, deltaLine(stats.revenue, prev.revenue, label), month);
+  return statsLines(headline, stats, deltaLine(stats.revenue, prev.revenue, label), month, split);
 }
 
 /** The scheduled afternoon push. Explicitly stamped "tính đến HH:MM" because the
