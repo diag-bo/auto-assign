@@ -20,18 +20,16 @@
  *
  * Báo kẹt xe: the day's driver traffic reports come in the same response, each with
  * the leg it fell on. They are listed in their own table (the leg's verdict beside
- * each, the driver's own Google Maps screenshots and a map on click), counted beside
- * the driver's name, and marked on the leg.
- * The map is OpenStreetMap drawn from the stored coordinates, and the Google Maps
- * link is a plain Maps URL: neither bills a request.
+ * each, the driver's own Google Maps screenshots on click), counted beside the
+ * driver's name, and marked on the leg.
+ * No map is drawn (user, 2026-12-22); the Google link is a plain Maps URL, not billed.
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, Map as MapIcon, ExternalLink, Camera, ImageOff, CameraOff } from "lucide-react";
+import { Loader2, AlertCircle, ChevronRight, Search, Hash, Download, Sheet, ArrowDown, ArrowUp, ArrowUpDown, X, TrafficCone, ExternalLink, Camera, ImageOff, CameraOff } from "lucide-react";
 import { splitDriverName } from "@/lib/driver-label";
 import { STATUS_LABEL } from "@/lib/shift-grid";
 import { DriverName } from "./driver-name";
-import { TrafficMap } from "./traffic-map";
 import { mapsLink, matchLeg, type TrafficReport } from "@/lib/traffic-report";
 import { jamLevel, worstLevel, type JamLevel, type JamScore } from "@/lib/traffic-color";
 
@@ -320,7 +318,6 @@ function Shot({ url, n, score }: { url: string; n: number; score?: JamScore | nu
   );
 }
 
-const pt = (lat: number | null, lon: number | null, label: string) => (lat != null && lon != null ? { lat, lon, label } : null);
 
 /** Hiệu suất → Theo ngày → "Báo kẹt xe": every report of the day against its leg. */
 function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
@@ -349,7 +346,7 @@ function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
               <th className={th}>Chặng</th>
               <th className={th} title="Kết quả TAT của chặng có giờ báo nằm trong (từ lúc rời điểm trước đến lúc tới)">TAT chặng</th>
               <th className={th} title="Màu đường trong ảnh Google Maps tài xế gửi (xanh = thông, cam = chậm, đỏ = kẹt). Máy đọc màu, chỉ để tham khảo.">Ảnh cho thấy</th>
-              <th className={th}>Bản đồ</th>
+              <th className={th}>Ảnh</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -357,7 +354,6 @@ function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
               const isOpen = open === r.id;
               const link = mapsLink({ lat: r.from_lat, lon: r.from_lon }, { lat: r.to_lat, lon: r.to_lon }, { lat: r.driver_lat, lon: r.driver_lon });
               const shots = r.photo_urls ?? [];
-              const hasMap = shots.length > 0 || r.driver_lat != null || r.from_lat != null || r.to_lat != null;
               return (
                 <Fragment key={r.id}>
                   <tr className={r.leg?.on_time === false ? "bg-red-50/60" : undefined}>
@@ -382,11 +378,11 @@ function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
                       })()}
                     </td>
                     <td className={`${td} whitespace-nowrap`}>
-                      {hasMap && (
-                        <button onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen} title="Xem vị trí lúc báo trên bản đồ"
+                      {shots.length > 0 && (
+                        <button onClick={() => setOpen(isOpen ? null : r.id)} aria-expanded={isOpen} title="Xem ảnh tài xế gửi"
                           className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${isOpen ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-                          {shots.length > 0 ? <Camera className="size-3.5" aria-hidden="true" /> : <MapIcon className="size-3.5" aria-hidden="true" />}
-                          Xem{shots.length > 0 ? ` · ${shots.length} ảnh` : ""}
+                          <Camera className="size-3.5" aria-hidden="true" />
+                          Xem · {shots.length} ảnh
                         </button>
                       )}
                       {link && (
@@ -404,16 +400,6 @@ function TrafficSection({ rows, unsent }: { rows: Traffic[]; unsent: number }) {
                           {shots.map((u, i) => <Shot key={u} url={u} n={i + 1} score={r.photo_jam?.[i] ?? null} />)}
                         </div>
                       )}
-                      <TrafficMap
-                        from={pt(r.from_lat, r.from_lon, place(r.from_name) || "Điểm trước")}
-                        to={pt(r.to_lat, r.to_lon, place(r.to_name) || "Điểm tới")}
-                        driver={pt(r.driver_lat, r.driver_lon, `Tài xế lúc ${hm(r.reported_at)}`)} />
-                      <p className="text-[11px] text-slate-500">
-                        Xanh: điểm rời · Đỏ: điểm tới · Cam: vị trí tài xế từ app Cartrack
-                        {r.position_age_s != null && r.position_age_s > 600 ? ` (vị trí cũ ${Math.round(r.position_age_s / 60)} phút lúc báo)` : ""}
-                        {r.driver_lat == null ? " (không có vị trí lúc báo)" : ""}.
-                        Đường nét đứt nối các điểm, không phải đường đã đi.
-                      </p>
                     </td></tr>
                   )}
                 </Fragment>

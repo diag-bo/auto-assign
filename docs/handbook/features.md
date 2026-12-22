@@ -40,7 +40,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | `/corp`, `/ndtp`, `/audit` | `corp`, `ndtp`, `audit` | `pickup-trips`, `corp`, `ndtp`, `diag-locations` | Check create/cancel guards in each handler |
 | `/sales`, client details and cancellations | `sales/*`, `customers`, `labcenter/client` | `sales-tool.tsx`, `sales-session`, `location-hours`, `job-filters` | `location-hours`, `labcenter-auth` |
 | Nhận Việc, Chấm công, `/cham-cong/tap` | `driver-auth`, `driver-jobs`, `cham-cong`, `cham-cong/tap` | `driver-session`, `cham-cong-geo`, `cham-cong-places`, `cham-cong-state` | `cham-cong-places`, `cham-cong-tap` |
-| Báo kẹt xe, `/cham-cong/ket-xe` | `traffic-report` | `traffic-report`, `traffic-color`, `traffic-map-inner.tsx` | `traffic-report`, `traffic-color` |
+| Báo kẹt xe, `/cham-cong/ket-xe` | `traffic-report` | `traffic-report`, `traffic-color` | `traffic-report`, `traffic-color` |
 | Đơn Nghỉ, retraction and cover | `nghi-phep/mine`, `leave-status` | `leave-retract`, `driver-duty`, `thay-ca-reconcile` | `leave-retract`, `driver-duty` |
 | Lịch ca năm, MISA file import and punch log | `ft-plan`, `ft-plan/misa`, `admin/misa-checkins` | `ft-plan-store`, `ft-plan-alerts`, `misa-native`, `misa-open` | `ft-plan`, `misa-open`, MISA `shift-import` |
 | Ngày lễ and split shifts | `pay/holidays`, `pay/me/holiday`, `driver-shifts` | `holidays`, `shift-day`, `pay-days` | `shift-day`, `pay` |
