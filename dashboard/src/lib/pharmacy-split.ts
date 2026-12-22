@@ -16,6 +16,17 @@ export const emptySplit = (): Split => ({ drug: 0, nonDrug: 0, unknown: 0 });
 export interface SplitProduct { code: string; regNo: string; category: string }
 export interface SaleItem { code: string; amount: number }
 
+/** The items of Labcenter's one-order answer (read 2026-12-22): pharmacy_sku is the
+ *  KiotViet code, total the line's value with VAT. Throws when the list is not there,
+ *  so a changed layout is not kept as "an order with no items". */
+export function itemsOf(answer: unknown): SaleItem[] {
+  const lines = (answer as { data?: { order_product_details?: unknown } } | null)?.data?.order_product_details;
+  if (!Array.isArray(lines)) throw new Error("Labcenter pharmacy order without order_product_details");
+  return (lines as { pharmacy_sku?: string | null; total?: number | string | null; deleted_at?: string | null }[])
+    .filter((l) => !l.deleted_at)
+    .map((l) => ({ code: String(l.pharmacy_sku ?? ""), amount: Number(l.total) || 0 }));
+}
+
 const codeKey = (code: string) => code.trim().toUpperCase();
 
 /** What a KiotViet product is. In order:

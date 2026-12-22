@@ -1,7 +1,7 @@
 // npx tsx scripts/pharmacy-split.test.mts
 import assert from "node:assert/strict";
-import { splitLines } from "../src/lib/kiot-bot";
-import { kindsByCode, saleKind, splitPayments } from "../src/lib/pharmacy-split";
+import { splitLines, statsLines } from "../src/lib/kiot-bot";
+import { itemsOf, kindsByCode, saleKind, splitPayments } from "../src/lib/pharmacy-split";
 
 const P = (code: string, regNo: string, category: string) => ({ code, regNo, category });
 
@@ -50,4 +50,22 @@ assert.equal(s.drug + s.nonDrug + s.unknown, pay.reduce((n, p) => n + p.total, 0
 assert.deepEqual(splitLines({ drug: 1_000_000, nonDrug: 0, unknown: 0 }), ["   💊 Thuốc: 1.000.000đ (100%)", "   🌿 Không phải thuốc: 0đ (0%)"]);
 assert.deepEqual(splitLines({ drug: 0, nonDrug: 0, unknown: 0 }), ["   💊 Thuốc: 0đ", "   🌿 Không phải thuốc: 0đ"]);
 assert.equal(splitLines(s).length, 3);
+
+// Labcenter's one-order answer.
+assert.deepEqual(itemsOf({ data: { order_product_details: [
+  { pharmacy_sku: "CLOPI-001", quantity: 30, price: 4554, total: 136620, deleted_at: null },
+  { pharmacy_sku: "EZECE-001", quantity: 30, price: 6399, total: 191970, deleted_at: "2026-12-22T03:16:02Z" },
+] } }), [{ code: "CLOPI-001", amount: 136620 }]);
+assert.throws(() => itemsOf({ meta: { code: "resource_not_found" } }));
+
+// The whole message, with and without a split.
+const month = { orders: 9, revenue: 4_000_000 };
+const drugOnly = { drug: 900_000, nonDrug: 100_000, unknown: 0 };
+assert.equal(statsLines("Doanh thu hôm nay", { orders: 2, revenue: 1_000_000 }, null, month, { day: drugOnly, month: { drug: 4_000_000, nonDrug: 0, unknown: 0 } }), [
+  "📊 **Doanh thu hôm nay**", "🧾 Số đơn: **2**", "💰 Doanh thu: **1.000.000đ**",
+  "   💊 Thuốc: 900.000đ (90%)", "   🌿 Không phải thuốc: 100.000đ (10%)",
+  "📈 Trung bình/đơn: 500.000đ", "🗓 Luỹ kế tháng: **4.000.000đ** (9 đơn)",
+  "   💊 Thuốc: 4.000.000đ (100%)", "   🌿 Không phải thuốc: 0đ (0%)",
+].join("\n"));
+assert.match(statsLines("x", { orders: 2, revenue: 1_000_000 }, null, month, null), /1\.000\.000đ\*\*\n {3}⚠️ Chưa tách được/);
 console.log("ok");
