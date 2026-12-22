@@ -222,8 +222,8 @@ function FailedRow({
   const mapUrl = gmapsRoute(job.route_gps);
   const labcenterCode = job.reference_number?.trim();
 
-  // Three reasons get the scheduler as well as the manual pick, because for all
-  // three the right answer is often "not now":
+  // Four reasons get the scheduler as well as the manual pick, because for all
+  // four the right answer is often "not now":
   //   NO_MAPPING — the client is not in the sheet yet, so park the job on its real
   //     pickup time instead of forcing it out to whoever is free.
   //   NO_DRIVER  — no ROW covers this hour. The drivers are there; parking the job
@@ -231,10 +231,13 @@ function FailedRow({
   //     someone who is off.
   //   ON_LEAVE   — the rostered driver is off and nobody is covering yet. Parking it
   //     until the substitute is named beats pushing it onto whoever is free.
+  //   UNAVAILABLE — the rostered driver is on break or offline. In the evening that
+  //     means gone home, so the job waits for the morning, not for a manual pick.
   // Parking drops the job off the unassigned list, so it stops re-flagging every
   // cycle, and it comes back an hour before it is due.
   const canSchedule =
-    job.reason === "NO_MAPPING" || job.reason === "NO_DRIVER" || job.reason === "ON_LEAVE";
+    job.reason === "NO_MAPPING" || job.reason === "NO_DRIVER" ||
+    job.reason === "ON_LEAVE" || job.reason === "UNAVAILABLE";
   const timeIsPast = isTimePast(dayOffset, timeLabel);
   const scheduleReady = !!timeLabel && !timeIsPast;
 

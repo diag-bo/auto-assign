@@ -287,5 +287,10 @@ to-do ids, notes, durations, label, item and drop-off window all kept, and the e
 survived parking and re-dating; only Cartrack's own `ordering` numbers changed.
 `scripts/exact-pickup.test.mts`.
 
+**Which "Cần xử lý" rows offer "Hẹn giờ".** `canSchedule` in `failed-jobs-panel.tsx`:
+NO_MAPPING, NO_DRIVER, ON_LEAVE and, since 2026-12-22, UNAVAILABLE (driver on break or
+offline: after 20:00 they have gone home, and the row offered only a manual pick). From
+19:00 the picker opens on tomorrow 08:00.
+
 See `docs/business-rules.md` for deeper detail, `docs/cartrack-api.md` for API reference,
 `docs/driver-tat.md` for the TAT module, and `docs/handbook/driver-pay.md` for part-time pay.
