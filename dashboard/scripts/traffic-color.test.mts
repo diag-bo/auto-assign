@@ -63,6 +63,22 @@ const route = (x: number, y: number): RGB | null =>
     x >= 140 && x < 146 && y >= 150 && y < 160 ? RED : x >= 97 && x < 103 && y >= 50 && y < 320 ? BLUE : null;
   assert.equal(scoreJam(canvas(tip), W, H)!.red, 0);
 }
+{
+  // A big pin with a dark centre, as Google draws it: the centre splits it into thin
+  // runs, and it must still not count (real screenshot, 2026-12-22).
+  const DARK: RGB = [0xa5, 0x0e, 0x0e];
+  const pin = (x: number, y: number): RGB | null => {
+    const d = Math.hypot(x - 150, y - 150);
+    return d < 4 ? DARK : d < 8 ? RED : x >= 97 && x < 103 && y >= 50 && y < 320 ? BLUE : null;
+  };
+  assert.equal(scoreJam(canvas(pin), W, H)!.red, 0);
+}
+{
+  // A diagonal jammed stretch is still a jam.
+  const diag = (x: number, y: number): RGB | null =>
+    y >= 80 && y < 180 && x >= y - 40 && x < y - 31 ? RED : x >= 180 && x < 186 && y >= 50 && y < 320 ? BLUE : null;
+  assert.equal(jamLevel(scoreJam(canvas(diag), W, H)), "jam");
+}
 // No route on screen at all.
 assert.equal(scoreJam(canvas(() => null), W, H), null);
 assert.equal(jamLevel(null), "none");
