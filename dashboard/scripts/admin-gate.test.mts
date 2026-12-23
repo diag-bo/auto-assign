@@ -21,7 +21,7 @@ const OPEN = new Set([
   // /pharmacy has no login (user, 2026-12-10)
   "/api/pharmacy/dav", "/api/pharmacy/dav-registry", "/api/pharmacy/dav-registry/refresh", "/api/pharmacy/drugs",
   "/api/pharmacy/imports", "/api/pharmacy/import-draft", "/api/pharmacy/shared", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
-  "/api/pharmacy/vendor-docs/file", "/api/pharmacy/vendors",
+  "/api/pharmacy/vendor-docs/file", "/api/pharmacy/box-photos", "/api/pharmacy/vendors",
   "/api/pharmacy/restock", "/api/pharmacy/orders", "/api/pharmacy/orders/file", "/api/pharmacy/reg-audit",
   // own sign-in (pharmacist or delivery-admin, lib/pharmacy-session.ts)
   "/api/pharmacy/login", "/api/pharmacy/revenue-report",
