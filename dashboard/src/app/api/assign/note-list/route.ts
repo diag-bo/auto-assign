@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { adminName } from "@/lib/admin-session";
+import { logAdminAction } from "@/lib/admin-action";
 import { normalizeNote } from "@/lib/job-filters";
-import { getNoteLearning, setNoteDecisionState, pushRunLog } from "@/lib/smart-log-kv";
-import { vnTimestamp } from "@/lib/time";
+import { getNoteLearning, setNoteDecisionState } from "@/lib/smart-log-kv";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
@@ -42,13 +43,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Không tìm thấy ghi chú này" }, { status: 404 });
   }
 
-  await pushRunLog([{
-    ts: vnTimestamp(),
-    level: "OK",
-    msg: action === "accepted"
+  after(() => logAdminAction({
+    who: adminName(req),
+    action: action === "accepted"
       ? `Ghi chú "${norm}" đã được thêm vào danh sách tự giao`
       : `Ghi chú "${norm}" bị bỏ qua, sẽ không đề xuất lại`,
-  }]).catch(() => {});
+  }));
 
   return NextResponse.json({ ok: true, action });
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from "next/server";
+import { adminName } from "@/lib/admin-session";
 import { getJobDetailsFast, type Env } from "@/lib/cartrack";
 import { loadDrivers } from "@/lib/config";
 import { openGeofence, queueBypassLog } from "@/lib/geofence-bypass";
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Job ID hoặc tài xế không hợp lệ" }, { status: 400 });
   }
   const clickedAt = new Date();
+  const who = adminName(req);
 
   const out = await openGeofence(driver_id, env);
   if ("error" in out) return NextResponse.json({ error: out.error }, { status: 502 });
@@ -47,6 +49,7 @@ export async function POST(req: NextRequest) {
         nameOf(pickup),
         nameOf(dropoff),
         vnTimestamp(new Date(out.until)),
+        who,
       ]);
     } catch (e) {
       console.error("[geofence-bypass] log queue failed:", e instanceof Error ? e.message : e);

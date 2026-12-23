@@ -1672,3 +1672,17 @@ export async function deleteDropoffSwap(jobId: number, env: string, today: strin
     await redis.del(dropoffSwapKey(env, jobId));
   } catch { /* expires on its own */ }
 }
+
+// ── Who pressed "Giao ngay" ──────────────────────────────────────────────────
+// The ✅ on the note carries no name, so the engine asks here when it assigns the job.
+const noteApproverKey = (jobId: number) => `assign:note_approver:${jobId}`;
+
+export async function setNoteApprover(jobId: number, who: string): Promise<void> {
+  if (who) await getRedis()?.set(noteApproverKey(jobId), who.slice(0, 60), { ex: DAILY_TTL_S });
+}
+
+/** null = nobody recorded, e.g. the ✅ was typed into the note by hand. */
+export async function getNoteApprover(jobId: number): Promise<string | null> {
+  const v = await getRedis()?.get<string | number>(noteApproverKey(jobId)).catch(() => null);
+  return v == null ? null : String(v);
+}

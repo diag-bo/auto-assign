@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { adminName } from "@/lib/admin-session";
+import { logAdminAction } from "@/lib/admin-action";
 import { getJobDetails, completeJob, type Env } from "@/lib/cartrack";
 import { JOB_STATUS } from "@/lib/job-filters";
 
@@ -47,6 +49,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (env === "prod") {
+      const stop = (t: number) => data.stops?.find((s: { stop_type_id?: number }) => s.stop_type_id === t)?.customer_name ?? "—";
+      after(() => logAdminAction({ who: adminName(req), jobId, action: "Hoàn thành thủ công", route: `${stop(1)} → ${stop(2)}` }));
+    }
     return NextResponse.json({ success: true, job_id: jobId });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });

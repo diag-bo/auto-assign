@@ -38,7 +38,7 @@ export async function appendNhanViecLog(row: (string | number | null)[]): Promis
 const GF_LOG_ACTION = "Mở Geofence Log";
 const GF_LOG_HEADERS = [
   "Thời gian", "Tài xế", "driver_id", "Job ID", "Mã đơn",
-  "Loại", "Điểm mở", "Điểm lấy", "Điểm giao", "Mở đến",
+  "Loại", "Điểm mở", "Điểm lấy", "Điểm giao", "Mở đến", "Người mở",
 ];
 
 /** Rows in GF_LOG_HEADERS order, queued in Redis and flushed by the assign cron. */
@@ -60,4 +60,15 @@ const SAPOCHE_LOG_HEADERS = [
 /** One row in SAPOCHE_LOG_HEADERS order (driver_id and Job ID are null: Labcenter books the job later). */
 export async function appendSapocheLog(row: (string | number | null)[]): Promise<void> {
   await appendLogRows(SAPOCHE_LOG_ACTION, SAPOCHE_LOG_HEADERS, [row]);
+}
+
+// ── Thao tác admin (Giao ngay, Hẹn giờ, đổi điểm giao, hoàn thành job, danh sách ghi chú) ──
+// Cartrack records these as an unnamed API call, and the run log is trimmed daily.
+
+const ADMIN_LOG_ACTION = "Thao tác admin Log";
+const ADMIN_LOG_HEADERS = ["Thời gian", "Người thao tác", "driver_id", "Job ID", "Thao tác", "Tuyến"];
+
+/** One row in ADMIN_LOG_HEADERS order. */
+export async function appendAdminLog(row: (string | number | null)[]): Promise<void> {
+  await appendLogRows(ADMIN_LOG_ACTION, ADMIN_LOG_HEADERS, [row]);
 }

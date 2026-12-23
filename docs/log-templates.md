@@ -46,7 +46,7 @@ reach the search.
 | Template | Level | Stored? |
 |---|---|---|
 | `Job <id> - SKIPPED (has note): "<note>" \| <pickup> → <dropoff>` | INFO | ❌ → note panel |
-| `Job <id> - ASSIGNING despite note (<why>): "<note>" \| <pickup> → <dropoff>` | WARN | ✅ |
+| `Job <id> - ASSIGNING despite note (<why>): "<note>" \| <pickup> → <dropoff>` | WARN | ✅ — `<why>` is `approved mark, bởi <admin>`, or `approved mark, không rõ người duyệt` when no "Giao ngay" click was recorded (the ✅ was typed by hand) |
 | `Job <id> - DUPLICATE of Job <X>: <detail> \| <pickup> → <dropoff>` | WARN/ERROR | ✅ |
 | `Job <id> - PARKED until <ts> (window: <w>) \| <pickup> → <dropoff>` | INFO | ✅ |
 | `Job <id> - Park failed: … \| <pickup> → <dropoff>` | WARN | ✅ |
@@ -64,7 +64,10 @@ reach the search.
 | Template | Source | Notes |
 |---|---|---|
 | `[Sales] Huỷ job: Job <id>, Ref: <ref>, Lý do: <r> \| <pickup> → <dropoff>` | api/sales/reject-job | real CT names (reject flow already fetched the job) |
-| `Job <id> - Đã lên lịch / Đã duyệt / THẤT BẠI … \| <pickup> → <dropoff>` | api/assign/held | real CT names (held flow fetches the job) |
+| `Job <id> - Đã lên lịch / Đã duyệt / THẤT BẠI … (bởi <admin>) \| <pickup> → <dropoff>` | api/assign/held | real CT names (held flow fetches the job) |
+| `Job <id> - Hoàn thành thủ công (bởi <admin>) \| <pickup> → <dropoff>` | api/admin/complete-job | |
+| `Job <id> - Đổi điểm giao (bởi <admin>) \| → <new dropoff>` | api/admin/change-dropoff | new drop-off only |
+| `Ghi chú "<note>" … (bởi <admin>)` | api/assign/note-list | no job |
 | `[AO] Tạo job lấy kết quả: Job <id> \| <vendor>` | api/ao | **no route** — see below |
 | `[PSC-tỉnh] Tạo chuyến: Job <id>, ETA <e>, Ref: <ref> \| <psc>` | api/psc-tinh | **no route** — see below |
 

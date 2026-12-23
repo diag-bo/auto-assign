@@ -2,7 +2,9 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { getJobDetails, updateJobStops, updateJobScheduledDeliveryTs, parkOnProxy, type Env } from "@/lib/cartrack";
 import { setExactPickupTime } from "@/lib/exact-pickup";
 import { NOTE_APPROVED_MARK, isBlockingNote, normalizeNote } from "@/lib/job-filters";
-import { getHeldJobs, removeHeldJob, addHeldJob, pushRunLog, recordNoteDecision } from "@/lib/smart-log-kv";
+import { adminName } from "@/lib/admin-session";
+import { logAdminAction } from "@/lib/admin-action";
+import { getHeldJobs, removeHeldJob, addHeldJob, pushRunLog, recordNoteDecision, setNoteApprover } from "@/lib/smart-log-kv";
 import { vnTimestamp, parseVnTimestamp, vnDate } from "@/lib/time";
 
 type RawStop = { stop_id?: number; stop_type_id?: number; customer_id?: string; customer_name?: string; note?: string };
@@ -75,6 +77,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Missing jobId" }, { status: 400 });
   }
 
+  const who = adminName(req);
+
   // ── Scheduled path ("Lên lịch") ──────────────────────────────────────────────
   if (body.scheduledAt) {
     const scheduledAt = String(body.scheduledAt);
@@ -107,7 +111,7 @@ export async function POST(req: NextRequest) {
         const { customer, route, note } = heldFields(jobId, stops);
         // The raw reason (e.g. "sched 422") stays in the activity log for
         // debugging; the supervisor-facing banner gets plain language.
-        log(`Job ${jobId} - Lên lịch THẤT BẠI: ${err} | ${route}`, "ERROR");
+        log(`Job ${jobId} - Lên lịch THẤT BẠI: ${err} (bởi ${who || "?"}) | ${route}`, "ERROR");
         // Only note-held jobs belong in the note-review queue. The scheduler is
         // also reachable from failed-job rows (chưa cấu hình, thiếu ca, nghỉ chưa có
         // người thay, bận / offline) whose jobs carry no note — putting one there would render a note task with
@@ -195,7 +199,9 @@ export async function POST(req: NextRequest) {
         // so its run of clean approvals goes back to zero.
         await recordNoteDecision(learnableNotes(stops), false).catch(() => {});
         const { route } = heldFields(jobId, stops);
-        log(`Job ${jobId} - Đã lên lịch lúc ${timePart.slice(0, 5)}${exact ? "" : `–${timeTo.slice(0, 5)}`}${shouldPark ? ` · parked until ${sendAt}` : ""} | ${route}`);
+        const day = isFutureDay ? ` ngày ${scheduledAt.slice(0, 10)}` : "";
+        await logAdminAction({ who, jobId, route,
+          action: `Đã lên lịch lúc ${timePart.slice(0, 5)}${exact ? "" : `–${timeTo.slice(0, 5)}`}${day}${shouldPark ? ` · parked until ${sendAt}` : ""}` });
       } catch (e) {
         await putBack(String(e));
       }
@@ -210,7 +216,7 @@ export async function POST(req: NextRequest) {
     const putBack = async (err: string) => {
       const { customer, route, note } = heldFields(jobId, stops);
       // Raw reason to the log; plain language to the supervisor's banner.
-      log(`Job ${jobId} - Duyệt giao THẤT BẠI: ${err} | ${route}`, "ERROR");
+      log(`Job ${jobId} - Duyệt giao THẤT BẠI: ${err} (bởi ${who || "?"}) | ${route}`, "ERROR");
       await addHeldJob({ job_id: jobId, customer, note, error: `Không duyệt giao được` }).catch(() => {});
     };
     try {
@@ -234,6 +240,8 @@ export async function POST(req: NextRequest) {
         };
       });
 
+      // Before the ✅ lands: a cycle can assign the job seconds after it does.
+      await setNoteApprover(jobId, who).catch(() => {});
       const stopsRes = await updateJobStops(jobId, updatedStops, env);
       if (!stopsRes.ok) return putBack(`stops ${stopsRes.status}`);
 
@@ -243,7 +251,7 @@ export async function POST(req: NextRequest) {
       // list — nothing is ever added here, on its own.
       await recordNoteDecision(learnableNotes(stops), true).catch(() => {});
       const { route } = heldFields(jobId, stops);
-      log(`Job ${jobId} - Đã duyệt ghi chú, sẽ giao ở chu kỳ kế tiếp | ${route}`);
+      await logAdminAction({ who, jobId, route, action: "Đã duyệt ghi chú, sẽ giao ở chu kỳ kế tiếp" });
     } catch (e) {
       await putBack(String(e));
     }

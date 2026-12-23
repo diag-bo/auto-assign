@@ -18,7 +18,7 @@ import { detectAndCreateViaLegs, PSC_VIA_LABEL } from "./via-legs";
 import { cleanupStaleTrips } from "./cleanup-trips";
 import { completeArrivedReturns } from "./return-autocomplete";
 import type { MorningReads } from "./morning-reads";
-import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getResolvedCreateTs, saveResolvedCreateTs, readCarriedJobs, markRolledOver, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
+import { setCycleSnapshot, recordCoverageGap, claimMorningPass, deferMorningPass, confirmMorningPass, pushRunLog, runDailyMaintenance, claimLateAlert, getAcceptedNotes, getNoteApprover, getResolvedCreateTs, saveResolvedCreateTs, readCarriedJobs, markRolledOver, writeDropoffSwap, deleteDropoffSwap, type HeldJob } from "./smart-log-kv";
 import { PSC_TABLE, isClosingWindow, closingClockMin, pickAssignedSwitches, planDropoff, resolveOpenDropoff, fmtMin, pscCode, type PscTable, type DropoffSwapRecord } from "./psc-closing";
 import { isValidDriverId, invalidateConfigCache, loadConfig } from "./config";
 import { hasInactiveStop } from "./location-status";
@@ -3111,7 +3111,9 @@ export async function autoAssignCycle(
           });
           continue;
         }
-        const why = approved ? "approved mark" : "manual override";
+        const why = approved
+          ? `approved mark, ${(await getNoteApprover(jobId).then((n) => n && `bởi ${n}`)) || "không rõ người duyệt"}`
+          : "manual override";
         log(`Job ${jobId} - ASSIGNING despite note (${why}): "${getJobNoteText(job)}" | ${route}`, "WARN");
       }
     }

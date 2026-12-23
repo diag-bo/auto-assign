@@ -19,7 +19,7 @@ app's Google service account can no longer open the workbook anyway.
 | Deleted-day tombstones | `master_leave_suppressions` |
 | Lịch cố định | `master_schedule_jobs` (by `schedule_id` + `revision`) |
 | PSC tỉnh 3PL list | `master_tpl_entries` |
-| Nhận Việc / Mở geofence logs | `master_action_logs` (`action-log.ts`) |
+| Nhận Việc / Mở geofence logs, and who pressed Giao ngay, Hẹn giờ, Đổi điểm giao, Hoàn thành job or changed the safe-note list ("Thao tác admin Log") | `master_action_logs` (`action-log.ts`, `admin-action.ts`) |
 
 Config and leave keep a Redis L2 copy (`config:parsed`; leave `leave:master:v1:entries`),
 so a cold instance reads Redis first, not Supabase. Records are matched by id +

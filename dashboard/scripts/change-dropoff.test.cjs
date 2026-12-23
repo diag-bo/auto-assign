@@ -12,9 +12,11 @@ const location = {
 };
 const psc = { ...location, customer_id: '22222222-2222-2222-2222-222222222222', customer_name: 'BRA - D001' };
 let found = location, jobStatus = 4, putOk = true, listingFails = false, repeatPage = false;
-const updates = [], lookups = [], pages = [];
+const updates = [], lookups = [], pages = [], logged = [];
 const dependencies = {
-  'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+  'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) }, after: fn => fn() },
+  '@/lib/admin-session': { adminName: () => 'Chị Admin' },
+  '@/lib/admin-action': { logAdminAction: async a => { logged.push(a); } },
   '@/lib/job-filters': { JOB_STATUS: { 3: 'Rejected', 5: 'Completed', 7: 'Cancelled' } },
   '@/lib/cartrack': {
     BASE_URL: 'https://cartrack.test',
@@ -94,5 +96,11 @@ const fast = { job_status_id: 4, pickup_stop_id: 1, pickup_customer_id: 'pickup'
   found = location;
   putOk = false;
   assert.equal((await handlers.POST(request({ ...body, ...fast }))).status, 502, 'failed writes must be reported');
+  assert.equal(logged.length, 0, 'uat, refused and failed changes are not recorded');
+  putOk = true;
+  jobStatus = 4;
+  for (const metadata of [fast, {}]) assert.equal((await handlers.POST(request({ ...body, ...metadata }))).status, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(logged)), Array(2).fill(
+    { who: 'Chị Admin', jobId: 42, action: 'Đổi điểm giao', route: `→ ${location.customer_name}` }), 'both paths record who changed it');
   console.log('Dropoff switching checks passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

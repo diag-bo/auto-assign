@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
+import { adminName } from "@/lib/admin-session";
+import { logAdminAction } from "@/lib/admin-action";
 import { BASE_URL, getHeaders, getCustomerById, getJobDetails, updateJobStops, type Env } from "@/lib/cartrack";
 import { JOB_STATUS } from "@/lib/job-filters";
 
@@ -79,6 +81,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy điểm giao trên Cartrack" }, { status: 400 });
     }
 
+    // The old drop-off is not in hand on the fast path, so the line names the new one only.
+    const record = () => {
+      if (env !== "prod") return;
+      after(() => logAdminAction({ who: adminName(req), jobId, action: "Đổi điểm giao", route: `→ ${location.customer_name}` }));
+    };
+
     // Fast path: client provided all stop data from its earlier lookup — skip getJobDetails.
     if (
       pickup_stop_id != null &&
@@ -107,6 +115,7 @@ export async function POST(req: NextRequest) {
           { status: 502 }
         );
       }
+      record();
       return NextResponse.json({ success: true, job_id: jobId, dropoff_name: location.customer_name });
     }
 
@@ -152,6 +161,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    record();
     return NextResponse.json({ success: true, job_id: jobId, dropoff_name: location.customer_name });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
