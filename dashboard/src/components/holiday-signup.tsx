@@ -4,7 +4,7 @@
  * Thu Nhập → "Đăng ký làm ngày lễ": a PT driver offers to work an upcoming public
  * holiday (next 60 days), with the hours they can do — one shift, or two with a
  * break ("Ca 2"). Điều phối approves on Lương → Ngày lễ, which puts the hours in
- * Lịch ca; the day is then paid ×3 like any holiday shift. When điều phối has set
+ * Lịch ca; the day is then paid like any rostered shift (no holiday extra since 2026-12-23). When điều phối has set
  * the holiday's shifts, the driver ticks from those instead of choosing hours.
  * Renders nothing when no
  * holiday is coming up. One request when Thu Nhập opens; no polling.
@@ -79,7 +79,7 @@ export function HolidaySignup() {
       <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
         <PartyPopper size={16} className="text-rose-600" aria-hidden /> Đăng ký làm ngày lễ
       </h3>
-      <p className="text-xs text-gray-600">Ngày lễ tính lương giờ gấp {data.holidays[0].multiplier} lần. Chọn giờ bạn làm được, điều phối duyệt rồi xếp vào lịch ca.</p>
+      <p className="text-xs text-gray-600">{data.holidays[0].multiplier > 1 ? `Ngày lễ tính lương giờ gấp ${data.holidays[0].multiplier} lần.` : "Lương giờ ngày lễ tính như ngày thường."} Chọn giờ bạn làm được, điều phối duyệt rồi xếp vào lịch ca.</p>
       <ul className="space-y-2">
         {data.holidays.map((h) => {
           const mine = data.signups.filter((s) => s.holiday_date === h.holiday_date).at(-1);

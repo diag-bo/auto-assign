@@ -248,8 +248,8 @@ export interface DayFacts {
    *  shift or no shift, because a supervisor has looked at this day — except the
    *  unpaid break of a SPLIT day, which it never pays (correctionBlocks). */
   correction?: ShiftWindow | null;
-  /** Ngày lễ: the day's hour multiplier from `pay_holidays` (×3 on a public
-   *  holiday), via lib/holidays.ts. Absent = an ordinary day (×1). */
+  /** Ngày lễ: the day's hour multiplier from `pay_holidays` (×1 since
+   *  24/11/2026: no holiday extra), via lib/holidays.ts. Absent = ×1. */
   multiplier?: number;
 }
 
