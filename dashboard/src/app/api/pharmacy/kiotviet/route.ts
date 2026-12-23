@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createDrugProduct, KiotAuthError, listCategories, listProducts } from "@/lib/kiotviet";
 import { newDrugProblem, pickCategory, type NewKiotDrug } from "@/lib/kiotviet-drug";
-import { existingProduct, nextDrugCode } from "@/lib/pharmacy-pricing";
+import { bareName, chooseCode, isSameName } from "@/lib/pharmacy-pricing";
 import { catalogNewSku, type CatalogInput } from "@/lib/pharmacy-catalog";
-import { missingPharmacySupabaseEnv } from "@/lib/supabase-rest";
+import { missingPharmacySupabaseEnv, sbSelect } from "@/lib/supabase-rest";
 
 // ── /api/pharmacy/kiotviet — create a drug in KiotViet from /pharmacy ────────
 // POST {code, name, unit, base_price, reg_no, ingredient, strength, packaging,
-//       manufacturer, country, prescription, kind?, catalog?}
+//       manufacturer, country, prescription, kind?, vendor_id?, catalog?}
 // kind "tpcn" / "tbyt" (user, 2026-12-19): not under Nghị định 163 — created as goods
 // in KiotViet's matching product group (one extra read of its group list), never
 // added to Danh mục (that is a list of drugs).
@@ -16,13 +16,26 @@ import { missingPharmacySupabaseEnv } from "@/lib/supabase-rest";
 // also when KiotViet already had it (409), if that SKU is on no drug yet.
 // Behind the dashboard sign-in (proxy matcher /api/pharmacy/*). Reads KiotViet's
 // live product list first, because /pharmacy's own copy is only synced each
-// morning: a product with the same name is refused (409, its code returned), and a
-// code taken since the page loaded moves to the next free number.
+// morning. The same drug from ANOTHER vendor is a new product under its own code
+// (user, 2026-12-22); from the SAME vendor it is refused (422, naming the code it
+// has); the very same product sent again answers 409 with its code. Who sold what is
+// read from the past submissions. A code taken since the page loaded moves to the
+// next free number.
 
 const err = (error: string, status: number, extra: object = {}) => NextResponse.json({ error, ...extra }, { status });
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-// The list's FullName carries the unit: "Lypstaplus 20/10 (Viên)".
-const bareName = (n: string) => n.replace(/\s*\([^()]*\)\s*$/, "");
+
+/** The vendors each code was submitted under. */
+async function vendorsByCode(codes: string[]): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  if (missingPharmacySupabaseEnv().length) return out;
+  for (const code of codes) {
+    const has = encodeURIComponent(JSON.stringify([{ code }]));
+    const batches = await sbSelect<{ rows: { code?: string; vendor_id?: number | null }[] }>("pharmacy_import_batches", `select=rows&rows=cs.${has}`);
+    out.set(code, batches.flatMap((x) => x.rows).flatMap((r) => (r.code === code && r.vendor_id ? [r.vendor_id] : [])));
+  }
+  return out;
+}
 
 export async function POST(req: NextRequest) {
   let b: Record<string, unknown>;
@@ -61,14 +74,17 @@ export async function POST(req: NextRequest) {
       } as CatalogInput
       : null;
     const note = `Tạo từ Nhập thuốc mới${drug.regNo ? ` · ${goods ? "Số" : "SĐK"} ${drug.regNo}` : ""}`;
-    const same = existingProduct(drug.name, live);
-    if (same) {
+    const vendorId = Number(b.vendor_id) || null;
+    const sold = await vendorsByCode(vendorId ? live.filter((p) => isSameName(p.name, drug.name)).map((p) => p.code) : []);
+    const choice = chooseCode({ name: drug.name, code: drug.code, vendorId, live, vendorsOf: (c) => sold.get(c) ?? [] });
+    if ("refuse" in choice) return err(`Nhà cung cấp này đã có thuốc này trên KiotViet: ${choice.refuse.code}. Xoá dòng, hoặc chuyển sang đúng nhà cung cấp`, 422);
+    if ("reuse" in choice) {
+      const same = choice.reuse;
       const p = products.find((x) => x.code === same.code);
       const cat = catalog && p ? await catalogNewSku({ id: p.id, code: p.code, name: bareName(p.name), unit: p.unit, packaging: p.packaging, basePrice: p.basePrice }, catalog, note) : undefined;
       return err(`KiotViet đã có ${same.code} (${same.name})`, 409, { code: same.code, catalog: cat });
     }
-    const codes = live.map((p) => p.code);
-    if (!drug.code || codes.includes(drug.code)) drug.code = nextDrugCode(drug.name, codes);
+    drug.code = choice.create;
     if (!drug.code) return err("Không tạo được mã hàng từ tên này", 400);
 
     const made = await createDrugProduct(drug);

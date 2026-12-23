@@ -12,7 +12,7 @@ import { VendorSend, type SendVia } from "@/components/pharmacy-vendor-send";
 import { finalPrice, PackField, packPending, PerBoxField, TierCard, vnd } from "@/components/pharmacy-price-calc";
 import { cleanIngredient, cleanStrength, fold, type DavItem } from "@/lib/pharmacy-drugs";
 import { rxNamesFor, rxScore } from "@/lib/pharmacy-rx-match";
-import { nextDrugCode } from "@/lib/pharmacy-pricing";
+import { bareName, isSameName, nextDrugCode } from "@/lib/pharmacy-pricing";
 import { normalizeRegNo } from "@/lib/pharmacy-decree163";
 import { adoptLocal, cleanDraft, mergeDraft, sameDraft, withIds, type Draft, type DraftRow, type StoredDraft } from "@/lib/pharmacy-import-draft";
 import {
@@ -258,6 +258,8 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     if (isBlank(r) || r._done) return [];
     const p = rowProblems(r, vendors);
     if (r.code.trim() && rows.some((x, j) => j !== i && x.code.trim() === r.code.trim())) p.push("mã trùng dòng khác");
+    // one drug, two vendors = two codes; twice under ONE vendor is a slip (user, 2026-12-22)
+    if (r.vendor_id && rows.some((x, j) => j !== i && x.vendor_id === r.vendor_id && isSameName(x.name, r.name))) p.push("trùng thuốc cùng nhà cung cấp");
     if (r.code.trim() && skuCodes.some((c) => c.code === r.code.trim())) p.push("mã đã có trên KiotViet");
     return p;
   }), [rows, vendors, skuCodes]);
@@ -319,6 +321,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
     let list = rows;
     const seq = order.filter((i) => !isBlank(list[i]) && !list[i]._done);
     const cat = { linked: 0, added: 0, names: 0, missed: 0 };
+    let existed = 0;   // already in KiotViet, nothing created
     const noReg: string[] = [];   // created, but KiotViet did not keep the SĐK
     const tally = (c?: Catalogued) => {
       if (!c || "error" in c) { cat.missed += 1; return; }
@@ -336,7 +339,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
           const res = await getJson<{ product: { code: string; warning?: string }; catalog?: Catalogued }>("/api/pharmacy/kiotviet", post("/api/pharmacy/kiotviet", {
             code: r.code.trim(), name: r.name.trim(), unit: r.unit.trim(), base_price: price, reg_no: normalizeRegNo(r.reg_no) || r.reg_no.trim(),
             ingredient: r.ingredient || r.active, strength: r.strength, packaging: r.packaging.trim(),
-            manufacturer: r.company, country: r.country, prescription: drugRow && r.rx, kind: r.kind ?? "drug",
+            manufacturer: r.company, country: r.country, prescription: drugRow && r.rx, kind: r.kind ?? "drug", vendor_id: r.vendor_id,
             ...(drugRow ? { catalog: { ingredient: r.ingredient, strength: r.strength, active: r.active, dosage_form: r.dosage_form, rx_names: r.rx_names.filter((k) => rxNames.some((n) => n.written_key === k)) } } : {}),
           }));
           done = res.product.code;
@@ -344,7 +347,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
           if (drugRow) tally(res.catalog);
         } catch (e) {
           const body = (e as { body?: { code?: string; catalog?: Catalogued } }).body;
-          if ((e as { status?: number }).status === 409 && body?.code) { done = body.code; if (drugRow) tally(body.catalog); }   // already in KiotViet: keep its code
+          if ((e as { status?: number }).status === 409 && body?.code) { done = body.code; existed += 1; if (drugRow) tally(body.catalog); }   // already in KiotViet: keep its code
           else error = e instanceof Error ? e.message : String(e);
         }
         list = list.map((x, j) => (j === i ? { ...x, code: done || x.code, _done: done || undefined, _error: error || undefined } : x));
@@ -356,7 +359,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       const out = await getJson<{ name: string; csv: string }>("/api/pharmacy/imports",
         post("/api/pharmacy/imports", { rows: order.map((i) => list[i]).filter((r) => !isBlank(r)).map(strip) }));
       download(out.name, out.csv);
-      toast.success(`Đã tạo ${seq.length} sản phẩm và tải ${out.name}`, {
+      toast.success(`Đã tạo ${seq.length - existed} sản phẩm${existed ? `, ${existed} đã có sẵn trên KiotViet` : ""} và tải ${out.name}`, {
         description: `Danh mục: ${cat.linked} sản phẩm đã gắn thuốc (${cat.added} thuốc mới), ${cat.names} tên kê đơn đã gắn${cat.missed ? ` · ${cat.missed} chưa gắn được, xem Cần gắn thuốc` : ""}`,
       });
       setRows(blankTable());
@@ -529,6 +532,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
               const autoPerBox = perBox({ ...r, per_box: "" });
               const pending = packPending(packAll(r), r.packaging);
               const p = problems[i];
+              const twin = skuCodes.find((c) => isSameName(bareName(c.name), r.name));
               const bg = r._done ? "bg-emerald-50" : r._error ? "bg-red-50" : "bg-white";
               const drugRow = isDrug(r);
               const typedPrice = sellPrice(r);
@@ -617,6 +621,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
                       : r._error ? <Status icon={CircleX} tone="text-red-800">{r._error}</Status>
                       : isBlank(r) ? null
                       : p.length ? <Status icon={TriangleAlert} tone="text-amber-800">{p.join(", ")}</Status>
+                      : twin ? <Status icon={CircleCheck} tone="text-slate-500">{`Sẵn sàng · tạo mã mới, đã có ${twin.code} cùng tên`}</Status>
                       : <Status icon={CircleCheck} tone="text-slate-500">Sẵn sàng</Status>}
                   </td>
                   <td className="px-0.5 py-1.5">

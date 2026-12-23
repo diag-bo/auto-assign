@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-pricing.test.mts
  */
 import assert from "node:assert/strict";
-import { codePrefix, existingProduct, priceFromQuote, isCleanCode, markupFor, maxRetailPrice, nextDrugCode, overDeclared, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
+import { chooseCode, codePrefix, existingProduct, priceFromQuote, isCleanCode, markupFor, maxRetailPrice, nextDrugCode, overDeclared, sameFamily, sellingPrice } from "../src/lib/pharmacy-pricing.ts";
 
 // The sheet's own codes, where the first word was already plain.
 assert.equal(codePrefix("Lipanthyl NT 145"), "LIPAN");
@@ -43,6 +43,19 @@ assert.equal(existingProduct("ORAL-B  pro 100", known)?.code, "ORAL--001");
 assert.equal(existingProduct("Gac y te dong pha", known)?.code, "GẠC00-001");
 assert.equal(existingProduct("Oral-B Pro 500", known), undefined);
 assert.equal(existingProduct("", known), undefined);
+
+// One drug, two vendors = two codes (user, 2026-12-22)
+const tardy = [{ code: "TARDY-001", name: "Tardyferon B9" }];
+const pickCode = (code: string, vendorId: number | null, sold: Record<string, number[]> = { "TARDY-001": [5] }, live = tardy) =>
+  chooseCode({ name: "Tardyferon B9", code, vendorId, live, vendorsOf: (c) => sold[c] ?? [] });
+assert.deepEqual(pickCode("TARDY-002", 7), { create: "TARDY-002" });          // the typed code is kept
+assert.deepEqual(pickCode("TARDY-001", 7), { create: "TARDY-002" });          // a stale code moves on
+assert.deepEqual(pickCode("TARDY-002", 5), { refuse: tardy[0] });             // same vendor: said, never swapped
+assert.deepEqual(pickCode("TARDY-001", 5), { reuse: tardy[0] });
+assert.deepEqual(pickCode("TARDY-001", 7, {}), { reuse: tardy[0] });          // retry of an unsaved batch
+assert.deepEqual(pickCode("TARDY-002", 7, {}), { create: "TARDY-002" });      // made by hand in KiotViet
+assert.deepEqual(pickCode("TARDY-002", null), { reuse: tardy[0] });           // an old open page
+assert.deepEqual(pickCode("TARDY-001", 5, {}, []), { create: "TARDY-001" });
 assert.deepEqual(sameFamily("Oral-B Pro 500", known).map((k) => k.code), ["ORAL--001"]);   // listed by its name
 assert.deepEqual(sameFamily("Lipanthyl 200M", known).map((k) => k.code), ["LIPAN-001"]);
 

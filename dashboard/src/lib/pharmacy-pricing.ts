@@ -62,6 +62,32 @@ export function existingProduct(name: string, known: KnownCode[]): KnownCode | u
   return want ? known.find((k) => sameName(k.name) === want) : undefined;
 }
 
+/** The list's FullName carries the unit: "Lypstaplus 20/10 (Viên)". */
+export const bareName = (n: string) => n.replace(/\s*\([^()]*\)\s*$/, "");
+export const isSameName = (a: string, b: string) => !!sameName(a) && sameName(a) === sameName(b);
+
+// One drug bought from two vendors is two products with two codes (user, 2026-12-22;
+// until then a same-name product was always reused and the typed code thrown away).
+// KiotViet does not hold the vendor, so it comes from the past submissions.
+export type CodeChoice =
+  | { create: string }        // make a new product under this code ("" = no code possible)
+  | { reuse: KnownCode }      // already there under this very code: a retry
+  | { refuse: KnownCode };    // this vendor already has the drug, under another code
+
+export function chooseCode(o: { name: string; code: string; vendorId: number | null; live: KnownCode[]; vendorsOf: (code: string) => number[] }): CodeChoice {
+  const same = o.live.filter((k) => isSameName(k.name, o.name));
+  if (same.length) {
+    if (o.vendorId == null) return { reuse: same[0] };   // a page opened before the vendor was sent
+    const mine = same.find((k) => o.vendorsOf(k.code).includes(o.vendorId!));
+    if (mine) return mine.code === o.code ? { reuse: mine } : { refuse: mine };
+    const typed = same.find((k) => k.code === o.code);
+    // no submission names it: created by a try whose batch was never saved
+    if (typed && !o.vendorsOf(typed.code).length) return { reuse: typed };
+  }
+  const codes = o.live.map((k) => k.code);
+  return { create: o.code && !codes.includes(o.code) ? o.code : nextDrugCode(o.name, codes) };
+}
+
 /** Products whose code OR name starts the same way: possible duplicates to check. */
 export function sameFamily(name: string, known: KnownCode[]): KnownCode[] {
   const prefix = codePrefix(name);
