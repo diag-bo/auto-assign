@@ -51,9 +51,10 @@ import { PSC_ROUTES } from "./psc-routes-data";
 import { PSC_TABLE } from "./psc-closing";
 import { shortCode } from "./psc-dup";
 import { returnRideable, shiftMappingsForPsc, subToCoveredDriver } from "./return-trips";
+import { acquireCreateLock, releaseCreateLock } from "./smart-log-kv";
 import { sbSelect } from "./supabase-rest";
 import { driverDisplayName } from "./display-names";
-import { parseVnTimestamp, vnDate, vnHoursMinutes, vnMinutesSinceMidnight, vnTimestamp } from "./time";
+import { addDays, parseVnTimestamp, vnDate, vnHoursMinutes, vnMinutesSinceMidnight, vnTimestamp } from "./time";
 import type { Config, FailedJob, Job, LogLevel, TimelineStop } from "./types";
 import type { LeaveEntry } from "./leave-config";
 
@@ -290,22 +291,46 @@ export async function closeItems(e: KqvtEntry, ending: Ending): Promise<void> {
   }
 }
 
-export interface BookedView extends BookedRow { status: string; tone: "wait" | "move" | "done" | "off"; job: number | null; cancellable: boolean }
+/** `day` is set only on a booking made before the day shown (olderOpen). */
+export interface BookedView extends BookedRow { status: string; tone: "wait" | "move" | "done" | "off"; job: number | null; cancellable: boolean; goable: boolean; day?: string }
 
-export async function loadBooked(psc: string, day: string): Promise<BookedView[]> {
+/** How many days back the dashboard's list looks. The booking record lives 7 days
+ *  (BOOKED_TTL_S) and "Huỷ" needs it, so the oldest day shown is 6 days before. */
+const OLDER_DAYS = 6;
+
+/**
+ * This PSC's bookings from the days before `day` that have not ended, oldest day last
+ * (user, 2026-12-23: 34578596, booked the day before, had left the dashboard's list at
+ * midnight while still waiting). Built from the waiting list alone, which carries the
+ * client, text, photos and booking day of every open item, so no older day is read.
+ */
+export function olderOpen(psc: string, day: string, open: KqvtEntry[]): BookedView[] {
+  const from = addDays(day, -OLDER_DAYS);
+  return open
+    .flatMap((e) => e.items.flatMap((i): BookedView[] => {
+      const [at, booked] = (i.log ?? "").split(":");
+      if (!i.bid || at !== psc || !booked || booked >= day || booked < from) return [];
+      return [{ bid: i.bid, ts: "", day: booked, client: e.client_name, text: i.text, note: i.note, links: i.links, ...bookedStatus(i.bid, null, open), cancellable: !cancelBlock(e), goable: !goBlock(e, psc) }];
+    }))
+    .sort((a, b) => b.day!.localeCompare(a.day!));
+}
+
+/** `older`: also the earlier days' unfinished bookings, after the day's own. */
+export async function loadBooked(psc: string, day: string, older = false): Promise<BookedView[]> {
   const r = redis();
   if (!r) return [];
   const all = (await r.hgetall<Record<string, unknown>>(`kqvt:booked:${psc}:${day}`)) ?? {};
   const parse = <T,>(v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as T;
   const rows = Object.entries(all).filter(([k]) => !k.endsWith(":s")).map(([, v]) => parse<BookedRow>(v));
-  const open = rows.some((x) => all[`${x.bid}:s`] == null) ? await loadPending() : [];
-  return rows
+  const open = older || rows.some((x) => all[`${x.bid}:s`] == null) ? await loadPending() : [];
+  const own = rows
     .map((x) => {
       const ending = all[`${x.bid}:s`] == null ? null : parse<Ending>(all[`${x.bid}:s`]);
       const e = ending ? undefined : open.find((y) => y.items.some((i) => i.bid === x.bid));
-      return { ...x, ...bookedStatus(x.bid, ending, open), cancellable: !!e && !cancelBlock(e) };
+      return { ...x, ...bookedStatus(x.bid, ending, open), cancellable: !!e && !cancelBlock(e), goable: !!e && !goBlock(e, psc) };
     })
     .sort((a, b) => b.ts.localeCompare(a.ts));
+  return older ? [...own, ...olderOpen(psc, day, open)] : own;
 }
 
 /** Why the PSC may no longer call an item off — null while nobody has taken it. */
@@ -313,6 +338,39 @@ export function cancelBlock(e: KqvtEntry): string | null {
   if (e.holder || (e.direct && e.collected_ms)) return "Tài xế đã lấy — liên hệ điều phối để huỷ.";
   if (e.job_id < 0 && e.leg_job) return "Đang trên chuyến về — liên hệ điều phối để huỷ.";
   return null;
+}
+
+/** Why the PSC may not press "Giao ngay" — null while the items wait at this PSC on a
+ *  collect job nobody has done. Once a driver holds them, the dispatcher's own
+ *  "Giao ngay" (/api/kqvt/go) is the way. */
+export function goBlock(e: KqvtEntry, psc: string): string | null {
+  if (e.direct) return "Đã là chuyến giao tận nơi.";
+  if (e.holder) return "Tài xế đã lấy — liên hệ điều phối.";
+  if (e.job_id < 0 || e.psc !== psc) return "KQ/VT đang chờ chuyến về — liên hệ điều phối.";
+  return null;
+}
+
+/**
+ * The PSC's "Giao ngay" (user, 2026-12-23): stop waiting for the client's sample pickup
+ * and send the items on their own trip, PSC → client (convertToDirect). /qr is open to
+ * anyone with the link, so the item must be one this PSC booked that day, and nothing
+ * changes unless a driver is there to take it. One press per item: a direct job is refused.
+ */
+export async function goBooking(psc: string, day: string, bid: string, env: Env): Promise<{ ok: true; from: number; jobId: number; client: string } | { ok: false; status: number; error: string }> {
+  const e = (await loadPending()).find((x) => x.items.some((i) => i.bid === bid && i.log === `${psc}:${day}`));
+  if (!e) return { ok: false, status: 404, error: "Yêu cầu không còn trong danh sách chờ." };
+  const block = goBlock(e, psc);
+  if (block) return { ok: false, status: 409, error: block };
+  // The dispatcher's buttons take this same lock: two presses would make two trips.
+  if (!(await acquireCreateLock(`kqvt-direct:${e.job_id}`).catch(() => false))) {
+    return { ok: false, status: 409, error: "Đang xử lý yêu cầu này, đợi một lát." };
+  }
+  const r = await convertToDirect(e.job_id, env, true);
+  if (r.ok) return { ...r, from: e.job_id };
+  // Refused before anything was created: free the item for another try. After a failed
+  // create (502) the lock stays, since the trip may exist.
+  if (r.status < 500) await releaseCreateLock(`kqvt-direct:${e.job_id}`).catch(() => {});
+  return r;
 }
 
 /**
@@ -513,8 +571,9 @@ export function collectVerdict(job: CollectState | "gone" | null | undefined): "
  * never asked to change a stop's type. If that cancel fails the new job is cancelled
  * instead, so the items are never on two jobs. Only KQ/VT jobs: the client comes from
  * the waiting list, and a one-stop job carries no client of its own.
+ * `needDriver` (the PSC's button): refuse rather than make a trip with nobody on it.
  */
-export async function convertToDirect(jobId: number, env: Env): Promise<{ ok: true; jobId: number; client: string } | { ok: false; status: number; error: string }> {
+export async function convertToDirect(jobId: number, env: Env, needDriver = false): Promise<{ ok: true; jobId: number; client: string } | { ok: false; status: number; error: string }> {
   const e = (await loadPending()).find((x) => x.job_id === jobId);
   if (!e) return { ok: false, status: 404, error: "Job này không phải chuyến lấy KQ/VT đang chờ — không biết giao cho khách nào." };
   if (e.direct) return { ok: false, status: 409, error: "Job này đã là chuyến giao tận nơi." };
@@ -527,12 +586,18 @@ export async function convertToDirect(jobId: number, env: Env): Promise<{ ok: tr
   // Kept with its driver; a parked one gets the client's driver as a near booking does —
   // the engine never assigns a KQ/VT job, so a driverless one sat unassigned (34536576).
   let driver = job.delivery_driver_id && job.delivery_driver_id !== PROXY_DRIVER_ID ? job.delivery_driver_id : null;
+  let name = e.collector_name;
   if (!driver) {
     const [{ loadConfig }, { loadLeaveEntries }] = await Promise.all([import("./config"), import("./leave-config")]);
     const [config, leave] = await Promise.all([loadConfig().catch(() => null), loadLeaveEntries().catch(() => null)]);
     const route = PSC_ROUTES.find((r) => r.pickup === e.psc);
-    if (config && leave && route) driver = (await pickCollector(config, leave, e.client_id, route, env, true).catch(() => null))?.driverId ?? null;
+    if (config && leave && route) {
+      const who = await pickCollector(config, leave, e.client_id, route, env, true).catch(() => null);
+      driver = who?.driverId ?? null;
+      name = who?.name ?? undefined;
+    }
   }
+  if (needDriver && !driver) return { ok: false, status: 409, error: "Hiện chưa có tài xế đi giao — KQ/VT vẫn chờ như cũ. Cần gấp, liên hệ điều phối." };
   const res = await createCollectJob(e, "", driver ? { driverId: driver } : null, env, true);
   if (!res.jobId) return { ok: false, status: 502, error: `Cartrack không tạo được chuyến mới (${res.status}).` };
   if (!(await cancelJob(jobId, jobVnDate(job), env).catch(() => false))) {
@@ -541,7 +606,7 @@ export async function convertToDirect(jobId: number, env: Env): Promise<{ ok: tr
   }
   await savePending({
     ...e, job_id: res.jobId, direct: true, smart: undefined, checked_ms: undefined,
-    collector: res.driverId ?? undefined, collector_name: res.driverId ? e.collector_name : undefined,
+    collector: res.driverId ?? undefined, collector_name: res.driverId ? name : undefined,
   });
   await dropPending(jobId);
   return { ok: true, jobId: res.jobId, client: e.client_name };

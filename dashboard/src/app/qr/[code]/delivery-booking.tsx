@@ -50,7 +50,7 @@ interface Customer { customer_id: string; customer_name: string; address_line_1?
 const KINDS = [["KQ", "Kết quả"], ["VT", "Vật tư"], ["KV", "Kết quả + Vật tư"]] as const;
 interface Row { c: Customer; kind: (typeof KINDS)[number][0]; note: string; files: File[] }
 
-interface Booking { bid: string; ts: string; client: string; text: string; note: string; links?: string[]; status: string; tone: "wait" | "move" | "done" | "off"; job: number | null; cancellable: boolean }
+interface Booking { bid: string; ts: string; client: string; text: string; note: string; links?: string[]; status: string; tone: "wait" | "move" | "done" | "off"; job: number | null; cancellable: boolean; goable: boolean; /** YYYY-MM-DD, only when booked before today. */ day?: string }
 
 /** One booked photo, opening full size; a file that is not a picture (a PDF) shows as a link. */
 function Thumb({ url, n }: { url: string; n: number }) {
@@ -69,8 +69,10 @@ const TONE = { wait: "text-amber-700", move: "text-blue-700", done: "text-green-
 
 /** This PSC's KQ/VT bookings for `date`. Read when the page opens or the day changes,
  *  after a booking, and on the refresh button — no polling, like the rest of /qr. */
-function Booked({ list, loading, onRefresh, onCancel, cancelling, error }: {
-  list: Booking[]; loading: boolean; onRefresh: () => void; onCancel: (b: Booking) => void; cancelling: string; error: string;
+function Booked({ list, loading, onRefresh, onCancel, onGo, busy, error }: {
+  list: Booking[]; loading: boolean; onRefresh: () => void; onCancel: (b: Booking) => void; onGo: (b: Booking) => void;
+  /** The row being worked on, and by which button. */
+  busy: { bid: string; go: boolean } | null; error: string;
 }) {
   if (list.length === 0) return null;
   return (
@@ -85,7 +87,7 @@ function Booked({ list, loading, onRefresh, onCancel, cancelling, error }: {
       <ul className="divide-y divide-slate-100">
         {list.map((b) => (
           <li key={b.bid} className="py-2.5 flex gap-3">
-            <span className="w-10 shrink-0 text-xs tabular-nums text-slate-500 pt-0.5">{b.ts}</span>
+            <span className="w-10 shrink-0 text-xs tabular-nums text-slate-500 pt-0.5">{b.day ? `${b.day.slice(8)}/${b.day.slice(5, 7)}` : b.ts}</span>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-800 break-words">{b.client}</p>
               <p className="text-xs text-slate-600 break-words">{b.text}{b.note ? ` — ${b.note}` : ""}</p>
@@ -94,12 +96,20 @@ function Booked({ list, loading, onRefresh, onCancel, cancelling, error }: {
                 <div className="flex gap-1.5 mt-1.5 flex-wrap">{b.links.map((u, i) => <Thumb key={u} url={u} n={i + 1} />)}</div>
               )}
             </div>
-            {b.cancellable && (
-              <button onClick={() => onCancel(b)} disabled={!!cancelling}
-                className="self-center shrink-0 min-h-[40px] px-3 rounded-lg border border-red-200 text-sm font-semibold text-red-700 active:bg-red-50 disabled:opacity-50 inline-flex items-center gap-1">
-                {cancelling === b.bid && <Loader2 aria-hidden className="w-3.5 h-3.5 animate-spin" />}Huỷ
+            {(b.goable || b.cancellable) && <div className="self-center shrink-0 flex flex-col gap-1.5">
+            {b.goable && (
+              <button onClick={() => onGo(b)} disabled={!!busy}
+                className="min-h-[40px] px-3 rounded-lg border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-700 active:bg-blue-100 disabled:opacity-50 inline-flex items-center justify-center gap-1">
+                {busy?.bid === b.bid && busy.go && <Loader2 aria-hidden className="w-3.5 h-3.5 animate-spin" />}Giao ngay
               </button>
             )}
+            {b.cancellable && (
+              <button onClick={() => onCancel(b)} disabled={!!busy}
+                className="min-h-[40px] px-3 rounded-lg border border-red-200 text-sm font-semibold text-red-700 active:bg-red-50 disabled:opacity-50 inline-flex items-center justify-center gap-1">
+                {busy?.bid === b.bid && !busy.go && <Loader2 aria-hidden className="w-3.5 h-3.5 animate-spin" />}Huỷ
+              </button>
+            )}
+            </div>}
           </li>
         ))}
       </ul>
@@ -110,7 +120,8 @@ function Booked({ list, loading, onRefresh, onCancel, cancelling, error }: {
 /** `sales`: the /sales KQ/VT tab — the rep's own clients for this PSC (the route's
  *  sales mode), the form open from the start, and no PSC booking list.
  *  `admin`: the dashboard's "Giao KQ/VT" — every client this PSC may serve (the
- *  route's admin mode), the form open from the start, and the PSC's booking list. */
+ *  route's admin mode), the form open from the start, and the PSC's booking list, which
+ *  also keeps unfinished bookings from the 6 days before, marked with their date. */
 export function DeliveryBooking({ pickup, date, sales = false, admin = false }: { pickup: string; date: string; sales?: boolean; admin?: boolean }) {
   const mode = sales ? { sales: 1 } : admin ? { admin: 1 } : {};
   const modeQs = sales ? "&sales=1" : admin ? "&admin=1" : "";
@@ -120,26 +131,29 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
     if (sales) return;
     setBookedLoading(true);
     try {
-      const r = await fetch(`/api/psc-delivery?booked=${encodeURIComponent(pickup)}&date=${date}`);
+      const r = await fetch(`/api/psc-delivery?booked=${encodeURIComponent(pickup)}&date=${date}${admin ? "&older=1" : ""}`);
       const j = await r.json();
       if (r.ok) setBooked(j.bookings ?? []);
     } catch { /* offline: keep what is shown */ }
     finally { setBookedLoading(false); }
-  }, [pickup, date, sales]);
+  }, [pickup, date, sales, admin]);
   useEffect(() => { setBooked([]); void loadBooked(); }, [loadBooked]);
-  const [cancelling, setCancelling] = useState("");
+  const [busy, setBusy] = useState<{ bid: string; go: boolean } | null>(null);
   const [cancelError, setCancelError] = useState("");
-  const cancel = async (b: Booking) => {
-    if (!window.confirm(`Huỷ ${b.text} cho ${b.client}?`)) return;
-    setCancelling(b.bid); setCancelError("");
+  const act = async (b: Booking, go: boolean) => {
+    if (!window.confirm(go
+      ? `Giao ngay ${b.text} cho ${b.client}?\nMột tài xế sẽ đi riêng chuyến này, không chờ giao kèm chuyến lấy mẫu.`
+      : `Huỷ ${b.text} cho ${b.client}?`)) return;
+    const failed = go ? "Giao ngay thất bại" : "Huỷ thất bại";
+    setBusy({ bid: b.bid, go }); setCancelError("");
     try {
-      const r = await fetch(`/api/psc-delivery?booked=${encodeURIComponent(pickup)}&date=${date}&bid=${b.bid}`, { method: "DELETE" });
+      const r = await fetch(`/api/psc-delivery?booked=${encodeURIComponent(pickup)}&date=${b.day ?? date}&bid=${b.bid}`, { method: go ? "PATCH" : "DELETE" });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) setCancelError(j.error ?? "Huỷ thất bại, vui lòng thử lại.");
+      if (!r.ok) setCancelError(j.error ?? `${failed}, vui lòng thử lại.`);
     } catch {
-      setCancelError("Huỷ thất bại. Kiểm tra mạng rồi thử lại.");
+      setCancelError(go ? "Mất kết nối — xem lại trạng thái bên dưới trước khi bấm lại." : `${failed}. Kiểm tra mạng rồi thử lại.`);
     } finally {
-      setCancelling("");
+      setBusy(null);
       // Refused or not, the list is re-read: a refusal usually means the item moved on.
       void loadBooked();
     }
@@ -258,7 +272,7 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
     })();
   };
 
-  const list = <Booked list={booked} loading={bookedLoading} onRefresh={() => void loadBooked()} onCancel={cancel} cancelling={cancelling} error={cancelError} />;
+  const list = <Booked list={booked} loading={bookedLoading} onRefresh={() => void loadBooked()} onCancel={(b) => void act(b, false)} onGo={(b) => void act(b, true)} busy={busy} error={cancelError} />;
 
   if (!open) {
     return (<>

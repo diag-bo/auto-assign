@@ -5,7 +5,7 @@
  * in a smart ranking, and who collects for a smart client.
  */
 import assert from "node:assert/strict";
-import { bookedStatus, cancelBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, raisesWaitRow, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
+import { bookedStatus, cancelBlock, goBlock, chainFrom, deliverTodo, directVerdict, isNear, collectVerdict, handoverTarget, itemsText, legTodos, legVerdict, nearest, olderOpen, planDelivery, rankWithHolderFirst, rideFor, smartCollector, pickupDriverAt, KQVT_VIA, nearCollector, openJobs, servedPscs, waitingTooLong, raisesWaitRow, WAIT_ALERT_MS, type KqvtEntry } from "../src/lib/kqvt";
 import { collectPayload, photoNote, withPhotoLinks } from "../src/lib/kqvt";
 import { parseBooking } from "../src/lib/kqvt-request";
 import { returnRideable } from "../src/lib/return-trips";
@@ -347,5 +347,31 @@ assert.equal(await isNear({ lat: 10.775, lon: 106.673 }, null), false);
   assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img, img, img, img] }] }, false), "Tối đa 3 ảnh mỗi khách hàng.");
   assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [{ name: "x.exe", dataUrl: "data:application/x-msdownload;base64,AA" }] }] }, false), "Chỉ nhận ảnh hoặc PDF.");
   assert.equal(parseBooking({ deliveries: [] }, false), "Chọn ít nhất một khách hàng.");
+}
+// The dashboard's list keeps another day's unfinished bookings of THIS PSC, newest day
+// first; today's come from the day's own record, and 7+ days old has no record to cancel.
+{
+  const at = (bid: string, log: string | undefined, x: Partial<KqvtEntry> = {}) =>
+    tagged({ job_id: 5, items: [{ text: "📄 Kết quả", note: "nipt", links: ["u"], bid, log }], ...x });
+  const open = [
+    at("old", "PSC:2026-12-17"), at("yday", "PSC:2026-12-22", { job_id: 6, direct: true, collector: "A", collector_name: "An" }),
+    at("today", "PSC:2026-12-23"), at("gone", "PSC:2026-12-16"), at("else", "P2:2026-12-22"), at("nolog", undefined),
+    at("taken", "PSC:2026-12-21", { holder: "H", holder_name: "An" }),
+  ];
+  const list = olderOpen("PSC", "2026-12-23", open);
+  assert.deepEqual(list.map((b) => [b.bid, b.day, b.cancellable]), [["yday", "2026-12-22", true], ["taken", "2026-12-21", false], ["old", "2026-12-17", true]]);
+  assert.deepEqual([list[0].client, list[0].note, list[0].links, list[0].job], ["Khách X", "nipt", ["u"], 6]);
+  assert.match(list[0].status, /Giao trực tiếp — An, chưa lấy/);
+  // Across a month end.
+  assert.deepEqual(olderOpen("PSC", "2027-01-02", [at("b", "PSC:2026-12-31")]).map((b) => b.day), ["2026-12-31"]);
+}
+// "Giao ngay" on the PSC's list: only while the items wait at THAT PSC on a collect job.
+{
+  const e = tagged({ job_id: 5, smart: true });
+  assert.equal(goBlock(e, "PSC"), null);
+  assert.ok(goBlock(e, "P2"));                                   // collected at another PSC
+  assert.ok(goBlock({ ...e, job_id: -1 }, "PSC"));               // still riding return trips
+  assert.ok(goBlock({ ...e, holder: "H" }, "PSC"));              // a driver has them
+  assert.ok(goBlock({ ...e, direct: true }, "PSC"));             // already its own trip
 }
 console.log("kqvt: ok");

@@ -25,7 +25,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { BASE_URL, getHeaders, getCustomerById } from "@/lib/cartrack";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
-import { appendStopTodos, cancelBooking, collectTodo, createCollectJob, deliverTodo, isNear, kqvtDropoff, servedPscs, loadBooked, parkCollect, loadPending, logBooking, pickCollector, planDelivery, pscClients, pscName, savePending, waitingKey, type KqvtEntry, type KqvtItem } from "@/lib/kqvt";
+import { appendStopTodos, cancelBooking, collectTodo, goBooking, createCollectJob, deliverTodo, isNear, kqvtDropoff, servedPscs, loadBooked, parkCollect, loadPending, logBooking, pickCollector, planDelivery, pscClients, pscName, savePending, waitingKey, type KqvtEntry, type KqvtItem } from "@/lib/kqvt";
 import { loadConfig } from "@/lib/config";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { shortCode } from "@/lib/psc-dup";
@@ -144,6 +144,7 @@ export async function GET(req: NextRequest) {
     }
   }
   // ?booked=<PSC id>&date=YYYY-MM-DD → what that PSC booked that day, with where each is now.
+  // &older=1 (the dashboard) adds its unfinished bookings from the days before.
   const booked = req.nextUrl.searchParams.get("booked");
   if (booked) {
     const date = req.nextUrl.searchParams.get("date") ?? vnDate();
@@ -151,7 +152,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Yêu cầu không hợp lệ." }, { status: 400 });
     }
     try {
-      return NextResponse.json({ bookings: await loadBooked(booked, date) });
+      return NextResponse.json({ bookings: await loadBooked(booked, date, req.nextUrl.searchParams.get("older") === "1") });
     } catch (e) {
       return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 502 });
     }
@@ -362,6 +363,26 @@ export async function DELETE(req: NextRequest) {
     const r = await cancelBooking(psc, date, bid, "prod");
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
     await pushRunLog([{ ts: vnTimestamp(), level: "INFO", msg: `KQ/VT ${r.text} - PSC huỷ | ${shortCode(route.psc_pickup)} → ${r.client}` }]).catch(() => {});
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 502 });
+  }
+}
+
+/** PATCH ?booked=<PSC id>&date=&bid= — the PSC's "Giao ngay" on one waiting item. */
+export async function PATCH(req: NextRequest) {
+  const p = req.nextUrl.searchParams;
+  const psc = p.get("booked") ?? "";
+  const date = p.get("date") ?? "";
+  const bid = p.get("bid") ?? "";
+  const route = PSC_ROUTES.find((r) => r.pickup === psc);
+  if (!route || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[0-9a-f]{8}$/.test(bid)) {
+    return NextResponse.json({ error: "Yêu cầu không hợp lệ." }, { status: 400 });
+  }
+  try {
+    const r = await goBooking(psc, date, bid, "prod");
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+    await pushRunLog([{ ts: vnTimestamp(), level: "INFO", msg: `Job ${r.from} → Job ${r.jobId} - KQ/VT giao ngay tận nơi (bấm từ danh sách chi nhánh) | ${shortCode(route.psc_pickup)} → ${r.client}` }]).catch(() => {});
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: String(e).slice(0, 200) }, { status: 502 });
