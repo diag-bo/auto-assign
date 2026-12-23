@@ -868,7 +868,7 @@ export function PayTeamPanel() {
           </summary>
           <dl className="max-h-56 overflow-auto px-3 pb-3 grid gap-x-4 gap-y-1.5 text-xs text-slate-700 sm:grid-cols-[max-content_minmax(0,72ch)]">
             <dt className="font-semibold">Tiền giờ</dt>
-            <dd>{vnd.format(data.rates.per_hour)}đ/giờ theo Lịch ca: bắt đầu từ lúc chấm công vào (không có thì chuyến lấy mẫu đầu tiên), không sớm hơn giờ vào ca; kết thúc lúc chấm công ra hoặc chuyến cuối, lấy giờ trễ hơn, không quá hết ca trừ khi còn chuyến. Ngày lễ ×3.</dd>
+            <dd>{vnd.format(data.rates.per_hour)}đ/giờ theo Lịch ca: bắt đầu từ lúc chấm công vào (không có thì chuyến lấy mẫu đầu tiên), không sớm hơn giờ vào ca; kết thúc lúc chấm công ra hoặc chuyến cuối, lấy giờ trễ hơn, không quá hết ca trừ khi còn chuyến. Từ 24/11/2026, ngày lễ tính như ngày thường.</dd>
             <dt className="font-semibold">BO Runner</dt>
             <dd>35.000đ/giờ — Anh Tú 6h–15h thứ 2–7, Mộng Hoa cả ca. Khung BO ghi ở cột Ca của từng ngày.</dd>
             <dt className="font-semibold">Tiền km</dt>

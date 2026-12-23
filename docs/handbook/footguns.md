@@ -136,7 +136,8 @@ These are the things most likely to burn a future agent working on this codebase
     across a person's DC account: a PT window stretches to meet the DC shift
     (supervisor, 2026-10-16). A longer gap is a split shift and is not paid. When a PT shift continues the DC shift that way and
     the DC account was still driving past its end, the PT day starts at the DC
-    shift end (`continuedAt`) — nobody can tap in on the PT account mid-trip. Holidays ×3
+    shift end (`continuedAt`) — nobody can tap in on the PT account mid-trip. Holidays pay no extra
+    (×1, supervisor 2026-12-23, from 24/11/2026 on; 01–02/09 stay ×3), read
     from Supabase `pay_holidays` (`lib/holidays.ts`, 10-min in-process cache;
     passed in as `DayFacts.multiplier` — every reader gets it from
     `loadPayDayInputs().holidays`), edited on Lương → "Ngày lễ" (2026-12-08). Reconciled row by row against payroll's

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Lương → "Ngày lễ": the public holidays hours are multiplied on, and for each
- * one, every driver who worked it. PT lines are Lương PT's own hours (×3 already
+ * Lương → "Ngày lễ": the public holidays, and for each
+ * one, every driver who worked it. PT lines are Lương PT's own hours (any multiplier already
  * applied); FT lines are a record — first to last activity — to match against
  * the overtime filed in MISA. Each holiday can offer named shifts (half-hour
  * from–to) that drivers pick from when they sign up in Thu Nhập. Fetches only
@@ -105,7 +105,7 @@ export function HolidayPanel() {
         {!data && !error && <Loader2 className="size-4 text-slate-500 motion-safe:animate-spin" aria-label="Đang tải" />}
       </div>
       <p className="text-xs text-slate-600">
-        Giờ làm ngày lễ được nhân hệ số (mặc định ×3). PT: tính sẵn trong Lương PT. FT: giờ từ lúc vào ca hoặc chuyến đầu đến lúc ra ca hoặc chuyến cuối, để đối chiếu với Tăng ca trên MISA.
+        Giờ làm ngày lễ tính như ngày thường (×1). PT: tính sẵn trong Lương PT. FT: giờ từ lúc vào ca hoặc chuyến đầu đến lúc ra ca hoặc chuyến cuối, để đối chiếu với Tăng ca trên MISA.
       </p>
       {error && <p role="alert" className="text-sm text-red-800">Lỗi: {error}</p>}
 
@@ -163,7 +163,7 @@ export function HolidayPanel() {
       {picked && workers && (data?.signups?.length ?? 0) > 0 && (
         <section aria-label="Đăng ký làm ngày lễ" className="shrink-0 rounded-lg border border-slate-200 bg-white p-3">
           <h3 className="mb-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900"><Hand className="size-4 text-amber-700" aria-hidden /> Tài xế đăng ký làm</h3>
-          <p className="mb-2 text-xs text-slate-600">Duyệt = ghi giờ đăng ký vào Lịch ca ngày này (thay ca cũ của ngày), Lương PT tính ×{picking?.multiplier ?? 3}.</p>
+          <p className="mb-2 text-xs text-slate-600">Duyệt = ghi giờ đăng ký vào Lịch ca ngày này (thay ca cũ của ngày), Lương PT tính ×{picking?.multiplier ?? 1}.</p>
           <ul className="divide-y divide-slate-100 text-xs">
             {data!.signups!.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">

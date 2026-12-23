@@ -5,7 +5,7 @@
  *                       does not hold yet (one click adds them)
  *   GET ?date=YYYY-MM-DD  the list plus that day's record: every driver who worked
  *                       it, FT and PT, with Lịch ca, taps, first/last trip and hours
- *   POST {date, name, multiplier?}   add or rename a holiday (×3 by default)
+ *   POST {date, name, multiplier?}   add or rename a holiday (×1 by default: no holiday extra, supervisor 2026-12-23)
  *   PUT {date, shifts}  the shifts the holiday offers drivers ([{name, start, end}],
  *                       usually one per site, half-hour times; [] = drivers type
  *                       their own hours)
@@ -13,7 +13,7 @@
  *   PATCH {id, action: "approve"|"reject", note?}   decide a driver's sign-up
  *                       (Thu Nhập → "Đăng ký làm ngày lễ"). Approving writes its
  *                       hours into Lịch ca as that day's shift (writeShiftDay), so
- *                       Lương PT pays it ×3 like any rostered holiday shift.
+ *                       Lương PT pays it like any rostered shift.
  *
  * PT hours are Lương PT's own (paidDay, multiplier included), so this page and
  * the payslip can never disagree. FT pay is MISA's: an FT line is a RECORD — the
@@ -164,7 +164,7 @@ export async function POST(req: NextRequest) {
   const b = (await req.json().catch(() => null)) as { date?: unknown; name?: unknown; multiplier?: unknown } | null;
   const date = typeof b?.date === "string" && DATE.test(b.date) ? b.date : null;
   const name = typeof b?.name === "string" ? b.name.trim().slice(0, 80) : "";
-  const multiplier = b?.multiplier === undefined ? 3 : Number(b.multiplier);
+  const multiplier = b?.multiplier === undefined ? 1 : Number(b.multiplier);
   if (!date || !(multiplier >= 1 && multiplier <= 5)) {
     return NextResponse.json({ error: "Cần ngày và hệ số (1–5) hợp lệ" }, { status: 400 });
   }
