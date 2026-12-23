@@ -94,6 +94,12 @@ These are the things most likely to burn a future agent working on this codebase
     rescheduled, therefore a clean candidate, and genuinely an instruction.
     `scripts/note-whitelist.test.mts` pins all of the above offline.
 
+    **"Giao ngay" asks first when a note names a time** (`lib/note-time.ts`): "18h45",
+    "5 giờ", "sáng mai". Job 34579644 (2026-12-23) asked for 18h45-19h and was sent out at
+    09:39. It is a warning in the review panel only: the gate and the safe list do not use
+    it. "24h" is left out on purpose, being a kind of urine sample.
+    `scripts/note-time.test.mts`.
+
     **The list grows itself, but never promotes itself.** Every "Giao ngay" credits
     each of that job's sentences one CONSECUTIVE approval; every "Hẹn giờ" zeroes the
     run and records a reschedule ("Chọn tài xế" counts for neither — naming a driver by

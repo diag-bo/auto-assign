@@ -11,6 +11,7 @@ import type { ConfigDriver } from "@/lib/types";
 import { DriverName } from "./driver-name";
 import { driverDisplayName } from "@/lib/display-names";
 import { OpenInAdminButton } from "./job-admin-panel";
+import { timesInNote } from "@/lib/note-time";
 
 export interface HeldJob {
   job_id: number;
@@ -95,6 +96,8 @@ export function NoteReviewPanel({
   // exclusive with the scheduler above: "hẹn giờ" and "chọn tài xế" are two
   // different answers to the same job, so only one form is ever on screen.
   const [pickId, setPickId] = useState<number | null>(null);
+  // Which row is asking "the note has a time, send now anyway?". Exclusive like the two above.
+  const [timeWarnId, setTimeWarnId] = useState<number | null>(null);
   // Move focus to the revealed time input when a scheduler opens, so keyboard
   // and screen-reader users land on the next action instead of nowhere.
   const openTimeRef = useRef<HTMLSelectElement | null>(null);
@@ -191,7 +194,11 @@ export function NoteReviewPanel({
   };
 
   const bulkAssignNow = async () => {
-    if (!window.confirm(`Duyệt giao ${selectedCount} việc dù có ghi chú?\nHệ thống sẽ tự giao ở chu kỳ kế tiếp.`)) return;
+    const timed = held.filter((j) => selected.has(j.job_id) && timesInNote(j.note).length > 0);
+    const warning = timed.length
+      ? `\n\n⚠ ${timed.length} việc có giờ trong ghi chú, cân nhắc Hẹn giờ:\n${timed.map((j) => `• Job ${j.job_id}: ${timesInNote(j.note).join(", ")}`).join("\n")}`
+      : "";
+    if (!window.confirm(`Duyệt giao ${selectedCount} việc dù có ghi chú?\nHệ thống sẽ tự giao ở chu kỳ kế tiếp.${warning}`)) return;
     await runBulk((id) => ({ jobId: id }), "Đã duyệt");
   };
 
@@ -244,8 +251,33 @@ export function NoteReviewPanel({
       }
     };
 
+    const noteTimes = timesInNote(job.note);
+    const isWarning = timeWarnId === job.job_id;
+
+    const openScheduler = () => {
+      // Start on the default slot unless a still-valid pick is kept from an
+      // earlier open of this row.
+      const kept = schedules[job.job_id];
+      if (!kept?.timeLabel || isTimePast(kept.dayOffset, kept.timeLabel)) {
+        patchSched(job.job_id, defaultSchedule());
+      }
+      setPickId(null);
+      setTimeWarnId(null);
+      setOpenId(job.job_id);
+    };
+
     const assignAnyway = async () => {
-      if (!window.confirm(`Duyệt giao Job ${job.job_id} dù có ghi chú?\nHệ thống sẽ tự giao ở chu kỳ kế tiếp.\n\n"${job.note}"`)) return;
+      // A note with a time gets its own question on the card, not the popup every
+      // note gets, which is clicked through by habit.
+      if (noteTimes.length > 0) {
+        if (!isWarning) {
+          setOpenId(null);
+          setPickId(null);
+          setTimeWarnId(job.job_id);
+          return;
+        }
+        setTimeWarnId(null);
+      } else if (!window.confirm(`Duyệt giao Job ${job.job_id} dù có ghi chú?\nHệ thống sẽ tự giao ở chu kỳ kế tiếp.\n\n"${job.note}"`)) return;
       setBusyId(job.job_id);
       try {
         const res = await fetch(`/api/assign/held?env=${env}`, {
@@ -336,7 +368,26 @@ export function NoteReviewPanel({
         {/* Three explicit choices; the scheduler and the driver picker are
             revealed only on demand, so "now vs later vs this driver" is never a
             hidden button-disabled mode. */}
-        {!isOpen && !isPicking ? (
+        {isWarning ? (
+          <div role="alert" className="space-y-2 rounded-md border border-amber-400 bg-amber-100 px-2 py-2">
+            <p className="flex items-start gap-1.5 text-xs font-semibold text-amber-950">
+              <AlertTriangle className="mt-px size-3.5 shrink-0" strokeWidth={2} />
+              Ghi chú có giờ: {noteTimes.join(", ")}. Vẫn giao ngay?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" className="bg-indigo-600 text-xs hover:bg-indigo-700" disabled={isBusy} onClick={openScheduler}>
+                <Clock className="size-3.5" strokeWidth={2} />
+                Hẹn giờ
+              </Button>
+              <Button size="sm" variant="outline" className="text-xs" disabled={isBusy} onClick={assignAnyway}>
+                Vẫn giao ngay
+              </Button>
+              <Button size="sm" variant="outline" className="text-xs" disabled={isBusy} onClick={() => setTimeWarnId(null)}>
+                Hủy
+              </Button>
+            </div>
+          </div>
+        ) : !isOpen && !isPicking ? (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <Button size="sm" variant="outline" className="text-xs" disabled={isBusy} onClick={assignAnyway}>
               {isBusy ? "Đang xử lý…" : "Giao ngay"}
@@ -346,16 +397,7 @@ export function NoteReviewPanel({
               variant="outline"
               className="text-xs"
               disabled={isBusy}
-              onClick={() => {
-                // Start on the default slot unless a still-valid pick is kept
-                // from an earlier open of this row.
-                const kept = schedules[job.job_id];
-                if (!kept?.timeLabel || isTimePast(kept.dayOffset, kept.timeLabel)) {
-                  patchSched(job.job_id, defaultSchedule());
-                }
-                setPickId(null);
-                setOpenId(job.job_id);
-              }}
+              onClick={openScheduler}
             >
               <Clock className="size-3.5" strokeWidth={2} />
               Hẹn giờ
@@ -369,6 +411,7 @@ export function NoteReviewPanel({
               disabled={isBusy}
               onClick={() => {
                 setOpenId(null);
+                setTimeWarnId(null);
                 setPickId(job.job_id);
               }}
             >
