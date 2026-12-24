@@ -26,6 +26,14 @@ assert.equal(sub.kind, "sub");
 assert.equal(sub.kind === "sub" && sub.driverId, LONG);
 assert.equal(sub.kind === "sub" && sub.subName, long.name);
 
+// "Thay ca" naming the driver as their own substitute → they keep the trip (job 34580838, 24/12/2026).
+const self = { id: TU, name: "P - P - PT101705 Lê Ngọc Anh Tú", from: null, to: null };
+assert.deepEqual(scheduleAssignee(TU, [leave({ loai_nghi: "Thay ca", subs: [self] })]), { kind: "driver", driverId: TU });
+// Themself only outside this hour → not covering now; the config decides.
+assert.equal(scheduleAssignee(TU, [leave({ loai_nghi: "Thay ca", subs: [{ ...self, from: "00:00", to: "00:01" }] })]).kind, "config");
+// Themself AND someone else at once → not guessed.
+assert.equal(scheduleAssignee(TU, [leave({ loai_nghi: "Thay ca", subs: [self, long] })]).kind, "config");
+
 // Duplicate rows (one blank, one with the sub) → the covered one wins, as the engine's fixed path.
 assert.equal(scheduleAssignee(TU, [leave({}), leave({ subs: [long] })]).kind, "sub");
 

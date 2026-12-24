@@ -1524,7 +1524,10 @@ async function loadDuePreassignments(
  * work", and a fixed trip is that driver's work. Before 2026-12-19 an absent
  * pre-assigned driver dropped the job to the CONFIG, whose rule for the hour can
  * name someone else entirely — Victoria Q2's 19:30 trip (Tú, off 15:00–21:30, sub
- * Thành Long) went to Khải, the config's 16:40–20:00 driver. Anything else (no
+ * Thành Long) went to Khải, the config's 16:40–20:00 driver. The substitute is the
+ * driver THEMSELF (a "Thay ca" row: covering a colleague and still doing their own
+ * work) → that driver; read as "no substitute", it sent Tú's 16:30 trip to the
+ * config's Phi and D019 (job 34580838, 2026-12-24). Anything else (no
  * sub, 2+ subs, the 3PL marker) → `config`: the normal mapping / substitute path
  * decides, as before. Pure, so scripts/schedule-preassign-sub.test.mts pins it.
  */
@@ -1539,7 +1542,8 @@ export function scheduleAssignee(
   if (!lc.onLeave) return { kind: "driver", driverId };
   const reason = lc.reason ?? "leave";
   const sub = resolveSubstitute(lc.entry!);
-  if (sub.status === "ok" && isValidDriverId(sub.subId) && sub.subId !== driverId) {
+  if (sub.status === "ok" && sub.subId === driverId) return { kind: "driver", driverId };
+  if (sub.status === "ok" && isValidDriverId(sub.subId)) {
     const subName = lc.entry!.subs.find((s) => s.id === sub.subId)?.name ?? "";
     return { kind: "sub", driverId: sub.subId, subName, reason };
   }
