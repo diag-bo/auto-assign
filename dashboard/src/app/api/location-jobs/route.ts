@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
     const branchToday = wholeBranch && code !== LAB_CUSTOMER_ID && date === vnDate();
     const etaP = branchToday ? etaInto(code) : Promise.resolve({});
     // Routes from this branch whose every on-duty driver is on leave (published by the
-    // engine each cycle): the page swaps in "book and send by Grab".
+    // engine each cycle): after booking, the page asks "send by Grab?".
     const noDriverP = branchToday
       ? readNoDriverRoutes(env).then((ks) => ks.filter((k) => k.startsWith(`${code}|`)))
       : Promise.resolve([] as string[]);

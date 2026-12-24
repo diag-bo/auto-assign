@@ -833,15 +833,16 @@ function PscDoneRow({ job: j, code, notes, onOpen }: { job: Job; code: string; n
   );
 }
 
-/** In place of "Chỉ định GNM" when every driver rostered for the route is on leave. (The
- *  D001 receivers sit once at the top of a lab-bound branch's page.) */
-function NoDriverBlock({ onGrab }: { onGrab: () => void }) {
+/** A waiting trip whose rostered drivers are all on leave: Grab first, a driver still
+ *  possible. (The D001 receivers sit once at the top of a lab-bound branch's page.) */
+function NoDriverBlock({ onGrab, onPick }: { onGrab: () => void; onPick: () => void }) {
   return (
     <div className="mt-3 pt-3 border-t border-slate-100 space-y-3">
       <p className="text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này.</p>
       <button onClick={onGrab} className={PICK_CTA}>
         <Bike aria-hidden className="w-4 h-4" />Gửi mẫu qua Grab
       </button>
+      <button onClick={onPick} className="w-full min-h-11 rounded-xl border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-700">Chỉ định GNM</button>
     </div>
   );
 }
@@ -1058,7 +1059,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
       {/* Outside the card's open-button: a button inside a button is invalid, and the
           driver action must not also open the trip sheet. */}
       {state === 0 && changeDriverEligible && noDriver && !kqvt ? (
-        <NoDriverBlock onGrab={() => onSendVia3pl(target)} />
+        <NoDriverBlock onGrab={() => onSendVia3pl(target)} onPick={() => onChangeDriver(change)} />
       ) : state === 0 && changeDriverEligible ? (
         <div className="mt-3 pt-3 border-t border-slate-100">
           <button onClick={() => onChangeDriver(change)} className={PICK_CTA}>Chỉ định GNM</button>
@@ -1162,7 +1163,7 @@ function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendV
           {req.driver_last && <LastStop last={req.driver_last} />}
         </>
       ) : noDriver ? (
-        <NoDriverBlock onGrab={() => onSendVia3pl(target)} />
+        <NoDriverBlock onGrab={() => onSendVia3pl(target)} onPick={() => onChangeDriver(change)} />
       ) : (
         <div className="mt-3 pt-3 border-t border-slate-100">
           <button onClick={() => onChangeDriver(change)} className={PICK_CTA}>Chỉ định GNM</button>
@@ -1205,8 +1206,8 @@ export default function QrPage() {
   // Every branch sees every trip touching it (the D001 view, since 2026-10-18). Only the
   // lab gets the driver chips and the wide PC layout; a branch's list is short.
   // Routes ("pickup|dropoff") whose every on-duty driver is on leave right now, as the
-  // engine last published them (it rides the list reply): "Đề Nghị Giao Mẫu" becomes "book
-  // and send by Grab", and a waiting card offers Grab instead of "Chỉ định GNM".
+  // engine last published them (it rides the list reply): booking still works, then asks
+  // "send by Grab?" (grabAsk), and a waiting card offers Grab first.
   const [noDriverRoutes, setNoDriverRoutes] = useState<Set<string>>(new Set());
   const isLab = (route?.psc_pickup ?? "").replace(/^BRA\s*-\s*/i, "") === "D001";
   // Narrow the list to one driver. A filter over trips already loaded — no request of its own.
@@ -1254,7 +1255,8 @@ export default function QrPage() {
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelError, setCancelError] = useState("");
 
-  // job_id 0 = "book and send by Grab": the trip is booked on confirm, then handed over.
+  // The trip just booked while every rostered driver is off: Grab, a driver, or wait.
+  const [grabAsk, setGrabAsk] = useState<ChangeTarget | null>(null);
   const [via3plTarget, setVia3plTarget] = useState<{ job_id: number; reference: string } | null>(null);
   const [via3plLoading, setVia3plLoading] = useState(false);
   const [via3plError, setVia3plError] = useState("");
@@ -1445,31 +1447,25 @@ export default function QrPage() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, []);
 
-  /** One booking request for this branch's route — shared by "Đề Nghị Giao Mẫu" and
-   *  "book and send by Grab". */
-  const postBooking = async () => {
-    const res = await fetch(`/api/psc-assign`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        psc_pickup: route!.psc_pickup,
-        dropoff_location: route!.dropoff_location,
-        pickup: route!.pickup,
-        dropoff: route!.dropoff,
-        ref_number: route!.ref_number,
-        via_pickup: route!.via_pickup,
-        via_pickup_name: route!.via_pickup_name,
-      }),
-    });
-    return { res, data: await res.json().catch(() => ({})) };
-  };
-
   const handleAssign = async () => {
     if (!route) return;
     setAssignStatus("loading");
     setAssignError("");
     try {
-      const { res, data } = await postBooking();
+      const res = await fetch(`/api/psc-assign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          psc_pickup: route.psc_pickup,
+          dropoff_location: route.dropoff_location,
+          pickup: route.pickup,
+          dropoff: route.dropoff,
+          ref_number: route.ref_number,
+          via_pickup: route.via_pickup,
+          via_pickup_name: route.via_pickup_name,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         setAssignStatus("success");
         if (data.job_id) {
@@ -1479,6 +1475,10 @@ export default function QrPage() {
             { job_id: Number(data.job_id), reference: data.reference, created_ts: nowHm(), date: todayVN(), driver_name: data.driver_name ?? undefined, driver_last: data.driver_last ?? null },
             ...pending,
           ]);
+        }
+        // Booked, but nobody rostered can come: ask, never hand over by itself.
+        if (data.job_id && !data.driver_name && noDriverFor(route.pickup, route.dropoff)) {
+          setGrabAsk({ job_id: Number(data.job_id), reference: data.reference ?? "", pickup: route.pickup, dropoff: route.dropoff, at: nowHm(), current: null });
         }
         if (data.job_id) showToast("Đã gửi yêu cầu lấy mẫu", true);
         else { showToast("Đã gửi yêu cầu. Vui lòng kiểm tra danh sách chuyến.", true); loadJobs(); }
@@ -1612,7 +1612,7 @@ export default function QrPage() {
 
   const handleSendVia3pl = async () => {
     if (!via3plTarget) return;
-    let jobId = via3plTarget.job_id;
+    const jobId = via3plTarget.job_id;
     const batchIds = batchInput.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
     if (batchIds.length === 0) {
       setVia3plError("Vui lòng nhập ít nhất một mã Batch.");
@@ -1626,20 +1626,6 @@ export default function QrPage() {
     setVia3plLoading(true);
     setVia3plError("");
     try {
-      // "Book and send by Grab": book first. A trip already waiting on this route is the
-      // one that goes by Grab — never a second trip for the same samples.
-      if (!jobId) {
-        const { res: b, data: bd } = await postBooking();
-        jobId = Number(bd.job_id) || 0;
-        if (!jobId) { setVia3plError(bd.error ?? bd.message ?? "Không tạo được chuyến. Vui lòng thử lại."); return; }
-        const reference = bd.reference ?? bd.reference_number ?? "";
-        if (!jobs.some((j) => j.job_id === jobId) && !pending.some((x) => Number(x.job_id) === jobId)) {
-          const hhmm = /(\d{2}:\d{2})/.exec(reference)?.[1];
-          persistPending([{ job_id: jobId, reference, created_ts: b.ok ? nowHm() : hhmm ?? nowHm(), date: todayVN() }, ...pending]);
-        }
-        // From here a retry only hands over; it must not book again.
-        setVia3plTarget({ job_id: jobId, reference });
-      }
       const res = await fetch(`/api/psc-assign`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -1647,8 +1633,7 @@ export default function QrPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setVia3plError(via3plTarget.job_id ? (data.error ?? "Gửi thất bại")
-          : `Đã tạo chuyến nhưng chưa gửi được qua Grab: ${data.error ?? "lỗi"}. Bấm Xác nhận gửi để thử lại.`);
+        setVia3plError(data.error ?? "Gửi thất bại");
         return;
       }
       const handedId = jobId;
@@ -1777,18 +1762,11 @@ export default function QrPage() {
             </div>
           </div>
         )}
-        {!route.no_request && !batchTrips && isToday && noDriverFor(route.pickup, route.dropoff) && (
-          // Every on-duty driver for this route is on leave: book and hand to Grab in one go.
+        {!route.no_request && !batchTrips && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
-            <p className="mb-2.5 text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này.</p>
-            <button onClick={() => openVia3pl({ job_id: 0, reference: `${shortRoute(route.psc_pickup)}→${shortRoute(route.dropoff_location)}` })}
-              className={`w-full rounded-2xl py-4 text-white text-lg font-extrabold flex items-center justify-center gap-2.5 active:scale-[.97] transition ${GRAB_BG}`}>
-              <Bike aria-hidden className="w-5 h-5" />Đề nghị giao mẫu qua Grab
-            </button>
-          </div>
-        )}
-        {!route.no_request && !batchTrips && !(isToday && noDriverFor(route.pickup, route.dropoff)) && (
-          <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
+            {isToday && noDriverFor(route.pickup, route.dropoff) && (
+              <p className="mb-2.5 text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này. Vẫn đặt chuyến được, sau đó chọn gửi Grab hoặc chỉ định GNM.</p>
+            )}
             <button
               onClick={handleAssign}
               disabled={assignStatus === "loading" || assignStatus === "success"}
@@ -2060,12 +2038,34 @@ export default function QrPage() {
         </div>
       )}
 
+      {grabAsk && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4" onClick={() => setGrabAsk(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="grab-ask-title" className="w-full max-w-sm bg-white rounded-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="space-y-1">
+              <p id="grab-ask-title" className="text-base font-bold text-slate-800">Đã đặt chuyến. Gửi mẫu qua Grab?</p>
+              <p className="text-xs text-slate-500 font-semibold break-all">{grabAsk.reference}</p>
+              <p className="text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này.</p>
+            </div>
+            <div className="space-y-2">
+              <button onClick={() => { setGrabAsk(null); openVia3pl({ job_id: grabAsk.job_id, reference: grabAsk.reference }); }}
+                className={`w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 ${GRAB_BG}`}>
+                <Bike aria-hidden className="w-4 h-4" />Gửi qua Grab
+              </button>
+              <button onClick={() => { setGrabAsk(null); openChangeDriver(grabAsk); }}
+                className="w-full py-3 rounded-xl text-sm font-bold border border-blue-200 bg-blue-50 text-blue-700">Chỉ định GNM</button>
+              <button onClick={() => setGrabAsk(null)}
+                className="w-full py-3 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600">Để sau, chờ điều phối</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {via3plTarget && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4"
           onClick={() => { if (!via3plLoading) { setVia3plTarget(null); setVia3plError(""); setBatchInput(""); } }}>
           <div role="dialog" aria-modal="true" className="w-full max-w-sm bg-white rounded-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="space-y-1">
-              <p className="text-base font-bold text-slate-800">{via3plTarget.job_id ? "Gửi mẫu qua Grab?" : "Đề nghị giao mẫu qua Grab?"}</p>
+              <p className="text-base font-bold text-slate-800">Gửi mẫu qua Grab?</p>
               <p className="text-xs text-slate-500 font-semibold break-all">{via3plTarget.reference}</p>
             </div>
             {/→D001(_|$)/.test(via3plTarget.reference) && <D001Receivers />}

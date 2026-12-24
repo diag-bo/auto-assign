@@ -7,8 +7,8 @@ import { sharedRedis } from "./redis";
 
 /**
  * PSC routes ("pickup|dropoff") whose every driver on duty right now is on leave with no
- * substitute. The /qr page then offers "book and send by Grab" in place of "Đề Nghị Giao
- * Mẫu", and Grab in place of "Chỉ định GNM" on a waiting card.
+ * substitute. The /qr page still books as usual, then asks "send by Grab?", and puts Grab
+ * ahead of "Chỉ định GNM" on a waiting card. Nothing goes to Grab without that answer.
  *
  * Published by the engine each cycle, from the config and leave it has ALREADY loaded,
  * so the page learns it from one small Redis read instead of a config + leave + fleet
@@ -36,7 +36,7 @@ export async function publishNoDriverRoutes(config: Config, leave: LeaveEntry[],
   }
 }
 
-/** Empty on any failure: the page falls back to its normal buttons, never to Grab-only. */
+/** Empty on any failure: the page falls back to its normal buttons, without the Grab question. */
 export async function readNoDriverRoutes(env: Env): Promise<string[]> {
   try {
     const v = await sharedRedis()?.get<string[]>(key(env));
