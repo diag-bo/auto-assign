@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { runArmedCycle } from "@/lib/run-cycle";
+import { moreBatchLooks } from "@/lib/batch-trip-engine";
 import {
   getArmState,
   acquireCycleLock,
@@ -22,8 +23,10 @@ import { PRIMARY_HOST } from "@/lib/self-url";
 import { maybeClientBotGuides } from "@/lib/client-bot-actions";
 import { maybeAlertFailedDeliveries } from "@/lib/labcenter-failed";
 
-// The cycle (Cartrack + Goong calls) can take a while; give it headroom.
-export const maxDuration = 60;
+// The cycle (Cartrack + Goong calls) can take a while, and the last batch look starts 120 s in
+// and may run one more cycle. Must stay under LOCK_SEC, and that under the 180 s between pings.
+export const maxDuration = 170;
+const LOCK_SEC = 175;
 
 /** Reject unless the caller presents the shared secret. If CRON_SECRET is unset,
  *  the endpoint stays open (same exposure as /api/assign today). */
@@ -109,24 +112,34 @@ export async function GET(req: NextRequest) {
 
   // 2) One cycle at a time — skip if a previous ping (or the arm-time first run)
   //    is still running.
-  const gotLock = await acquireCycleLock();
+  const gotLock = await acquireCycleLock(LOCK_SEC);
   if (!gotLock) {
     after(archive);
     return NextResponse.json({ ran: false, skipped: "locked" });
   }
 
   // Respond immediately so cron-job.org (30s max) doesn't time out.
-  // The cycle continues in after() for up to maxDuration (60s).
+  // The cycle continues in after() for up to maxDuration.
   after(async () => {
     // Start both immediately. The archive's Supabase writes cannot delay the
     // assignment cycle, and both paths share the pre-rollover timeline promise.
     const archiveWork = archive();
+    const startedAt = Date.now();
     try {
       await runArmedCycle(arm, reads);
     } catch (e) {
       console.error("[cron] runArmedCycle failed:", e);
     } finally {
       await releaseCycleLock().catch(() => {});
+    }
+    // Same ping, not a second schedule: keep looking at the Labcenter batches until ~2 min in.
+    if (arm.env === "prod") {
+      await moreBatchLooks({
+        startedAt,
+        claim: async () => !!(await getArmState()) && (await acquireCycleLock(LOCK_SEC)),
+        release: () => releaseCycleLock().catch(() => {}),
+        runCycle: () => runArmedCycle(arm),
+      }).catch((e) => console.error("[cron] batch looks failed:", e));
     }
     await archiveWork;
   });

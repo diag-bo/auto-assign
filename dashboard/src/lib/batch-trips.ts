@@ -218,11 +218,18 @@ const isPickupDone = (j: Job) => {
   return !!p && (p.stop_status_id === 4 || p.stop_status_id === 5 || !!p.activity_completed_ts);
 };
 
+const ownTrips = (route: RouteRef, jobs: Job[]) => jobs.filter((j) => j.job_status_id !== 3 && j.job_status_id !== 7
+  && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup)
+  && j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
+
+/** A trip of this route still waiting for its pickup: while it is there, nothing books. */
+export function openTripOf(route: RouteRef, jobs: Job[]): Job | undefined {
+  return ownTrips(route, jobs).find((j) => !isPickupDone(j));
+}
+
 /** Does this route need a trip now? See lib/batch-trip-engine.ts for the rule. */
 export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs: Job[]): BatchTripDecision {
-  const own = jobs.filter((j) => j.job_status_id !== 3 && j.job_status_id !== 7
-    && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup)
-    && j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
+  const own = ownTrips(route, jobs);
   const done = own.filter(isPickupDone);
   const carried = new Set(done.flatMap((j) => j.item_tracking_numbers ?? []));
   const lastPickup = Math.max(0, ...done.map((j) => tsMs(j.stops.find((s) => s.stop_type_id === 1)?.activity_completed_ts) ?? 0));
@@ -235,7 +242,7 @@ export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs:
     .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.transferred_at) ?? tsMs(b.created_at) ?? 0) > lastPickup)
     .map((b) => b.batch_code!);
   if (!pending.length) return { book: false, pending, reason: "none" };
-  const open = own.find((j) => !isPickupDone(j));
+  const open = openTripOf(route, own);
   if (open) return { book: false, pending, reason: "open", open_job: open.job_id };
   return { book: true, pending };
 }

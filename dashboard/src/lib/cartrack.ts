@@ -1888,7 +1888,13 @@ export async function getUnassignedJobsFast(dateVn: string, env: Env = "prod"): 
   const pool = ln.result.jobs;
   const ids = pool.filter((j) => j.jobStatusId === 2 && j.jobId).map((j) => j.jobId as number);
   if (ids.length === 0) return { jobs: [], pool };
+  const jobs = await getUnassignedJobsByIds(ids, env);
+  return jobs && { jobs, pool };
+}
 
+/** The same job shape by id, without the list: for a trip created seconds ago, which the
+ *  list may not show yet. Null when Cartrack did not answer for every id. */
+export async function getUnassignedJobsByIds(ids: number[], env: Env = "prod"): Promise<Job[] | null> {
   const det = await jsonRpc<{ jobs?: Record<string, unknown>[] }>(
     "delivery_get_job_details",
     { data: { jobIds: ids } },
@@ -1922,7 +1928,7 @@ export async function getUnassignedJobsFast(dateVn: string, env: Env = "prod"): 
       stops: rawStops.map((s) => stopToRestShape(s as Record<string, unknown>)),
     } as unknown as Job);
   }
-  return { jobs: out, pool };
+  return out;
 }
 
 export async function getJobsByStatusAndDate(

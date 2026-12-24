@@ -393,6 +393,8 @@ export async function POST(req: NextRequest) {
       reference: refLabel,
       job_id: newJobId,
       driver_last: last,
+      // For the engine's own bookings: a trip with no driver goes straight to the assign loop.
+      driver_id: assignTo?.driverId ?? null,
       // The branch's card reads this directly. Their screen shows a trip made seconds
       // ago from their own device, which the published day will not carry for minutes,
       // so the response is the only place this name can come from in time.

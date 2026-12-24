@@ -1,8 +1,8 @@
 import type { Config, Driver, FailedJob, Job, LogEntry, LogLevel, Mapping, PickupWarning, Stop, TimelineRoute, TimelineStop } from "./types";
-import { getDrivers, getActiveDriversFast, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
+import { getDrivers, getActiveDriversFast, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getUnassignedJobsByIds, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
 import { publishSnapshot } from "./day-snapshot";
 import { maybeCheckBatchArrivals } from "./batch-arrival";
-import { maybeBookBatchTrips } from "./batch-trip-engine";
+import { maybeBookBatchTrips, takeUndrivenTrips } from "./batch-trip-engine";
 import { getDueTomorrowJobs } from "./scheduled-dispatch";
 import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL, loadSchedulePreassignments, scheduleReferenceBase } from "./schedule-job";
@@ -2739,6 +2739,15 @@ export async function autoAssignCycle(
           s2Jobs = freshS2.filter((j) => !j.delivery_driver_id);
           cycleStartS2 = s2Jobs;
         }
+      }
+      // A batch trip booked without a driver joins THIS cycle's loop, by id: the list may
+      // not show it yet. After the release above, whose re-fetch replaces s2Jobs. Not
+      // through onlyJobIds — that would skip the note and window gates.
+      const undriven = !onlyJobIds && env === "prod" ? takeUndrivenTrips().filter((id) => !s2Jobs.some((j) => j.job_id === id)) : [];
+      if (undriven.length) {
+        const fresh = await getUnassignedJobsByIds(undriven, env).catch(() => null);
+        if (fresh) s2Jobs.push(...fresh.filter((j) => (j.job_status_id ?? 2) === 2 && !j.delivery_driver_id));
+        else log(`Batch trip ${undriven.join(", ")} could not be read back, assigning next cycle`, "WARN");
       }
       done = true;
     } else {
