@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ComponentProps } from "react";
 import { toast } from "sonner";
-import { CheckCircle2, ClipboardList, Clock, MapPin, Truck } from "lucide-react";
+import { CheckCircle2, ClipboardList, Clock, ExternalLink, MapPin, Truck } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
@@ -87,11 +87,31 @@ export function gmapsRoute(routeGps: string | undefined): string | null {
 }
 
 const cartrackJob = (jobId: number) => `https://fleetweb-vn.cartrack.com/delivery/map?job=${jobId}&view=grid`;
+const labcenterBatch = (code: string) => `https://labcenter.vn/receptionist-nurse-phlebotomist/batch-management/detail?id=${code}`;
 const SAPOCHE_DELIVERY_URL = "https://labcenter.vn/delivery-admin/admin-delivery-management";
 
 
 function metaFor(reason: FailedReason) {
   return REASON_META[reason] ?? { label: reason, tone: "red" as const, order: 99 };
+}
+
+function BatchResolveButton({ batch, onResolve }: { batch: StuckBatch; onResolve: (batch: StuckBatch) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try { await onResolve(batch); } finally { setBusy(false); }
+      }}
+      aria-label={`Đánh dấu batch ${batch.code} đã xử lý`}
+      title="Ẩn batch này khỏi Cần xử lý. Không thay đổi trạng thái trên Labcenter."
+      className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-60"
+    >
+      {busy ? "Đang lưu…" : "Đã xử lý"}
+    </button>
+  );
 }
 
 /** Late duration: under 60 min as +N', otherwise +Xh / +Xh YY'. */
@@ -535,6 +555,7 @@ export function FailedJobsPanel({
   warnings,
   warningsAt,
   batchArrivals,
+  onBatchResolve,
   scheduleErrors,
   drivers,
   onAssign,
@@ -559,6 +580,8 @@ export function FailedJobsPanel({
   warningsAt: string | null;
   /** Batches delivered to D001 in Cartrack that Labcenter has not received. */
   batchArrivals: StuckBatch[];
+  /** "Đã xử lý" on a batch row: hides it from the dashboard, Labcenter is untouched. */
+  onBatchResolve: (batch: StuckBatch) => Promise<void>;
   scheduleErrors: ScheduleErrorRow[];
   drivers: ConfigDriver[];
   onAssign: (job: FailedJob, driverId: string) => void;
@@ -736,13 +759,23 @@ export function FailedJobsPanel({
                   {batchArrivals.map((b) => (
                     <div key={b.code} className="px-2 py-1.5 hover:bg-slate-50">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-                        <span className="font-mono text-sm font-semibold text-slate-800">{b.code}</span>
+                        <a
+                          href={labcenterBatch(b.code)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Mở batch trên Labcenter"
+                          className="inline-flex items-center gap-1 rounded-sm font-mono text-sm font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                        >
+                          {b.code}
+                          <ExternalLink className="size-3.5" aria-hidden />
+                        </a>
                         <span className="text-slate-500">{b.branch} → D001{b.samples != null ? ` · ${b.samples} mẫu` : ""}</span>
                         <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">
                           Labcenter: {b.status === "created" ? "chưa chuyển" : "đã chuyển, chưa nhận"}
                         </span>
                         <span className="ml-auto" />
                         {onOpenJob && b.job_id != null && <OpenInAdminButton jobId={b.job_id} onOpen={onOpenJob} />}
+                        <BatchResolveButton batch={b} onResolve={onBatchResolve} />
                       </div>
                       <div className="mt-0.5 text-slate-500">
                         {b.eta_at

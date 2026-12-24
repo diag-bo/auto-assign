@@ -430,6 +430,31 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     [postManualAssign, syncStatus],
   );
 
+  // "Đã xử lý" on a "Batch chưa nhận tại D001" row, with one tap to take it back.
+  const handleBatchResolve = useCallback(async (batch: StuckBatch) => {
+    const post = async (undo: boolean) => {
+      try {
+        const res = await fetch("/api/admin/batch-resolve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: batch.code, undo }),
+        });
+        if (res.ok) return true;
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error ?? "Không lưu được, vui lòng thử lại");
+      } catch {
+        toast.error("Mất kết nối, vui lòng thử lại");
+      }
+      return false;
+    };
+    if (!(await post(false))) return;
+    setBatchArrivals((prev) => prev.filter((b) => b.code !== batch.code));
+    toast.success(`Đã xử lý batch ${batch.code}`, {
+      duration: 8000,
+      action: { label: "Hoàn tác", onClick: () => { void post(true).then((ok) => { if (ok) void syncStatus(); }); } },
+    });
+  }, [syncStatus]);
+
   // "Hẹn giờ" on an unconfigured-customer row. Same endpoint and same parking
   // machinery as the note-held scheduler: /api/assign/held validates, answers at
   // once, and does the slow Cartrack writes in the background. Optimistically
@@ -1071,6 +1096,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                         warnings={warnings}
                         warningsAt={warningsAt}
                         batchArrivals={batchArrivals}
+                        onBatchResolve={handleBatchResolve}
                         scheduleErrors={scheduleErrors}
                         drivers={drivers}
                         onAssign={handleManualAssign}

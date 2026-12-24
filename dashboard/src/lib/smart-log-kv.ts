@@ -442,6 +442,20 @@ export async function getBatchArrivals(): Promise<StuckBatch[]> {
   return parseList<StuckBatch>(await redis.hget(CYCLE_SNAPSHOT_KEY, F_BATCH_ARRIVALS));
 }
 
+/** Mark one stuck batch "Đã xử lý", or list it again (`resolved` null). Returns the
+ *  row, or null when the batch is no longer on the list. */
+export async function setBatchResolved(code: string, resolved: { by: string; at: string } | null): Promise<StuckBatch | null> {
+  const redis = getRedis();
+  if (!redis) throw new Error("Redis chưa được cấu hình");
+  const rows = await getBatchArrivals();
+  const row = rows.find((r) => r.code === code);
+  if (!row) return null;
+  if (resolved) row.resolved = resolved;
+  else delete row.resolved;
+  await redis.hset(CYCLE_SNAPSHOT_KEY, { [F_BATCH_ARRIVALS]: JSON.stringify(rows) });
+  return row;
+}
+
 /** Current failed-jobs snapshot ("Cần xử lý" panel). */
 export async function getFailedJobs(): Promise<FailedJob[]> {
   const redis = getRedis();
@@ -1341,7 +1355,7 @@ export async function getStatusBundle(logLimit = 100, withConfigLists = true): P
   const unfinished = parseList<UnfinishedConfigRow>(snap[F_UNFINISHED]);
   const gaps = parseList<CoverageGap>(snap[F_GAPS]);
   const overlaps = parseList<ShiftOverlap>(snap[F_OVERLAPS]);
-  const batchArrivals = parseList<StuckBatch>(snap[F_BATCH_ARRIVALS]);
+  const batchArrivals = parseList<StuckBatch>(snap[F_BATCH_ARRIVALS]).filter((b) => !b.resolved);
   const parsedAt = typeof snap[F_PARSED_AT] === "string" ? (snap[F_PARSED_AT] as string) : "";
   const branchRules = (() => { try { const v = snap[F_BRANCH_RULES]; return v ? (typeof v === "string" ? JSON.parse(v) : v) : {}; } catch { return {}; } })() as Record<string, BranchRule[]>;
 

@@ -21,6 +21,11 @@
  * Today's timeline only covers today, so a row Cartrack confirmed is carried
  * forward until Labcenter completes it — an evening delivery must not vanish at
  * midnight. A batch with no Cartrack D001 drop-off is never listed.
+ *
+ * "Đã xử lý" on the dashboard sets `resolved` on the row instead of deleting it: the
+ * next check would list a deleted row again while Labcenter still has the batch open.
+ * The mark is carried forward like the delivery and leaves with the row, once Labcenter
+ * receives the batch. The status poll hides marked rows (`getStatusBundle`).
  */
 import { haversineKm } from "./distance";
 import { receptionistFetch } from "./labcenter";
@@ -63,6 +68,8 @@ export interface StuckBatch {
   /** Grab trips only: when the courier should reach D001, VN "YYYY-MM-DD HH:MM:SS".
    *  delivered_at is then the hand-over to the courier. */
   eta_at?: string;
+  /** An admin pressed "Đã xử lý": hidden from the dashboard. */
+  resolved?: { by: string; at: string };
 }
 
 type Delivery = Pick<StuckBatch, "delivered_at" | "job_id" | "driver" | "eta_at">;
@@ -106,18 +113,20 @@ export function deliveriesAtD001(jobs: Job[]): Map<string, Delivery> {
 
 export function findStuckBatches(jobs: Job[], open: LisBatch[], previous: StuckBatch[], now: number): StuckBatch[] {
   const delivered = deliveriesAtD001(jobs);
-  const carried = new Map(previous.map((p) => [p.code, p as Delivery]));
+  const carried = new Map(previous.map((p) => [p.code, p]));
   const rows: StuckBatch[] = [];
   for (const b of open) {
     if (b.destination_location !== "001" || !BATCH_RE.test(b.batch_code)) continue;
     if (b.status !== "created" && b.status !== "transferred") continue;
-    const d = delivered.get(b.batch_code) ?? carried.get(b.batch_code);
+    const prev = carried.get(b.batch_code);
+    const d: Delivery | undefined = delivered.get(b.batch_code) ?? prev;
     if (!d || now < alarmAt(d)) continue;
     rows.push({
       code: b.batch_code, branch: `D${b.source_location ?? b.batch_code.slice(1, 4)}`, status: b.status,
       samples: b.total_sample ?? null, delivered_at: d.delivered_at,
       transferred_at: b.transferred_at ?? null, job_id: d.job_id, driver: d.driver,
       ...(d.eta_at ? { eta_at: d.eta_at } : {}),
+      ...(prev?.resolved ? { resolved: prev.resolved } : {}),
     });
   }
   return rows.sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));

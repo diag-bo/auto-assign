@@ -32,6 +32,14 @@ const carried = findStuckBatches([], [lis(A)], rows, now + 86_400_000);
 assert.deepEqual(carried.map((r) => [r.code, r.delivered_at]), [[A, "2026-11-11 09:00:00"]]);
 // …and leaves once Labcenter completes it.
 assert.deepEqual(findStuckBatches([], [], rows, now + 86_400_000), []);
+// "Đã xử lý" survives later checks, from today's timeline and carried past midnight…
+const marked = [{ ...rows[0], resolved: { by: "Admin", at: "2026-11-11 10:05:00" } }];
+for (const [jobs, at] of [[[job(1, [A], "2026-11-11 09:00:00")], now], [[], now + 86_400_000]] as [Job[], number][]) {
+  assert.deepEqual(findStuckBatches(jobs, [lis(A)], marked, at).map((r) => r.resolved?.by), ["Admin"]);
+}
+// …applies to that batch only, and an unmarked row carries no field.
+assert.equal("resolved" in carried[0], false);
+assert.deepEqual(findStuckBatches([job(2, [B], "2026-11-11 09:00:00")], [lis(A), lis(B)], marked, now).map((r) => [r.code, !!r.resolved]), [[A, true], [B, false]]);
 // "arrived" and "completed" both mean done: no alarm, even long after the drop-off.
 for (const status of ["arrived", "completed"]) {
   assert.deepEqual(findStuckBatches([job(1, [A], "2026-11-11 09:00:00")], [lis(A, status, "2026-11-01T04:16:00Z")], rows, now), [], status);
