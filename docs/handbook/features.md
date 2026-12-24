@@ -16,7 +16,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | `/distance-checking` and route estimates | `distance-checking`, `geo/*` | `distance-cache`, `distance`, `vietmap` | `distance-chain`, `distance-persistence`, `vietmap-matrix` |
 | Job admin, change drop-off, batches | `admin/*` | `cartrack`, `batch-lookup`, `geofence-bypass`, `ride-hail` | `change-dropoff`, `batch-lookup`, `ride-hail` |
 | Báo lỗi, `/picture` proof of delivery | `admin/issue-reports`, `admin/photo-review` | `issue-report`, `photo-review`, `cartrack-files` | `issue-report`, `photo-review` |
-| Khách VIP, failed delivery notifications | `admin/vip-clients`, `admin/labcenter-failed` | `vip-sla`, `labcenter-failed`, `assign` | `vip-sla`, `labcenter-failed` |
+| Khách VIP, failed delivery notifications | `admin/vip-clients`, `admin/labcenter-failed` | `vip-sla`, `vip-lab` (PSC → lab), `labcenter-failed`, `assign` | `vip-sla`, `vip-lab`, `labcenter-failed` |
 | Yêu cầu Sapoche and bus parcels | `admin/sapoche-request`, `admin/bus-parcel` | `sapoche-request`, `bus-parcel`, `psc-config` | `sapoche-request`, `bus-parcel` |
 | Morning release, smart scores, refresh timing | `assign/cron`, `assign/status` | `early-dispatch`, `auto-arm`, `smart-rank`, `poll-schedule` | `early-dispatch`, `smart-score`, `poll-schedule` |
 | Master Client Info, `/locations`, drivers | `master-client-info/*`, `customers`, `drivers`, `driver-list` | `master-profile`, `master-store`, `master-sync`, `master-public` | `master-profile-edit`, `master-reconcile` |

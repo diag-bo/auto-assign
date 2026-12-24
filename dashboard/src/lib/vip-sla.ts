@@ -16,6 +16,8 @@
  * or arrived late within the last LATE_ARRIVAL_LOOKBACK_MIN (it happened between two
  * cycles). Older late arrivals are history, not news, so a deploy does not flood the group.
  *
+ * What happens after the first drop-off (PSC wait, arrival at the lab) is lib/vip-lab.ts.
+ *
  * Cost: no Cartrack call, no new schedule. The rule list is one tiny Supabase read per
  * instance per RULES_TTL_MS; a breach costs one Redis SET NX (claimLateAlert), one Zalo
  * message and one Supabase insert. The "last action" line comes from the same lists;
@@ -31,12 +33,16 @@ export interface VipRule {
   customer_name: string;
   pickup_within_min: number | null;
   dropoff_within_min: number | null;
+  /** Dropped at the PSC → the bag leaves it (lib/vip-lab.ts). */
+  psc_leave_within_min?: number | null;
+  /** Booking → every sample scanned at the lab (lib/vip-lab.ts). */
+  lab_within_min?: number | null;
   note: string | null;
   updated_by: string | null;
   updated_at: string | null;
 }
 
-export type VipKind = "pickup" | "dropoff";
+export type VipKind = "pickup" | "dropoff" | "psc" | "lab";
 
 export interface VipBreach {
   job_id: number;
@@ -93,6 +99,18 @@ function reachedMs(stop: any): number | null {
   return ts.length ? Math.min(...ts) : null;
 }
 
+/** When a client's clock starts: the pickup window's START, else the booking (07:00 at the earliest). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function pickupClock(job: any, pickup: any, today: string): { started: number; ref: string } | null {
+  const win = pickup?.delivery_windows?.[0];
+  const fromWin = win?.time_from ? windowStartMs(win.time_from, today) : null;
+  if (fromWin != null) return { started: fromWin, ref: `hẹn ${hhmm(fromWin)}` };
+  const booked = parseVnTimestamp(job.scheduled_delivery_ts).getTime();
+  if (!Number.isFinite(booked)) return null;
+  const clockStart = parseVnTimestamp(`${today} ${VIP_CLOCK_START}`).getTime();
+  return { started: Math.max(booked, clockStart), ref: booked < clockStart ? `tính từ ${VIP_CLOCK_START.slice(0, 5)}` : `đặt ${hhmm(booked)}` };
+}
+
 /**
  * Pure. Every VIP breach due now in `jobs` (today's unassigned, open and completed jobs;
  * a job id seen twice counts once). `skip` drops jobs that are not client requests
@@ -108,7 +126,6 @@ export function computeVipBreaches(
   skip: (job: any) => boolean = () => false,
 ): VipBreach[] {
   if (!rules.size) return [];
-  const clockStart = parseVnTimestamp(`${today} ${VIP_CLOCK_START}`).getTime();
   const lookback = LATE_ARRIVAL_LOOKBACK_MIN * 60_000;
   const seen = new Set<number>();
   const out: VipBreach[] = [];
@@ -150,18 +167,8 @@ export function computeVipBreaches(
 
     // ── Pickup: booking / window start → arrived at the client.
     if (rule.pickup_within_min) {
-      const win = pickup.delivery_windows?.[0];
-      const fromWin = win?.time_from ? windowStartMs(win.time_from, today) : null;
-      let started: number | null = null;
-      let ref = "";
-      if (fromWin != null) { started = fromWin; ref = `hẹn ${hhmm(fromWin)}`; }
-      else {
-        const booked = parseVnTimestamp(job.scheduled_delivery_ts).getTime();
-        if (Number.isFinite(booked)) {
-          started = Math.max(booked, clockStart);
-          ref = booked < clockStart ? `tính từ ${VIP_CLOCK_START.slice(0, 5)}` : `đặt ${hhmm(booked)}`;
-        }
-      }
+      const clock = pickupClock(job, pickup, today);
+      const started = clock?.started ?? null, ref = clock?.ref ?? "";
       if (started != null && started <= now) {
         const reached = reachedMs(pickup);
         const closed = isCompletedOrRejectedStop(pickup.stop_status_id ?? 0) || job.job_status_id === 5;

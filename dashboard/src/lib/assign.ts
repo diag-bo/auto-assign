@@ -8,6 +8,7 @@ import { remindScheduledPickup } from "./scheduled-pickup-reminder";
 import { SCHEDULE_JOB_LABEL, loadSchedulePreassignments, scheduleReferenceBase } from "./schedule-job";
 import { sendZaloMessage } from "./zalo";
 import { computeVipBreaches, formatVipAlert, loadVipRules, recordVipBreach } from "./vip-sla";
+import { maybeTrackVipLab } from "./vip-lab";
 import { proxyKind, THREE_PL_LABEL } from "./proxy-drivers";
 import { lunchCycle, NO_LUNCH, type LunchNow } from "./lunch-break";
 import { PSC_TINH_LABEL } from "./psc-config";
@@ -896,6 +897,15 @@ export async function alertLateJobs(
   }
 }
 
+/** Jobs no VIP promise covers. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isNoClientPromise(job: any): boolean {
+  if (isInternalOrPlanJob(job)) return true;
+  // Duplicate-rejection staging and consumables runs are not client promises.
+  const kind = proxyKind(job.driver?.first_name, job.delivery_driver_id);
+  return kind === "reject" || kind === "supply";
+}
+
 /**
  * VIP promises (lib/vip-sla.ts): one Zalo alert per job per rule to the admin group,
  * off the lists the cycle already holds — unassigned jobs too, since a VIP booking
@@ -915,12 +925,7 @@ export async function alertVipJobs(
   if (!botToken || !chatId) return;
   const rules = await loadVipRules();
   if (!rules.size) return;
-  const breaches = computeVipBreaches(jobs, rules, today, Date.now(), (job) => {
-    if (isInternalOrPlanJob(job)) return true;
-    // Duplicate-rejection staging and consumables runs are not client promises.
-    const kind = proxyKind(job.driver?.first_name, job.delivery_driver_id);
-    return kind === "reject" || kind === "supply";
-  });
+  const breaches = computeVipBreaches(jobs, rules, today, Date.now(), isNoClientPromise);
   for (const b of breaches) {
     if (!(await claimLateAlert(b.job_id, env, 86400, `vip-${b.kind}`))) continue;
     const kind = b.driver_id ? proxyKind(b.driver_name, b.driver_id) : null;
@@ -2711,7 +2716,11 @@ export async function autoAssignCycle(
         clog(`[fetch] snapshot publish: ${res} in ${Date.now() - _tPub}ms wall${_pubCpu == null ? "" : ` / ${_pubCpu}ms cpu`} (age at write ${Date.now() - fetchedAt}ms)`);
       }
       // D001 drop-offs vs Labcenter receipt — off this same timeline, gated to ~10 min.
-      if (!onlyJobIds && env === "prod") await maybeCheckBatchArrivals(timelineJobs);
+      // VIP samples from the PSC to the lab scan ride along: same lists, gated to ~5 min.
+      if (!onlyJobIds && env === "prod") await Promise.all([
+        maybeCheckBatchArrivals(timelineJobs),
+        maybeTrackVipLab([...s4Jobs, ...s5Jobs, ...s2Jobs], { skip: isNoClientPromise, mayAlert: isLateAlertHour() }),
+      ]);
       // Batch-trip PSCs (pilot D015): book their trip from today's Labcenter batches,
       // judged off these same lists — one small Labcenter read, no Cartrack call.
       if (!onlyJobIds && env === "prod") await maybeBookBatchTrips([...s2Jobs, ...s4Jobs, ...s5Jobs]);
