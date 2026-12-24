@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isValidDriverId, loadConfig, loadDrivers } from "@/lib/config";
 import { mappingsForDate } from "@/lib/day-config";
-import { loadClientPsc, pscCode, rulePsc } from "@/lib/driver-duty";
+import { pscCode } from "@/lib/driver-duty";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { pscRoster } from "@/lib/psc-roster";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
@@ -17,8 +17,8 @@ export const preferredRegion = "sin1";
  *
  * The page asks for today when it opens (tomorrow on a tap), never on a timer. Everything
  * comes from reads the server already caches: today's config (in memory / the Redis L2
- * copy the engine uses), leave (same), the driver roster (Supabase, 5 min per instance)
- * and the client → PSC map (Supabase, once per instance per day). No Cartrack call.
+ * copy the engine uses), leave (same) and the driver roster (Supabase, 5 min per
+ * instance). No Cartrack call.
  *
  * A good answer is kept at Vercel's CDN for CDN_KEEP_S (2 h; user, 2026-12-20: leave rarely
  * changes, "make it longer" than the 30 min first offered), so every PC of a branch shares one call.
@@ -36,11 +36,10 @@ export async function GET(req: NextRequest) {
   const tomorrow = req.nextUrl.searchParams.get("day") === "tomorrow";
   const date = tomorrow ? addDays(vnDate(), 1) : vnDate();
   try {
-    const [config, leave, drivers, clientPsc] = await Promise.all([
+    const [config, leave, drivers] = await Promise.all([
       tomorrow ? Promise.resolve(null) : loadConfig({ requireCurrentDay: true }).catch(() => null),
       loadLeaveEntries().catch(() => null),
       loadDrivers().catch(() => []),
-      loadClientPsc(),
     ]);
     const rules = config?.mappings ?? (await mappingsForDate(date).catch(() => null));
     if (!rules) return NextResponse.json({ error: "Chưa đọc được config, thử lại sau." }, { status: 503 });
@@ -49,8 +48,7 @@ export async function GET(req: NextRequest) {
     const people = pscRoster({
       rules, leave,
       names: new Map(drivers.map((d) => [d.driver_id, d.name])),
-      pscId: code, pscCode: psc,
-      pscOf: (m) => rulePsc(m, clientPsc),
+      pscId: code,
       date, nowMin: vnMinutesSinceMidnight(),
       validId: isValidDriverId,
       wholeDay: tomorrow,

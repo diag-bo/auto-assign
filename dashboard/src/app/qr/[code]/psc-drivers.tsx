@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * "Giao Nhận Mẫu hôm nay": the drivers today's config gives this PSC (its own run, and
- * the clients whose samples come here), who is off and who covers them — one line per
+ * "Giao Nhận Mẫu hôm nay": the drivers today's config has picking up at this PSC (not
+ * those who only bring clients' samples here), who is off and who covers them — one line per
  * person, a DC (FT) + PT pair merged (lib/psc-roster.ts, user 2026-12-19).
  *
  * Today is asked for when the page opens (user, 2026-12-20: "without clicking"), tomorrow
@@ -142,7 +142,7 @@ export function PscDrivers({ pickup }: { pickup: string }) {
         </div>
         {error && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 my-2">{error}</p>}
         {loading && !people && <p className="text-sm text-slate-500 py-2">Đang tải…</p>}
-        {people && people.length === 0 && <p className="text-sm text-slate-600 py-2">{day === "today" ? "Hôm nay" : "Ngày mai"} chưa có tài xế nào trong config của chi nhánh.</p>}
+        {people && people.length === 0 && <p className="text-sm text-slate-600 py-2">{day === "today" ? "Hôm nay" : "Ngày mai"} chưa có tài xế nào lấy mẫu tại chi nhánh trong config.</p>}
         {people && people.length > 0 && (
           <ul className="mt-1 divide-y divide-slate-100">
             {people.map((p) => <PersonRow key={p.key} p={p} tomorrow={day === "tomorrow"} />)}

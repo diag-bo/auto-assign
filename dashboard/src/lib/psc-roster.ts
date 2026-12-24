@@ -3,11 +3,9 @@
  * the CONFIG gives this PSC today, who is off, and who covers them — so a branch can
  * see why a different face turns up without phoning điều phối.
  *
- * A driver is "at" a PSC when one of today's rules either
- *   - picks up AT the PSC (its own run, D006 → D001), or
- *   - sends a client's samples TO the PSC (`rulePsc` in driver-duty.ts: the rule's
- *     drop-off when that is a PSC, else the client's default drop-off — the same
- *     reading the leave panel's PSC chips use).
+ * A driver is "at" a PSC only when one of today's rules picks up AT the PSC (its own
+ * run, D006 → D001). Drivers who merely bring clients' samples TO it are left out
+ * (user, 2026-12-24), and so are those hours of a driver who does both.
  *
  * One line per PERSON: a DC (FT) and a PT account of the same name merge into one
  * line, each account keeping its own hours and leave underneath. Only one FT + one
@@ -37,10 +35,6 @@ export interface RosterAccount {
   employment: "FT" | "PT" | null;
   /** This PSC's hours for the account, in clock order; `fixed: false` = one of a pool. */
   segments: DutySegment[];
-  /** Picks up at the PSC itself (the PSC's own run). */
-  runs: boolean;
-  /** Clients whose samples this account brings to the PSC. */
-  clients: number;
   /** This PSC's hours for the account in minutes, so the page can re-read the clock. */
   blocks: Block[];
   leave: RosterLeave[];
@@ -86,10 +80,6 @@ export interface RosterInputs {
   names: ReadonlyMap<string, string>;
   /** The PSC's own customer id (the /qr code). */
   pscId: string;
-  /** "D006". */
-  pscCode: string;
-  /** The PSC a rule's samples go to (`rulePsc`). */
-  pscOf: (m: Mapping) => string | null;
   /** YYYY-MM-DD, Saigon. */
   date: string;
   /** Minutes since Saigon midnight. */
@@ -103,12 +93,11 @@ export interface RosterInputs {
 
 export function pscRoster(inp: RosterInputs): RosterPerson[] {
   const valid = inp.validId ?? ((id: string) => !!id);
-  type Acc = { fixed: Block[]; smart: Block[]; runs: boolean; clients: Set<string>; label: string };
+  type Acc = { fixed: Block[]; smart: Block[]; label: string };
   const acc = new Map<string, Acc>();
 
   for (const m of inp.rules) {
-    const runs = m.customer_id === inp.pscId;
-    if (!runs && inp.pscOf(m) !== inp.pscCode) continue;
+    if (m.customer_id !== inp.pscId) continue;
     const ids = m.smart_driver_id.length > 0 ? m.smart_driver_id : [m.driver_id];
     // A pool of ONE is a fixed rule in all but name (holdsRouteOn reads it so too).
     const fixed = m.smart_driver_id.length <= 1;
@@ -119,12 +108,10 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
       const label = inp.names.get(id)
         ?? (m.smart_driver_id.length === 0 ? m.first_name_last_name?.trim() : "")
         ?? "";
-      const a = acc.get(id) ?? { fixed: [], smart: [], runs: false, clients: new Set<string>(), label: label || "" };
+      const a = acc.get(id) ?? { fixed: [], smart: [], label: label || "" };
       acc.set(id, a);
       if (!a.label && label) a.label = label;
       (fixed ? a.fixed : a.smart).push(...blocks);
-      if (runs) a.runs = true;
-      else a.clients.add(m.customer_id);
     }
   }
   if (acc.size === 0) return [];
@@ -159,8 +146,6 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
       code: staffCode(a.label),
       employment: emp === "full-time" ? "FT" : emp === "part-time" ? "PT" : null,
       segments: dutySegments(a.fixed, a.smart),
-      runs: a.runs,
-      clients: a.clients.size,
       blocks: [...a.fixed, ...a.smart],
       leave: (leaveOf.get(id) ?? []).sort((x, y) => (x.window ?? "").localeCompare(y.window ?? "")),
       onShiftNow: false,

@@ -25,7 +25,6 @@ const names = new Map([
   [U(5), "F - C - DC100005 Nguyễn Văn An"], // a namesake FT — must NOT merge
   [U(6), "F - C - DC100006 Phạm Dũng"],
 ]);
-const pscOf = (m: Mapping) => (m.customer_id.startsWith("client-d006") ? "D006" : m.customer_id.startsWith("client-d007") ? "D007" : null);
 const leave = (o: Partial<LeaveEntry> & { driver_id: string }): LeaveEntry => ({
   driver_name: names.get(o.driver_id) ?? "", loai_nghi: "Nghỉ nguyên buổi", leave_from: "2026-12-19", leave_to: null,
   gio_bat_dau: null, gio_ket_thuc: null, subs: [], ...o,
@@ -34,13 +33,14 @@ const leave = (o: Partial<LeaveEntry> & { driver_id: string }): LeaveEntry => ({
 const rules = [
   rule({ customer_id: PSC, driver_id: U(1) }, "07:00", "15:00"),          // An FT runs the PSC
   rule({ customer_id: PSC, driver_id: U(2) }, "15:00", "20:00"),          // An PT runs it later
-  rule({ customer_id: "client-d006-a", driver_id: U(3) }, "06:00", "12:00"),
-  rule({ customer_id: "client-d006-b", smart_driver_id: [U(4), U(3)] }, "12:00", "18:00"),
-  rule({ customer_id: "client-d007-a", driver_id: U(6) }, "06:00", "18:00"), // other PSC
+  rule({ customer_id: PSC, driver_id: U(3) }, "06:00", "12:00"),
+  rule({ customer_id: PSC, smart_driver_id: [U(4), U(3)] }, "12:00", "18:00"),
+  rule({ customer_id: "client-a", driver_id: U(6), dropoff_id: PSC }, "06:00", "18:00"), // only brings samples here
+  rule({ customer_id: "client-b", driver_id: U(4), dropoff_id: PSC }, "04:00", "06:00"), // same, by a driver who also picks up here
 ];
-const base = { rules, names, pscId: PSC, pscCode: "D006", pscOf, date: "2026-12-19", validId: (id: string) => id.length === 36 };
+const base = { rules, names, pscId: PSC, date: "2026-12-19", validId: (id: string) => id.length === 36 };
 
-// 1. Who is here: the PSC's own run, clients into the PSC; not another PSC's.
+// 1. Who is here: only drivers who pick up AT the PSC, not those who bring samples to it.
 {
   const people = pscRoster({ ...base, leave: [], nowMin: 10 * 60 });
   const ids = people.flatMap((p) => p.accounts.map((a) => a.driver_id)).sort();
@@ -48,12 +48,12 @@ const base = { rules, names, pscId: PSC, pscCode: "D006", pscOf, date: "2026-12-
   // FT + PT of one name merge, FT first.
   const pair = people.find((p) => p.name === "Nguyễn Văn An")!;
   assert.deepEqual(pair.accounts.map((a) => a.employment), ["FT", "PT"]);
-  assert.equal(pair.accounts[0].runs, true);
   assert.deepEqual(pair.accounts[1].segments, [{ text: "15:00–20:00", fixed: true }]);
-  // Bình: fixed 06–12 then pool 12–18, in clock order, 2 clients.
+  // Bình: fixed 06–12 then pool 12–18, in clock order.
   const binh = people.find((p) => p.name === "Trần Bình")!;
   assert.deepEqual(binh.accounts[0].segments, [{ text: "06:00–12:00", fixed: true }, { text: "12:00–18:00", fixed: false }]);
-  assert.equal(binh.accounts[0].clients, 2);
+  // Cường's drop-off hours here (04–06) are not listed, only his pickup hours.
+  assert.deepEqual(people.find((p) => p.name === "Lê Cường")!.hours, ["12:00–18:00"]);
   // Pool-only Cường is not on shift at 10:00.
   assert.equal(people.find((p) => p.name === "Lê Cường")!.state, "off_shift");
   assert.equal(pair.state, "on");
@@ -63,7 +63,7 @@ const base = { rules, names, pscId: PSC, pscCode: "D006", pscOf, date: "2026-12-
 
 // 1b. A second FT of the same name: which FT is the twin is unknowable, so nothing merges.
 {
-  const people = pscRoster({ ...base, rules: [...rules, rule({ customer_id: "client-d006-c", driver_id: U(5) }, "13:00", "17:00")], leave: [], nowMin: 600 });
+  const people = pscRoster({ ...base, rules: [...rules, rule({ customer_id: PSC, driver_id: U(5) }, "13:00", "17:00")], leave: [], nowMin: 600 });
   assert.equal(people.filter((p) => p.name === "Nguyễn Văn An").length, 3);
 }
 
