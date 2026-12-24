@@ -354,7 +354,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
 
   // The one Cartrack assign call behind every "Gán thủ công" picker. Throws with
   // the server's message so each caller can put its own row back — except a 409
-  // (the job was cancelled or finished since the list was built), whose row stays
+  // (the job was cancelled, finished or given a driver since the list was built), whose row stays
   // hidden: it is gone from the next snapshot anyway, and back on screen it only
   // invites a second click.
   const postManualAssign = useCallback(

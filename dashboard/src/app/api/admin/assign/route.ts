@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { notifyAdminGroup } from "@/lib/zalo";
-import { assignJob, getJobDetailsFast, getLiveDrivers, type Env } from "@/lib/cartrack";
+import { assignJob, getJobDetailsFast, getLiveDrivers, isProxyDriver, type Env } from "@/lib/cartrack";
+import { driverDisplayName } from "@/lib/display-names";
 import { farFromPickupKm, kmFromFix, todayHours, FAR_ASSIGN_KM } from "@/lib/far-assign";
 import { dailyDriverShifts, shiftDrivers } from "@/lib/driver-shifts";
 import { JOB_STATUS } from "@/lib/job-filters";
@@ -66,6 +67,12 @@ export async function GET(req: NextRequest) {
  * (job 34509625, 27/10: cancelled 15:22, assigned from here 15:24, driver sent to a
  * client who had called it off).
  *
+ * A job that already has a real driver is refused, whoever was picked: the list only
+ * ever offers unassigned jobs, so one with a driver was assigned after the list was
+ * built (job 34577544, 21/12: collected 17:28, handed to a driver on leave from here
+ * 17:40). The queue/reject proxies are not people, so their jobs can be taken.
+ * A deliberate change of driver is made in Cartrack.
+ *
  * A driver more than FAR_ASSIGN_KM (live GPS, straight line) from the pickup still
  * gets the job — the admin may know why — but the answer carries a `warning` the
  * dashboard keeps on screen until dismissed, the run-log line says so, and the
@@ -94,6 +101,17 @@ export async function POST(req: NextRequest) {
     if ([3, 5, 7].includes(job.job_status_id)) {
       return NextResponse.json(
         { error: `Chuyến ${JOB_STATUS[job.job_status_id].toLowerCase()} — không thể gán` },
+        { status: 409 }
+      );
+    }
+
+    if (job.delivery_driver_id && !isProxyDriver(job.delivery_driver_id)) {
+      // The RPC read names the driver in camelCase, its REST fallback in snake_case.
+      const d = job.driver ?? {};
+      const holder = driverDisplayName(`${d.firstName ?? d.first_name ?? ""} ${d.lastName ?? d.last_name ?? ""}`.trim());
+      // 409: the dashboard drops the old row instead of putting it back.
+      return NextResponse.json(
+        { error: `Chuyến đã có tài xế${holder ? `: ${holder}` : ""} — muốn đổi, vui lòng đổi trong Cartrack` },
         { status: 409 }
       );
     }
