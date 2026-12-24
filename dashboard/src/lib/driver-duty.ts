@@ -18,6 +18,11 @@
  * pickup_setup). NOT the nearest PSC — the user (2026-12-10): a client nearest
  * D041 that drops at D033 is D033's work. A client with no default drop-off
  * adds hours but no PSC.
+ *
+ * The leave panel also counts the PSC a rule picks up AT (`rulePscs`): a branch run
+ * D029 → D001 is work at both, and showing only D001 hid the branches that lose
+ * their driver (a D029 + D052 driver, user 2026-12-24). psc-roster.ts
+ * reads "at a PSC" the same way.
  */
 import type { Mapping } from "./types";
 import { sbSelectAll } from "./supabase-rest";
@@ -129,7 +134,7 @@ export function pscCode(name: string | null | undefined): string | null {
 export function driverDuty(
   driverIds: Iterable<string>,
   rules: readonly Mapping[],
-  pscOf: (rule: Mapping) => string | null,
+  pscsOf: (rule: Mapping) => readonly string[],
 ): Record<string, DriverDuty> {
   const asked = new Set(driverIds);
   type Acc = { fixed: Block[]; smart: Block[]; pscs: Map<string, { fixed: boolean; blocks: Block[]; rules: number }> };
@@ -140,14 +145,14 @@ export function driverDuty(
     for (const id of m.smart_driver_id) if (asked.has(id)) ids.add(id);
     if (ids.size === 0) continue;
     const blocks = ruleBlocks(m);
-    const code = pscOf(m);
+    const codes = new Set(pscsOf(m));
     for (const id of ids) {
       // A smart pool of ONE is a fixed rule in all but name (holdsRouteOn reads it so too).
       const fixed = id === fixedId || m.smart_driver_id.length === 1;
       const a = acc.get(id) ?? { fixed: [], smart: [], pscs: new Map() };
       acc.set(id, a);
       (fixed ? a.fixed : a.smart).push(...blocks);
-      if (code) {
+      for (const code of codes) {
         const p = a.pscs.get(code) ?? { fixed: false, blocks: [], rules: 0 };
         a.pscs.set(code, p);
         p.fixed ||= fixed;
@@ -183,6 +188,12 @@ export function rulePsc(m: Mapping, p: ClientPsc): string | null {
   return (m.alt_drop_off_id && p.own.get(m.alt_drop_off_id))
     || (m.dropoff_id && p.own.get(m.dropoff_id))
     || p.dropoff.get(m.customer_id) || null;
+}
+
+/** Every PSC a rule is work at: the one it picks up at, then the one it delivers to. */
+export function rulePscs(m: Mapping, p: ClientPsc): string[] {
+  const at = p.own.get(m.customer_id), to = rulePsc(m, p);
+  return [...new Set([at, to].filter((c): c is string => !!c))];
 }
 
 let clientPsc: { day: string; map: ClientPsc } | null = null;

@@ -3,7 +3,7 @@
  *   npx tsx scripts/driver-duty.test.mts
  */
 import assert from "node:assert/strict";
-import { driverDuty, pscCode, rulePsc, type ClientPsc } from "../src/lib/driver-duty";
+import { driverDuty, pscCode, rulePsc, rulePscs, type ClientPsc } from "../src/lib/driver-duty";
 import type { Mapping } from "../src/lib/types";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -14,7 +14,7 @@ const rule = (customer_id: string, start: string | null, end: string | null, fix
   shift_start: start ? t(start) : null, shift_end: end ? t(end) : null, bot_token: "", chat_id: "", alt_drop_off_id: "",
 });
 const psc: Record<string, string> = { c1: "D026", c2: "D026", c3: "D014", c4: "D001" };
-const pscOf = (m: Mapping) => psc[m.customer_id] ?? null;
+const pscOf = (m: Mapping) => (psc[m.customer_id] ? [psc[m.customer_id]] : []);
 
 // A rule's PSC: its own drop-off when that is a PSC, else the client's default drop-off.
 const maps: ClientPsc = { dropoff: new Map([["c9", "D033"]]), own: new Map([["p41", "D041"]]) };
@@ -82,5 +82,21 @@ assert.deepEqual(vu[A].segments, [
   { text: "16:00–21:45", fixed: false },
   { text: "21:45–22:30", fixed: true },
 ]);
+
+// Branch runs (user, 2026-12-24): fixed at D029 (default drop-off D001),
+// in D052's pool with no default drop-off. The card said only D001.
+const runs: ClientPsc = {
+  dropoff: new Map([["p29", "D001"]]),
+  own: new Map([["p29", "D029"], ["p52", "D052"], ["p1", "D001"]]),
+};
+const run = driverDuty([A], [
+  rule("p29", "05:45", "14:45", A),
+  rule("p52", "05:45", "14:45", "", [A, B]),
+], (m) => rulePscs(m, runs));
+assert.deepEqual(run[A].pscs.map((p) => [p.code, p.fixed, p.rules]), [
+  ["D001", true, 1], ["D029", true, 1], ["D052", false, 1],
+]);
+// Pickup and drop-off at the same PSC count once.
+assert.deepEqual(rulePscs({ ...rule("p1", null, null, A), dropoff_id: "p1" }, runs), ["D001"]);
 
 console.log("driver-duty: ok");

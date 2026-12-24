@@ -11,7 +11,7 @@ import {
   resignationOn,
   type LeaveOnDate,
 } from "@/lib/leave-config";
-import { driverDuty, loadClientPsc, rulePsc } from "@/lib/driver-duty";
+import { driverDuty, loadClientPsc, rulePscs } from "@/lib/driver-duty";
 import { mappingsForDate } from "@/lib/day-config";
 import { dropResignCovers, endResignationOn, ensureResignCover } from "@/lib/resignation-write";
 import { LeaveWriteError, type LeaveSubWrite } from "@/lib/leave-rows";
@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
       const list = leaveEntriesOnDate(date, entries, holds.get(date));
       const rules = rulesByDate.get(date);
       if (!rules || list.length === 0) return list;
-      const duty = driverDuty(list.map((e) => e.driver_id), rules, (m) => rulePsc(m, clientPsc));
+      const duty = driverDuty(list.map((e) => e.driver_id), rules, (m) => rulePscs(m, clientPsc));
       return list.map((e) => (duty[e.driver_id] ? { ...e, duty: duty[e.driver_id] } : e));
     };
     return NextResponse.json({
