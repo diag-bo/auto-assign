@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Ban, BookmarkPlus, BookOpen, Building2, Camera, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, ShoppingCart, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, BookmarkPlus, BookOpen, Boxes, Building2, Camera, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, ShoppingCart, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
 import { codePrefix, isCleanCode } from "@/lib/pharmacy-pricing";
@@ -12,6 +12,7 @@ import { PharmacyVendors } from "@/components/pharmacy-vendors";
 import { PharmacyBoxPhotos } from "@/components/pharmacy-box-photos";
 import { PharmacyRevenue } from "@/components/pharmacy-revenue";
 import { PharmacyRestock } from "@/components/pharmacy-restock";
+import { PharmacyStock } from "@/components/pharmacy-stock";
 import { RegAudit } from "@/components/pharmacy-reg-audit";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
@@ -21,10 +22,11 @@ import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drug
 // of one row does the same, price included.
 
 // One tab per job, named for the job rather than the data.
-type Tab = "dat-hang" | "nhap" | "gan" | "danh-muc" | "ncc" | "chup-hop" | "doanh-thu";
+type Tab = "dat-hang" | "ton-kho" | "nhap" | "gan" | "danh-muc" | "ncc" | "chup-hop" | "doanh-thu";
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   // Đặt hàng first, Thuốc mới its own tab after it (user, 2026-12-11).
   { id: "dat-hang", label: "Đặt hàng", icon: ShoppingCart },
+  { id: "ton-kho", label: "Tồn kho", icon: Boxes },
   { id: "nhap", label: "Thuốc mới", icon: PackagePlus },
   { id: "gan", label: "Cần gắn thuốc", icon: Link2 },
   { id: "danh-muc", label: "Danh mục", icon: BookOpen },
@@ -33,7 +35,7 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "doanh-thu", label: "Doanh thu", icon: FileSpreadsheet },
 ];
 // No hash opens Đặt hàng; #mot / #add-drug (the one-drug tab, removed 2026-12-10) land on Thuốc mới.
-const tabFromHash = (h: string): Tab => (h === "#nhap" || h === "#mot" || h === "#add-drug" ? "nhap" : h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : h === "#chup-hop" ? "chup-hop" : h === "#doanh-thu" ? "doanh-thu" : "dat-hang");
+const tabFromHash = (h: string): Tab => (h === "#nhap" || h === "#mot" || h === "#add-drug" ? "nhap" : h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : h === "#ton-kho" ? "ton-kho" : h === "#chup-hop" ? "chup-hop" : h === "#doanh-thu" ? "doanh-thu" : "dat-hang");
 
 const POLICY_LABEL: Record<StockPolicy, string> = {
   stock: "Giữ trong kho", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới", not_stocking: "Không kinh doanh",
@@ -148,14 +150,14 @@ export function PharmacyDrugs() {
 
   const catalog = useMemo(() => (data ? (catalogQ.trim() ? data.drugs.filter((d) => matchesDrug(d, catalogQ)) : data.drugs) : []), [data, catalogQ]);
   const toLink = data ? data.unmappedNames.length + data.unmappedSkus.length : 0;
-  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null, ncc: null, "chup-hop": null, "doanh-thu": null, "dat-hang": null };
+  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null, ncc: null, "chup-hop": null, "doanh-thu": null, "dat-hang": null, "ton-kho": null };
   const tabKeys = (e: React.KeyboardEvent, i: number) => {
     const j = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : -1;
     if (j < 0) return;
     e.preventDefault(); go(TABS[j].id); document.getElementById(`tab-${TABS[j].id}`)?.focus();
   };
   // these tabs read their own numbers and never wait for the drug data
-  const ownData = tab === "doanh-thu" || tab === "dat-hang" || tab === "chup-hop";
+  const ownData = tab === "doanh-thu" || tab === "ton-kho" || tab === "dat-hang" || tab === "chup-hop";
   const panel = (id: Tab) => ({ role: "tabpanel", id: `panel-${id}`, "aria-labelledby": `tab-${id}`, hidden: tab !== id, className: "p-3 sm:p-4" }) as const;
 
   return (
@@ -179,7 +181,7 @@ export function PharmacyDrugs() {
           <div className="flex flex-wrap items-center gap-2 py-1.5">
             {/* How fresh our DAV list is; kept mounted so a running refresh survives a tab switch. */}
             <div className={tab === "nhap" ? "" : "hidden"}><DavRefresh /></div>
-            <Button variant="outline" size="sm" className={tab === "dat-hang" || tab === "chup-hop" ? "hidden" : ""} onClick={() => void load()} title="Tải lại danh mục và danh sách cần gắn">
+            <Button variant="outline" size="sm" className={tab === "dat-hang" || tab === "ton-kho" || tab === "chup-hop" ? "hidden" : ""} onClick={() => void load()} title="Tải lại danh mục và danh sách cần gắn">
               <RefreshCw aria-hidden="true" /> <span className="hidden sm:inline">Tải lại</span>
             </Button>
           </div>
@@ -188,6 +190,7 @@ export function PharmacyDrugs() {
 
       {/* Doanh thu needs none of the drug data, so it never waits for it (or its errors). */}
       <section {...panel("chup-hop")}>{tab === "chup-hop" && <PharmacyBoxPhotos />}</section>
+      <section {...panel("ton-kho")}>{tab === "ton-kho" && <PharmacyStock />}</section>
       <section {...panel("doanh-thu")}>{tab === "doanh-thu" && <PharmacyRevenue />}</section>
       {/* 1. Đặt hàng reads its own numbers (/api/pharmacy/restock), so it never waits for the drug data;
           kept mounted (hidden) so typed quantities survive a tab switch. */}

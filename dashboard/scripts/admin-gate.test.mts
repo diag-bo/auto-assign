@@ -22,7 +22,7 @@ const OPEN = new Set([
   "/api/pharmacy/dav", "/api/pharmacy/dav-registry", "/api/pharmacy/dav-registry/refresh", "/api/pharmacy/drugs",
   "/api/pharmacy/imports", "/api/pharmacy/import-draft", "/api/pharmacy/shared", "/api/pharmacy/kiotviet", "/api/pharmacy/link", "/api/pharmacy/vendor-docs",
   "/api/pharmacy/vendor-docs/file", "/api/pharmacy/box-photos", "/api/pharmacy/vendors",
-  "/api/pharmacy/restock", "/api/pharmacy/orders", "/api/pharmacy/orders/file", "/api/pharmacy/reg-audit",
+  "/api/pharmacy/restock", "/api/pharmacy/orders", "/api/pharmacy/orders/file", "/api/pharmacy/reg-audit", "/api/pharmacy/products",
   // own sign-in (pharmacist or delivery-admin, lib/pharmacy-session.ts)
   "/api/pharmacy/login", "/api/pharmacy/revenue-report",
   "/api/ao", "/api/ao/draft", "/api/ao/exclusions", "/api/ao/prints", "/api/assign/cron", "/api/audit",
