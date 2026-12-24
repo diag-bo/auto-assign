@@ -343,6 +343,20 @@ assert.equal(await isNear({ lat: 10.775, lon: 106.673 }, null), false);
   // One client with, one without → the whole booking is refused.
   assert.equal(typeof parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img] }, { customer_id: "C2", kind: "VT", files: [] }] }, false), "string");
   ok(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [] }, { customer_id: "C2", kind: "VT", files: [] }] }, true));
+  // The dashboard only: an Item Transfer Code stands in for the photo, first in the note.
+  const coded = (transfer_code: unknown, note = "") => ({ deliveries: [{ customer_id: "C1", kind: "VT", note, transfer_code, files: [] }] });
+  const parsed = parseBooking(coded("  IT  0123 ", "gọi trước"), false, true);
+  assert.ok(typeof parsed !== "string");
+  assert.equal(parsed[0].note, "Item Transfer Code: IT 0123 — gọi trước");
+  assert.equal((parseBooking(coded("IT1"), false, true) as { note: string }[])[0].note, "Item Transfer Code: IT1");
+  // Pasted with the slip's label → only the code is kept; the label alone is no code.
+  for (const v of ["No/Số:IT3267061", "No/Số: IT3267061", "Số: IT3267061", "IT3267061", "No/Số:IT3267061".normalize("NFD")]) {
+    assert.equal((parseBooking(coded(v), false, true) as { note: string }[])[0].note, "Item Transfer Code: IT3267061");
+  }
+  assert.equal(typeof parseBooking(coded("No/Số:"), false, true), "string");
+  assert.equal(parseBooking(coded("IT1"), false), "Mỗi khách hàng cần ít nhất một ảnh kết quả / vật tư.");
+  assert.equal(parseBooking(coded("   "), false, true), "Mỗi khách hàng cần ít nhất một ảnh hoặc Item Transfer Code.");
+  assert.equal(parseBooking(coded("x".repeat(61)), false, true), "Item Transfer Code tối đa 60 ký tự.");
   // The old limits still hold.
   assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [img, img, img, img] }] }, false), "Tối đa 3 ảnh mỗi khách hàng.");
   assert.equal(parseBooking({ deliveries: [{ customer_id: "C1", kind: "KQ", files: [{ name: "x.exe", dataUrl: "data:application/x-msdownload;base64,AA" }] }] }, false), "Chỉ nhận ảnh hoặc PDF.");

@@ -13,6 +13,7 @@ import { Camera, Check, Loader2, Package, Paperclip, Plus, RefreshCw, Search, Se
 import { shrink } from "@/components/correction-form";
 import { MAX_PROOF_BYTES, MAX_PROOF_FILES } from "@/lib/pay-corrections";
 import { placeLabel } from "@/lib/place-label";
+import { TRANSFER_CODE_MAX, cleanTransferCode } from "@/lib/kqvt-request";
 import { PasteImageBox, clipboardFiles } from "@/components/paste-image-box";
 
 /** How long a booking with photos may take before it is sent again without them
@@ -48,7 +49,7 @@ export async function fit(file: File, budget: number): Promise<{ name: string; d
 
 interface Customer { customer_id: string; customer_name: string; address_line_1?: string | null }
 const KINDS = [["KQ", "Kết quả"], ["VT", "Vật tư"], ["KV", "Kết quả + Vật tư"]] as const;
-interface Row { c: Customer; kind: (typeof KINDS)[number][0]; note: string; files: File[] }
+interface Row { c: Customer; kind: (typeof KINDS)[number][0]; note: string; /** Item Transfer Code, admin only: stands in for a photo. */ code: string; files: File[] }
 
 interface Booking { bid: string; ts: string; client: string; text: string; note: string; links?: string[]; status: string; tone: "wait" | "move" | "done" | "off"; job: number | null; cancellable: boolean; goable: boolean; /** YYYY-MM-DD, only when booked before today. */ day?: string }
 
@@ -121,7 +122,8 @@ function Booked({ list, loading, onRefresh, onCancel, onGo, busy, error }: {
  *  sales mode), the form open from the start, and no PSC booking list.
  *  `admin`: the dashboard's "Giao KQ/VT" — every client this PSC may serve (the
  *  route's admin mode), the form open from the start, and the PSC's booking list, which
- *  also keeps unfinished bookings from the 6 days before, marked with their date. */
+ *  also keeps unfinished bookings from the 6 days before, marked with their date. Only
+ *  here an Item Transfer Code may replace the photo (user, 2026-12-24). */
 export function DeliveryBooking({ pickup, date, sales = false, admin = false }: { pickup: string; date: string; sales?: boolean; admin?: boolean }) {
   const mode = sales ? { sales: 1 } : admin ? { admin: 1 } : {};
   const modeQs = sales ? "&sales=1" : admin ? "&admin=1" : "";
@@ -194,14 +196,15 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
     return () => { clearTimeout(t); ac.abort(); };
   }, [q, pickup, modeQs]);
 
-  // Clients with no photo yet: the send button waits for them.
-  const missing = rows.filter((r) => !r.files.length).length;
+  // Clients with no photo (nor, for the dashboard, a code) yet: the send button waits for them.
+  const ready = (r: Row) => r.files.length > 0 || (admin && !!cleanTransferCode(r.code));
+  const missing = rows.filter((r) => !ready(r)).length;
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
   // Pasted (Ctrl+V anywhere in the client's card, or the "Dán ảnh" box) or picked.
   const addFiles = (i: number, files: File[]) =>
     setRows((rs) => rs.map((r, k) => (k === i ? { ...r, files: [...r.files, ...files].slice(0, MAX_PROOF_FILES) } : r)));
   const add = (c: Customer) => {
-    if (!rows.some((r) => r.c.customer_id === c.customer_id)) setRows([...rows, { c, kind: "KQ", note: "", files: [] }]);
+    if (!rows.some((r) => r.c.customer_id === c.customer_id)) setRows([...rows, { c, kind: "KQ", note: "", code: "", files: [] }]);
     setQ(""); setHits([]);
   };
 
@@ -224,13 +227,13 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
         // ~4.5 MB a request is dropped with no answer at all.
         const budget = Math.min(300_000, Math.floor(MAX_PROOF_BYTES * 0.9 / Math.max(1, count)));
         const deliveries = await Promise.all(snapshot.map(async (r) => ({
-          customer_id: r.c.customer_id, kind: r.kind, note: r.note,
+          customer_id: r.c.customer_id, kind: r.kind, note: r.note, ...(admin && cleanTransferCode(r.code) ? { transfer_code: cleanTransferCode(r.code) } : {}),
           // A file that stays too big (a PDF, a photo the phone cannot read) is left off.
           files: (await Promise.all(r.files.map((f) => fit(f, budget).catch(() => null))))
             .filter((f): f is { name: string; dataUrl: string } => !!f && bytesOf(f.dataUrl) <= budget),
         })));
-        // A photo is required: a client whose every file was left off goes nowhere.
-        const bare = snapshot.filter((_, i) => !deliveries[i].files.length);
+        // A photo (or code) is required: a client whose every file was left off goes nowhere.
+        const bare = snapshot.filter((r, i) => !deliveries[i].files.length && !(admin && cleanTransferCode(r.code)));
         if (bare.length) {
           why = `Ảnh / tệp quá lớn, không gửi được: ${bare.map((r) => placeLabel(r.c.customer_name)).join(", ")}. Chụp ảnh lại hoặc chọn tệp nhỏ hơn.`;
           throw new Error(why);
@@ -250,7 +253,7 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           clearTimeout(t);
         }
         if (!res) {
-          res = await post({ pickup, deliveries: deliveries.map((d) => ({ ...d, files: [] })), photo_fallback: true, ...mode });
+          res = await post({ pickup, deliveries: deliveries.map((d) => ({ ...d, files: [] })), ...(photos ? { photo_fallback: true } : {}), ...mode });
           if (photos && res.status === 409) res = new Response("{}", { status: 202 });
         }
         if (!res.ok) {
@@ -343,6 +346,11 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           </div>
           <textarea value={r.note} maxLength={300} onChange={(e) => set(i, { note: e.target.value })} placeholder="Ghi chú cho tài xế"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm min-h-[56px]" />
+          {admin && (
+            <input value={r.code} maxLength={TRANSFER_CODE_MAX} onChange={(e) => set(i, { code: e.target.value })}
+              aria-label="Item Transfer Code" placeholder="Item Transfer Code, vd IT3267061 (nếu không có ảnh)" autoComplete="off"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm min-h-[44px]" />
+          )}
           {r.files.map((f, k) => (
             <div key={k} className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5">
               <Paperclip aria-hidden className="w-3 h-3 shrink-0 text-slate-400" />
@@ -352,8 +360,8 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
           ))}
           {r.files.length < MAX_PROOF_FILES && (
             <div className="flex gap-2">
-              <label className={`flex flex-1 items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold border border-dashed rounded-lg cursor-pointer ${r.files.length ? "text-blue-700 border-blue-300" : "text-red-700 border-red-400 bg-red-50"}`}>
-                <Camera aria-hidden className="w-3.5 h-3.5" /> {r.files.length ? "Thêm ảnh hoặc tệp" : "Chụp ảnh kết quả / vật tư (bắt buộc)"}
+              <label className={`flex flex-1 items-center justify-center gap-1.5 min-h-[44px] text-xs font-semibold border border-dashed rounded-lg cursor-pointer ${ready(r) ? "text-blue-700 border-blue-300" : "text-red-700 border-red-400 bg-red-50"}`}>
+                <Camera aria-hidden className="w-3.5 h-3.5" /> {r.files.length ? "Thêm ảnh hoặc tệp" : !admin ? "Chụp ảnh kết quả / vật tư (bắt buộc)" : ready(r) ? "Thêm ảnh (không bắt buộc)" : "Ảnh kết quả / vật tư, hoặc nhập code ở trên"}
                 <input type="file" accept="image/*,application/pdf" multiple className="sr-only"
                   onChange={(e) => { addFiles(i, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
               </label>
@@ -368,7 +376,7 @@ export function DeliveryBooking({ pickup, date, sales = false, admin = false }: 
       {rows.length > 0 && (<>
         {missing > 0 && (
           <p className="text-xs font-medium text-red-700 flex items-center gap-1.5">
-            <Camera aria-hidden className="w-3.5 h-3.5 shrink-0" />Còn {missing} khách hàng chưa có ảnh
+            <Camera aria-hidden className="w-3.5 h-3.5 shrink-0" />Còn {missing} khách hàng chưa có ảnh{admin ? " hoặc Item Transfer Code" : ""}
           </p>
         )}
         <button onClick={submit} disabled={missing > 0}

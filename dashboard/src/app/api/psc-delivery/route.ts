@@ -15,7 +15,8 @@
  *
  * The dashboard books with `admin: 1` and the dashboard sign-in (admin_session): any
  * PSC, and every active client that PSC may hold items for — the /sales rule
- * (salesCustomers) without the owner filter.
+ * (salesCustomers) without the owner filter. There a `transfer_code` per client may stand
+ * in for the photo (parseBooking).
  *
  * Photos/files ride as public links in the drop-off note, uploaded through the same
  * Cartrack carrier as "Cập nhật công" (lib/cartrack-files.ts). The /qr page is open
@@ -185,7 +186,7 @@ export async function POST(req: NextRequest) {
   const route = PSC_ROUTES.find((r) => r.pickup === body?.pickup);
   if (!route) return NextResponse.json({ error: "Chi nhánh không hợp lệ." }, { status: 400 });
   const photoFallback = body?.photo_fallback === true;
-  const deliveries = parseBooking(body, photoFallback);
+  const deliveries = parseBooking(body, photoFallback, !!body?.admin);
   if (typeof deliveries === "string") return NextResponse.json({ error: deliveries }, { status: 400 });
   if (deliveries.some((d) => !UUID.test(d.customer_id))) {
     return NextResponse.json({ error: "Khách hàng không hợp lệ." }, { status: 400 });
