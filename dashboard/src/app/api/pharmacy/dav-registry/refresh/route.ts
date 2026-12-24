@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DAV_API, davPageBody, davRegistryRows, parseDavItems, RENEWAL_COLUMNS, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
+import { DAV_API, davPageBody, davRegistryRows, OLD_REG_COLUMN, parseDavItems, RENEWAL_COLUMNS, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
 import { sbUpsert } from "@/lib/supabase-rest";
 
 // ── POST /api/pharmacy/dav-registry/refresh?skip=N&at=<iso> — copy ONE DAV page ─
@@ -41,9 +41,14 @@ export async function POST(req: NextRequest) {
   /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
   const total = Number((json as any)?.result?.totalCount ?? 0);
   const items = parseDavItems(json);
-  const rows = davRegistryRows(items, at, list === "otc");
+  let rows: Record<string, unknown>[] = davRegistryRows(items, at, list === "otc");
   try {
-    const stored = await sbUpsert("pharmacy_dav_registry", rows, "reg_no");
+    const stored = await sbUpsert("pharmacy_dav_registry", rows, "reg_no").catch((e) => {
+      // Migration 20261224090000 not run: store the rest. `search` still holds the old number.
+      if (!String(e).includes(OLD_REG_COLUMN)) throw e;
+      rows = rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== OLD_REG_COLUMN)));
+      return sbUpsert("pharmacy_dav_registry", rows, "reg_no");
+    });
     return NextResponse.json({ got: items.length, stored, total, next: skip + items.length });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

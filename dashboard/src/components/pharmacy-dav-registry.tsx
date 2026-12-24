@@ -90,7 +90,7 @@ export function DrugNameBox({ value, onChange, onPick, className, compact, disab
             <li key={it.reg_no} id={`dav-opt-${i}`} role="option" aria-selected={i === active}
               onMouseDown={(e) => { e.preventDefault(); pick(it); }} onMouseEnter={() => setActive(i)}
               className={`cursor-pointer px-2.5 py-1.5 text-sm ${i === active ? "bg-sky-50" : ""}`}>
-              <span className="font-medium text-slate-900">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}</span>
+              <span className="font-medium text-slate-900">{it.product}</span> <span className="text-xs text-slate-500">{it.reg_no}{it.old_reg_no ? ` (SĐK cũ: ${it.old_reg_no})` : ""}</span>
               {it.withdrawn ? <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">đã rút số</span>
                 : it.expired && it.continued ? <span className="ml-1 rounded bg-amber-100 px-1 text-[11px] text-amber-900" title={`Hết hạn nhưng đã nộp hồ sơ gia hạn${it.renewal_no ? ` ${it.renewal_no}` : ""}: được tiếp tục sử dụng (Luật Dược 44/2024, Điều 56 khoản 8 điểm c)`}>đang gia hạn</span>
                 : it.expired ? <span className="ml-1 rounded bg-red-100 px-1 text-[11px] text-red-800">hết hạn</span> : null}

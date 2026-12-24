@@ -56,7 +56,16 @@ export function davRequestBody(q: string, max = 10) {
   };
 }
 
+/** The same lookup by DAV's "SĐK cũ": a renewed licence is listed under its new
+ *  number only, while the box on the shelf still carries the old one (VN-15514-12 =
+ *  300110035826 since 29/05/2026). Asked only when the number itself finds nothing. */
+export function davOldNumberBody(q: string, max = 10) {
+  return { KichHoat: true, skipCount: 0, maxResultCount: max, sorting: null, SoDangKyThuoc: { soDangKyCu: q.trim().toUpperCase() } };
+}
+
 export interface DavItem {
+  /** DAV's "SĐK cũ": the number this licence had before it was renewed; "" when none. */
+  old_reg_no?: string;
   reg_no: string; product: string; ingredient: string; strength: string; dosage_form: string;
   active: string;   // DAV's raw "Hoạt chất chính": ingredients WITH amounts, as written
   packaging: string; maker: string; company: string; country: string;
@@ -91,8 +100,10 @@ export function parseDavItems(json: any): DavItem[] {
     const base = x?.thongTinThuocCoBan ?? {};
     const mk = x?.congTySanXuat ?? {};
     const exp: string | null = x?.thongTinDangKyThuoc?.ngayHetHanSoDangKy ?? null;
+    const reg = String(x?.soDangKy ?? ""), old = String(x?.soDangKyCu ?? "").trim().toUpperCase();
     return {
-      reg_no: String(x?.soDangKy ?? ""),
+      reg_no: reg,
+      old_reg_no: old === reg.trim().toUpperCase() ? "" : old,   // DAV repeats the number itself on some rows
       product: String(x?.tenThuoc ?? "").trim(),
       ingredient: cleanIngredient(String(base.hoatChatChinh ?? "")),
       strength: cleanStrength(String(base.hamLuong ?? "")),
@@ -171,16 +182,19 @@ export function davPageBody(skip: number, max = REFRESH_PAGE, list: DavList = "a
 /** The columns migration 20261216090000 added; a copy without them drops these. */
 export const RENEWAL_COLUMNS = ["continued", "renewal_no", "renewal_received", "withdrawn", "otc"] as const;
 
+/** Added by migration 20261224090000; a copy without it drops only this one. */
+export const OLD_REG_COLUMN = "old_reg_no";
+
 /** `otc` is written ONLY by the OTC list's pages, so a registry page never clears it. */
 export function davRegistryRow(it: DavItem, at: string, otc = false) {
   const day = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null);
   return {
     continued: !!it.continued, renewal_no: it.renewal_no ?? "", renewal_received: day(it.renewal_received), withdrawn: !!it.withdrawn,
     ...(otc ? { otc: true } : {}),
-    reg_no: it.reg_no.trim().toUpperCase(), product: it.product, ingredient: it.ingredient, strength: it.strength, active: it.active,
+    reg_no: it.reg_no.trim().toUpperCase(), old_reg_no: it.old_reg_no ?? "", product: it.product, ingredient: it.ingredient, strength: it.strength, active: it.active,
     dosage_form: it.dosage_form, packaging: it.packaging, company: it.company, country: it.country,
     expires: it.expires && /^\d{4}-\d{2}-\d{2}$/.test(it.expires) ? it.expires : null, expired: it.expired,
-    search: fold([it.product, it.reg_no, it.ingredient].join(" ")), refreshed_at: at,
+    search: fold([it.product, it.reg_no, it.ingredient, it.old_reg_no ?? ""].join(" ")), refreshed_at: at,
   };
 }
 

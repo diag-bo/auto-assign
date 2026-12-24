@@ -48,6 +48,8 @@ assert.equal(p.RepeatGuarantee.RetailerId, 501132223);
 assert.equal(Object.fromEntries(parts).PrescriptionStatus, "1");
 assert.equal(Object.fromEntries(parts).DrugGroupCode, "");
 assert.equal(Object.fromEntries(parts).DrugCode, "");
+// No DrugCode, so KiotViet must be told it is the shop's own medicine, or it files it as "Hàng hóa".
+assert.equal(Object.fromEntries(parts).IsRetailerMedicine, "true");
 
 const free = Object.fromEntries(addManyParts({ ...lyp, regNo: "", prescription: false, dosageForm: "" }, 1));
 assert.equal(free.PrescriptionStatus, "0");

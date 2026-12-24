@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { KiotAuthError, listProducts } from "@/lib/kiotviet";
 import { regNoCandidates } from "@/lib/pharmacy-decree163";
-import { auditProducts, countFlags, inList, suggestKeyword, type DavCandidate, type RegStatus } from "@/lib/pharmacy-reg-audit";
+import { auditProducts, countFlags, inList, suggestKeyword, type DavCandidate, type RegStatus, type Successor } from "@/lib/pharmacy-reg-audit";
 import { sbSelect } from "@/lib/supabase-rest";
 
 // ── GET /api/pharmacy/reg-audit — Danh mục → "Kiểm tra SĐK" ──────────────────
@@ -45,6 +45,17 @@ async function statusesFor(regs: string[]): Promise<{ map: Map<string, RegStatus
   }
 }
 
+/** Rows of the DAV copy whose "SĐK cũ" is one of these numbers. Empty before
+ *  migration 20261224090000 or when the read fails: the audit then says what it did. */
+async function successorsOf(regs: string[]): Promise<Successor[]> {
+  const reads: Promise<Successor[]>[] = [];
+  for (let i = 0; i < regs.length; i += 80) {
+    reads.push(sbSelect<Successor>("pharmacy_dav_registry",
+      `select=reg_no,old_reg_no,product,expires,expired,continued,withdrawn&old_reg_no=${inList(regs.slice(i, i + 80))}`).catch(() => []));
+  }
+  return (await Promise.all(reads)).flat();
+}
+
 /** Still-valid DAV rows whose name holds one of the words: candidates for "Số mới".
  *  5 words a read (Supabase answers at most 1,000 rows); a missing table or a failed read only means no suggestions. */
 async function davByName(keys: string[]): Promise<DavCandidate[]> {
@@ -63,10 +74,11 @@ export async function GET() {
     const regs = [...new Set(products.flatMap((p) => regNoCandidates(p.regNo)))];
     const { map, source } = regs.length ? await statusesFor(regs) : { map: new Map<string, RegStatus>(), source: "view" as const };
     const items = products.map((p) => ({ code: p.code, name: p.name, onHand: p.onHand, regNo: p.regNo }));
+    const successors = await successorsOf(regs.filter((r) => !map.has(r)));
     // First pass finds what is flagged; only those names are looked up for a new number.
-    const flagged = auditProducts(items, map).filter((r) => r.flag !== "OK" && (r.category === "DRUG" || r.category === "UNKNOWN"));
+    const flagged = auditProducts(items, map, [], successors).filter((r) => r.flag !== "OK" && r.flag !== "RENEWED" && (r.category === "DRUG" || r.category === "UNKNOWN"));
     const keys = [...new Set(flagged.map((r) => suggestKeyword(r.name)).filter(Boolean))];
-    const rows = auditProducts(items, map, keys.length ? await davByName(keys) : []);
+    const rows = auditProducts(items, map, keys.length ? await davByName(keys) : [], successors);
     return NextResponse.json({
       rows, counts: countFlags(rows), products: products.length, with_reg: products.filter((p) => p.regNo).length,
       source, checked_at: new Date().toISOString(),

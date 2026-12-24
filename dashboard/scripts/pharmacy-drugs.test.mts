@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davPageBody, davRegistryRows, davRequestBody, licenceValid, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davOldNumberBody, davPageBody, davRegistryRows, davRequestBody, licenceValid, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -34,7 +34,7 @@ const items = parseDavItems({ result: { totalCount: 1, items: [{
   thongTinThuocCoBan: { dangBaoChe: "Viên nang cứng", dongGoi: "Hộp 3 vỉ x 10 viên nang cứng", hamLuong: "Fenofibrate 200mg", hoatChatChinh: "Fenofibrate 200mg" },
   congTySanXuat: { tenCongTySanXuat: "Recipharm Fontaine", nuocSanXuat: "France" },
 }] } });
-assert.deepEqual(items, [{ reg_no: "VN-17205-13", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg", active: "Fenofibrate 200mg",
+assert.deepEqual(items, [{ reg_no: "VN-17205-13", old_reg_no: "", product: "Lipanthyl 200M", ingredient: "Fenofibrate", strength: "200mg", active: "Fenofibrate 200mg",
   dosage_form: "Viên nang cứng", packaging: "Hộp 3 vỉ x 10 viên nang cứng", maker: "Recipharm Fontaine, France", company: "Recipharm Fontaine", country: "France",
   expires: "2027-12-30", expired: false, continued: false, renewal_no: "", renewal_received: null, withdrawn: false }]);
 
@@ -58,6 +58,18 @@ assert.equal(rowRenewing.continued, true);
 assert.equal(rowRenewing.renewal_received, "2026-08-23");
 assert.equal("otc" in rowRenewing, false);   // a registry page never touches the OTC mark
 assert.equal(davRegistryRows([renewing], "2026-12-16T00:00:00.000Z", true)[0].otc, true);
+// Lipanthyl Supra as DAV answered on 2026-12-24: renewed under a new number, the old
+// one in soDangKyCu. Found by either number; a row repeating its own number has no old one.
+assert.deepEqual(davOldNumberBody("vn-15514-12").SoDangKyThuoc, { soDangKyCu: "VN-15514-12" });
+const [renewed, same] = parseDavItems({ result: { items: [
+  { soDangKy: "300110035826", soDangKyCu: "VN-15514-12", tenThuoc: "Lipanthyl supra 160mg" },
+  { soDangKy: "VN-18154-14", soDangKyCu: "VN-18154-14", tenThuoc: "X" },
+] } });
+assert.equal(renewed.old_reg_no, "VN-15514-12");
+assert.equal(same.old_reg_no, "");
+const [rowRenewed] = davRegistryRows([renewed], "2026-12-24T00:00:00.000Z");
+assert.equal(rowRenewed.old_reg_no, "VN-15514-12");
+assert.match(rowRenewed.search, /300110035826.*vn-15514-12/);
 // The OTC list = the same endpoint, filtered the way DAV's /congbothuockhongkedon page does.
 assert.deepEqual(davPageBody(500, 500, "otc").SoDangKyThuoc, { thongTinThuocCoBan_LoaiThuocId: 1 });
 

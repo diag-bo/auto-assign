@@ -7,10 +7,10 @@
 
 import { categoryLabel, classifyRegNo, regNoCandidates, type Category } from "@/lib/pharmacy-decree163";
 
-export type AuditFlag = "EXPIRED" | "NOT_IN_DAV" | "MALFORMED" | "NAME_DIFFERS" | "MISSING" | "RENEWING" | "OK";
+export type AuditFlag = "EXPIRED" | "NOT_IN_DAV" | "MALFORMED" | "NAME_DIFFERS" | "MISSING" | "RENEWED" | "RENEWING" | "OK";
 
 /** Worst first: the order the list is shown in. */
-export const FLAG_ORDER: AuditFlag[] = ["EXPIRED", "NOT_IN_DAV", "MALFORMED", "NAME_DIFFERS", "MISSING", "RENEWING", "OK"];
+export const FLAG_ORDER: AuditFlag[] = ["EXPIRED", "NOT_IN_DAV", "MALFORMED", "NAME_DIFFERS", "MISSING", "RENEWED", "RENEWING", "OK"];
 
 export const FLAG_LABEL: Record<AuditFlag, string> = {
   EXPIRED: "Hết hiệu lực",
@@ -18,6 +18,7 @@ export const FLAG_LABEL: Record<AuditFlag, string> = {
   MALFORMED: "SĐK sai mẫu",
   NAME_DIFFERS: "Tên khác DAV",
   MISSING: "Chưa có SĐK",
+  RENEWED: "Đã đổi số mới",
   RENEWING: "Đang gia hạn",
   OK: "Đạt",
 };
@@ -54,6 +55,9 @@ export interface AuditRow {
    *  box probably carries now. A hint for a person to check, never written anywhere. */
   suggest: Suggestion[];
 }
+
+/** The licence that replaced an old number: DAV's "SĐK cũ" (migration 20261224090000). */
+export interface Successor { reg_no: string; old_reg_no: string; product: string; expires: string | null; expired: boolean; continued: boolean; withdrawn: boolean }
 
 /** A still-valid row of the DAV copy (pharmacy_dav_registry). */
 export interface DavCandidate { reg_no: string; product: string; strength: string; expires: string | null }
@@ -133,7 +137,8 @@ function pickNumber(raw: string, statuses: Map<string, RegStatus>) {
   return { c, others: all.length - 1 };
 }
 
-export function auditProducts(products: AuditProduct[], statuses: Map<string, RegStatus>, dav: DavCandidate[] = []): AuditRow[] {
+export function auditProducts(products: AuditProduct[], statuses: Map<string, RegStatus>, dav: DavCandidate[] = [], successors: Successor[] = []): AuditRow[] {
+  const next = new Map(successors.filter((s) => s.old_reg_no && !s.withdrawn && (!s.expired || s.continued)).map((s) => [s.old_reg_no.trim().toUpperCase(), s]));
   const rows = products.map((p): AuditRow => {
     const { c, others } = pickNumber(p.regNo, statuses);
     const st = c.regNo ? statuses.get(c.regNo) : undefined;
@@ -150,6 +155,14 @@ export function auditProducts(products: AuditProduct[], statuses: Map<string, Re
     if (st?.license_status === "HET_HIEU_LUC") {
       const on = ddmmyyyy(st.license_expires);
       return { ...base, flag: "EXPIRED", detail: `${st.status_source === "dav_registry" ? "DAV" : "Đã kiểm tra"}: hết hiệu lực${on ? ` từ ${on}` : ""}${st.dav_product ? ` (DAV ghi: ${st.dav_product})` : ""}` };
+    }
+    const nx = c.category === "DRUG" && !st ? next.get(c.regNo) : undefined;
+    if (nx) {
+      // Same drug, licence renewed under a new number. Boxes already made keep the old one.
+      const on = ddmmyyyy(nx.expires);
+      const seen = { ...base, davProduct: nx.product, expires: nx.expires };
+      if (namesDiffer(p.name, nx.product)) return { ...seen, flag: "NAME_DIFFERS", detail: `DAV ghi số này (nay là ${nx.reg_no}) cho "${nx.product}"` };
+      return { ...seen, flag: "RENEWED", detail: `SĐK cũ, nay là ${nx.reg_no}${on ? ` (hiệu lực đến ${on})` : ""}. Giữ số in trên hộp; đổi khi nhập lô in số mới.` };
     }
     if (c.category === "DRUG" && !st) {
       const traditional = c.drug?.traditional;
@@ -172,7 +185,7 @@ export function auditProducts(products: AuditProduct[], statuses: Map<string, Re
     return { ...base, flag: "OK", detail: checked };
   });
   for (const r of rows) {
-    if (r.flag === "OK" || r.flag === "RENEWING" || (r.category !== "DRUG" && r.category !== "UNKNOWN")) continue;
+    if (r.flag === "OK" || r.flag === "RENEWED" || r.flag === "RENEWING" || (r.category !== "DRUG" && r.category !== "UNKNOWN")) continue;
     r.suggest = pickSuggestions(r.name, dav, [r.normalized]);
   }
   const rank = (f: AuditFlag) => FLAG_ORDER.indexOf(f);

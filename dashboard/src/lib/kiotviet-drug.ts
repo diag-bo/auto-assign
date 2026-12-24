@@ -148,7 +148,9 @@ export function addManyParts(d: NewKiotDrug, retailerId: number): [string, strin
     ["CloneProductId", "0"],
     ["DeletedImageId", ""],
     ["ProductImageSuggestUrl", ""],
-    ["IsRetailerMedicine", "false"],
+    // KiotViet's form sends isMedicineProduct && !DrugCode (read 2026-12-24). "false" with
+    // no DrugCode filed every drug made 15/12-24/12 as "Hàng hóa", a type it cannot change.
+    ["IsRetailerMedicine", String(!goods)],
     ["DrugCode", ""],
     ["DrugUnit", ""],
     ["PackagingSpecifications", packaging],

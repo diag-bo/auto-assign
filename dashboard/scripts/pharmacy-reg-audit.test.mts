@@ -49,7 +49,7 @@ assert.match(by("CAODC-001").detail, /YDCT/);
 // Worst first, then most stock.
 assert.deepEqual(rows.map((r) => r.flag), ["EXPIRED", "NOT_IN_DAV", "NOT_IN_DAV", "MALFORMED", "NAME_DIFFERS", "MISSING", "OK", "OK", "OK"]);
 assert.deepEqual(rows.slice(1, 3).map((r) => r.code), ["NEWVD-001", "CAODC-001"]);
-assert.deepEqual(countFlags(rows), { EXPIRED: 1, NOT_IN_DAV: 2, MALFORMED: 1, NAME_DIFFERS: 1, MISSING: 1, RENEWING: 0, OK: 3 });
+assert.deepEqual(countFlags(rows), { EXPIRED: 1, NOT_IN_DAV: 2, MALFORMED: 1, NAME_DIFFERS: 1, MISSING: 1, RENEWED: 0, RENEWING: 0, OK: 3 });
 
 // After migration 20261216090000 the same number reads as renewing (DAV ticks
 // "được tiếp tục sử dụng"): sellable, shown as Đang gia hạn, no "new number" hunt.
@@ -136,5 +136,14 @@ assert.deepEqual(regs("CRESTOR 10 (Viên)", ["001110227726"]), []);   // its own
 assert.deepEqual(regs("Metformin STELLA 850 (Viên)"), ["VD-1-24", "VD-2-24"]); // the maker's own first
 assert.deepEqual(regs("Cegaric 80 (Viên)"), []);
 assert.deepEqual(pickSuggestions("Oldie 5", [{ reg_no: "VD-9-10", product: "Oldie", strength: "5mg", expires: null }], [], "2026-12-15").map((s) => s.regNo), ["VD-9-10"]); // undated only when nothing is dated
+
+// A box still printed with the number its licence had before renewal (DAV's "SĐK cũ").
+const nx = (old_reg_no: string, product: string, over = {}) => ({ reg_no: "300110035826", old_reg_no, product, expires: "2031-05-29", expired: false, continued: false, withdrawn: false, ...over });
+const old = (s: ReturnType<typeof nx>[]) => auditProducts([{ code: "LIPAN-002", name: "Lipanthyl Supra 160mg (Viên)", onHand: 180, regNo: "VN-15514-12" }], new Map(), [], s)[0];
+assert.equal(old([nx("VN-15514-12", "Lipanthyl supra 160mg")]).flag, "RENEWED");
+assert.match(old([nx("VN-15514-12", "Lipanthyl supra 160mg")]).detail, /300110035826.*29\/05\/2031/);
+assert.equal(old([nx("VN-15514-12", "Crestor 10mg")]).flag, "NAME_DIFFERS");           // someone else's old number
+assert.equal(old([nx("VN-15514-12", "Lipanthyl supra 160mg", { withdrawn: true })]).flag, "NOT_IN_DAV");
+assert.equal(old([]).flag, "NOT_IN_DAV");
 
 console.log("pharmacy-reg-audit: ok");
