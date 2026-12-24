@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-catalog.test.mts
  */
 import assert from "node:assert/strict";
-import { catalogFields, rxNamesFor } from "../src/lib/pharmacy-catalog.ts";
+import { catalogFields, movedCodes, rxNamesFor } from "../src/lib/pharmacy-catalog.ts";
 
 const forms = ["oral solid", "oral liquid", "topical"];
 
@@ -21,6 +21,13 @@ assert.deepEqual(catalogFields({ active: "Gạc vô trùng" }, forms), { ingredi
 // Nothing at all: no ingredient, so the caller adds nothing.
 assert.equal(catalogFields({}, forms).ingredient, "");
 console.log("empty: ok");
+
+// A code KiotViet gives to a new product leaves the old row, with its drug if it is the same drug.
+const held = [{ kiotviet_id: 1, code: "PROPR-001", name: "Propranolol (Viên)", drug_id: 7 }, { kiotviet_id: 2, code: "TOROP-001", name: "Toropi 10 (Viên)", drug_id: 8 }];
+assert.deepEqual(movedCodes(held, [{ id: 9, code: "PROPR-001", name: "Propranolol (Viên)" }, { id: 2, code: "TOROP-001", name: "Toropi 10 (Viên)" }]),
+  [{ from: 1, to: 9, parked: "PROPR-001-OLD-1", drug_id: 7 }]);
+assert.equal(movedCodes(held, [{ id: 9, code: "PROPR-001", name: "Khác (Viên)" }])[0].drug_id, null);
+console.log("moved code: ok");
 
 // Prescribed names it clears: its own name, or ingredient + strength both matching.
 const review = [

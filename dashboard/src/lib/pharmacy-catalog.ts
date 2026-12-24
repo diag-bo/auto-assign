@@ -2,6 +2,7 @@ import { sbInsert, sbPatch, sbSelect, sbSelectAll } from "@/lib/supabase-rest";
 import { cleanIngredient, cleanStrength, drugKey, pgInList, sameDrug, suggestForm, type DrugRow } from "@/lib/pharmacy-drugs";
 import { rxNamesFor, type RxName } from "@/lib/pharmacy-rx-match";
 export { rxNamesFor } from "@/lib/pharmacy-rx-match";
+import { isSameName, bareName } from "@/lib/pharmacy-pricing";
 
 // A drug created in KiotViet from the batch table goes straight into Danh mục
 // (user, 2026-12-09): otherwise the morning sync brings its SKU in with no drug and
@@ -24,6 +25,31 @@ export function catalogFields(c: CatalogInput, forms: string[]): { ingredient: s
   return { ingredient, strength: /\d/.test(strength) ? strength : "", form: suggestForm(c.dosage_form ?? "", forms) };
 }
 
+interface HeldCode { kiotviet_id: number; code: string; name: string; drug_id: number | null }
+
+/** Our rows holding a code KiotViet now gives to ANOTHER product. `drug_id` moves with
+ *  the code only when the name is the same: a reused code can be a different drug. */
+export function movedCodes(held: HeldCode[], live: { id: number; code: string; name: string }[]): { from: number; to: number; parked: string; drug_id: number | null }[] {
+  const byCode = new Map(live.map((p) => [p.code, p]));
+  return held.flatMap((h) => {
+    const p = byCode.get(h.code);
+    return !p || p.id === h.kiotviet_id ? [] : [{
+      from: h.kiotviet_id, to: p.id, parked: `${h.code}-OLD-${h.kiotviet_id}`,
+      drug_id: isSameName(bareName(h.name), bareName(p.name)) ? h.drug_id : null,
+    }];
+  });
+}
+
+/** A product replaced in KiotViet under the same code (2026-12-24: a type cannot be
+ *  changed, so PROPR-001 was made again). `code` is unique here, so the old row must
+ *  let go of it first, or the whole morning sync is refused. Returns the links to
+ *  put on the new rows once they exist. */
+export async function releaseMovedCodes(live: { id: number; code: string; name: string }[], held: HeldCode[]): Promise<{ to: number; drug_id: number }[]> {
+  const moved = movedCodes(held, live);
+  for (const m of moved) await sbPatch("pharmacy_skus", `kiotviet_id=eq.${m.from}`, { code: m.parked });
+  return moved.flatMap((m) => (m.drug_id == null ? [] : [{ to: m.to, drug_id: m.drug_id }]));
+}
+
 /** Never throws: the KiotViet product exists either way, and a miss here only
  *  leaves the SKU for "Cần gắn thuốc", as before. */
 export async function catalogNewSku(sku: NewSku, c: CatalogInput, note: string): Promise<{ drug_id: number; added: boolean; names: number } | { error: string }> {
@@ -42,6 +68,7 @@ export async function catalogNewSku(sku: NewSku, c: CatalogInput, note: string):
     }
     const [row] = await sbSelect<{ drug_id: number | null }>("pharmacy_skus", `select=drug_id&kiotviet_id=eq.${sku.id}`);
     if (!row) {
+      await releaseMovedCodes([sku], await sbSelect<HeldCode>("pharmacy_skus", `select=kiotviet_id,code,name,drug_id&code=eq.${encodeURIComponent(sku.code)}`));
       await sbInsert("pharmacy_skus", [{
         kiotviet_id: sku.id, code: sku.code, name: sku.name, unit: sku.unit, packaging: sku.packaging,
         base_price: sku.basePrice, drug_id: drug.id, is_active: true,

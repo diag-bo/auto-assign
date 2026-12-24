@@ -1,7 +1,8 @@
 import { listProducts } from "./kiotviet";
 import { receptionistFetch } from "./labcenter";
 import { sharedRedis } from "./redis";
-import { missingPharmacySupabaseEnv, sbPatch, sbUpsert } from "./supabase-rest";
+import { releaseMovedCodes } from "./pharmacy-catalog";
+import { missingPharmacySupabaseEnv, sbPatch, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { addDays, vnDate, vnHoursMinutes } from "./time";
 
 // ── Diag Pharmacy inventory: the morning refresh ─────────────────────────────
@@ -46,11 +47,13 @@ export async function syncStock(day: string): Promise<{ skus: string[] }> {
   const products = await listProducts();
   if (products.length === 0) throw new Error("KiotViet trả về 0 sản phẩm");
   const now = new Date().toISOString();
+  const links = await releaseMovedCodes(products, await sbSelectAll("pharmacy_skus", "select=kiotviet_id,code,name,drug_id", "kiotviet_id"));
   await sbUpsert("pharmacy_skus", products.map((p) => ({
     kiotviet_id: p.id, code: p.code, name: p.name, unit: p.unit, category: p.category,
     active_element: p.activeElement, content: p.content, packaging: p.packaging,
     on_hand: p.onHand, cost: p.cost, base_price: p.basePrice, is_active: true, synced_at: now,
   })), "kiotviet_id"); // drug_id is ours: not in the payload, so never overwritten
+  for (const l of links) await sbPatch("pharmacy_skus", `kiotviet_id=eq.${l.to}&drug_id=is.null`, { drug_id: l.drug_id });
   await sbPatch("pharmacy_skus", `kiotviet_id=not.in.(${products.map((p) => p.id).join(",")})&is_active=is.true`, { is_active: false });
   await sbUpsert("pharmacy_stock_daily", products.map((p) => ({ day, kiotviet_id: p.id, on_hand: p.onHand })), "day,kiotviet_id");
   return { skus: products.map((p) => p.code) };
