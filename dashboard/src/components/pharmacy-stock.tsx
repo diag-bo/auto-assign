@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { RegAudit } from "@/components/pharmacy-reg-audit";
 import { matchesStock, type StockItem } from "@/lib/pharmacy-stock";
 
 // /pharmacy → "Tồn kho": look up any KiotViet product. Read once when the tab first
@@ -33,6 +34,7 @@ export function PharmacyStock() {
   const hits = useMemo(() => (data ? data.items.filter((i) => matchesStock(i, q)) : []), [data, q]);
 
   return (
+    <>
     <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="relative block min-w-60 flex-1">
@@ -77,5 +79,8 @@ export function PharmacyStock() {
         </>
       )}
     </div>
+    {/* From the Danh mục tab, removed 2026-12-24 (user): this one already finds products. */}
+    <RegAudit />
+    </>
   );
 }

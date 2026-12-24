@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Ban, BookmarkPlus, BookOpen, Boxes, Building2, Camera, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, Search, ShoppingCart, Stethoscope, Store, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Ban, BookmarkPlus, Boxes, Building2, Camera, FileSpreadsheet, Info, Link2, Loader2, PackagePlus, RefreshCw, ShoppingCart, Stethoscope, Store, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow, type StockPolicy } from "@/lib/pharmacy-drugs";
-import { codePrefix, isCleanCode } from "@/lib/pharmacy-pricing";
+import { cleanIngredient, cleanStrength, matchesDrug, type DrugRow } from "@/lib/pharmacy-drugs";
 import { DavRefresh } from "@/components/pharmacy-dav-registry";
 import { PharmacyImport, type RowSeed } from "@/components/pharmacy-import";
 import { PharmacyVendors } from "@/components/pharmacy-vendors";
@@ -13,7 +12,6 @@ import { PharmacyBoxPhotos } from "@/components/pharmacy-box-photos";
 import { PharmacyRevenue } from "@/components/pharmacy-revenue";
 import { PharmacyRestock } from "@/components/pharmacy-restock";
 import { PharmacyStock } from "@/components/pharmacy-stock";
-import { RegAudit } from "@/components/pharmacy-reg-audit";
 import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drugs/route";
 
 // /pharmacy, signed in: three tabs, one per job — new drugs to KiotViet + ERP +
@@ -22,24 +20,19 @@ import type { SkuCode, UnmappedName, UnmappedSku } from "@/app/api/pharmacy/drug
 // of one row does the same, price included.
 
 // One tab per job, named for the job rather than the data.
-type Tab = "dat-hang" | "ton-kho" | "nhap" | "gan" | "danh-muc" | "ncc" | "chup-hop" | "doanh-thu";
+type Tab = "dat-hang" | "ton-kho" | "nhap" | "gan" | "ncc" | "chup-hop" | "doanh-thu";
 const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   // Đặt hàng first, Thuốc mới its own tab after it (user, 2026-12-11).
   { id: "dat-hang", label: "Đặt hàng", icon: ShoppingCart },
   { id: "ton-kho", label: "Tồn kho", icon: Boxes },
   { id: "nhap", label: "Thuốc mới", icon: PackagePlus },
   { id: "gan", label: "Cần gắn thuốc", icon: Link2 },
-  { id: "danh-muc", label: "Danh mục", icon: BookOpen },
   { id: "ncc", label: "Nhà cung cấp", icon: Building2 },
   { id: "chup-hop", label: "Chụp hộp", icon: Camera },
   { id: "doanh-thu", label: "Doanh thu", icon: FileSpreadsheet },
 ];
 // No hash opens Đặt hàng; #mot / #add-drug (the one-drug tab, removed 2026-12-10) land on Thuốc mới.
-const tabFromHash = (h: string): Tab => (h === "#nhap" || h === "#mot" || h === "#add-drug" ? "nhap" : h === "#gan" ? "gan" : h === "#danh-muc" ? "danh-muc" : h === "#ncc" ? "ncc" : h === "#ton-kho" ? "ton-kho" : h === "#chup-hop" ? "chup-hop" : h === "#doanh-thu" ? "doanh-thu" : "dat-hang");
-
-const POLICY_LABEL: Record<StockPolicy, string> = {
-  stock: "Giữ trong kho", on_demand: "Mua khi có đơn", candidate: "Ứng viên nhập mới", not_stocking: "Không kinh doanh",
-};
+const tabFromHash = (h: string): Tab => (h === "#nhap" || h === "#mot" || h === "#add-drug" ? "nhap" : h === "#gan" ? "gan" : h === "#ncc" ? "ncc" : h === "#ton-kho" || h === "#danh-muc" ? "ton-kho" : h === "#chup-hop" ? "chup-hop" : h === "#doanh-thu" ? "doanh-thu" : "dat-hang");
 
 type Data = { drugs: DrugRow[]; forms: string[]; unmappedNames: UnmappedName[]; unmappedSkus: UnmappedSku[]; skuCodes: SkuCode[] };
 const drugLabel = (d: Pick<DrugRow, "ingredient" | "strength" | "form">) => [d.ingredient, d.strength, d.form].filter(Boolean).join(" · ");
@@ -90,9 +83,8 @@ export function PharmacyDrugs() {
   const [data, setData] = useState<Data | null>(null);
   const [loadError, setLoadError] = useState("");
   const [busyKey, setBusyKey] = useState("");
-  const [catalogQ, setCatalogQ] = useState("");
   const [seed, setSeed] = useState<RowSeed | null>(null);
-  // The open tab lives in the address (#nhap, #gan, #danh-muc) so a reload or a link lands on it.
+  // The open tab lives in the address (#nhap, #gan, #ton-kho) so a reload or a link lands on it.
   const [tab, setTab] = useState<Tab>("dat-hang");
   useEffect(() => {
     const read = () => setTab(tabFromHash(window.location.hash));
@@ -110,8 +102,6 @@ export function PharmacyDrugs() {
     catch (e) { setLoadError(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-
-  const badCodes = useMemo(() => (data?.skuCodes ?? []).filter((c) => !isCleanCode(c.code)), [data]);
 
   // "Nhập thuốc mới" from a prescribed name: a batch row with the name, ticked to it.
   const startFromName = (n: UnmappedName) => {
@@ -148,9 +138,8 @@ export function PharmacyDrugs() {
     } finally { setBusyKey(""); }
   };
 
-  const catalog = useMemo(() => (data ? (catalogQ.trim() ? data.drugs.filter((d) => matchesDrug(d, catalogQ)) : data.drugs) : []), [data, catalogQ]);
   const toLink = data ? data.unmappedNames.length + data.unmappedSkus.length : 0;
-  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, "danh-muc": data ? data.drugs.length : null, ncc: null, "chup-hop": null, "doanh-thu": null, "dat-hang": null, "ton-kho": null };
+  const count: Record<Tab, number | null> = { nhap: null, gan: data ? toLink : null, ncc: null, "chup-hop": null, "doanh-thu": null, "dat-hang": null, "ton-kho": null };
   const tabKeys = (e: React.KeyboardEvent, i: number) => {
     const j = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : -1;
     if (j < 0) return;
@@ -271,40 +260,6 @@ export function PharmacyDrugs() {
 
           {/* 4. Vendors: NCC code, Zalo group, documents (loaded when the tab is opened). */}
           <section {...panel("ncc")}>{tab === "ncc" && <PharmacyVendors />}</section>
-
-          {/* 3. The catalogue, to check before adding. */}
-          <section {...panel("danh-muc")}>
-            <RegAudit />
-            <div className="rounded-lg border border-slate-200 bg-white p-3">
-              <span className="relative block">
-                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-slate-400" />
-                <input className={`${input} pl-8`} value={catalogQ} onChange={(e) => setCatalogQ(e.target.value)} placeholder="Hoạt chất, hàm lượng, dạng, tên sản phẩm…" aria-label="Tìm trong danh mục" />
-              </span>
-              <table className="mt-2 w-full text-left text-sm">
-                <thead className="text-xs text-slate-600"><tr><th className="py-1 pr-2 font-medium">Hoạt chất</th><th className="py-1 pr-2 font-medium">Hàm lượng</th><th className="py-1 pr-2 font-medium">Dạng</th><th className="py-1 font-medium">Chính sách tồn kho</th></tr></thead>
-                <tbody>
-                  {catalog.slice(0, 200).map((d) => (
-                    <tr key={d.id} className="border-t border-slate-100"><td className="py-1 pr-2">{d.ingredient}</td><td className="py-1 pr-2">{d.strength}</td><td className="py-1 pr-2">{d.form}</td><td className="py-1 text-xs">{POLICY_LABEL[d.stock_policy] ?? d.stock_policy}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-              {catalog.length === 0 && <p className="mt-2 text-sm text-slate-600">Không có thuốc khớp. Thêm ở “Tính giá · tạo 1 thuốc”.</p>}
-              {catalog.length > 200 && <p className="mt-1 text-xs text-slate-600">Hiện 200 / {catalog.length} — gõ để lọc.</p>}
-            </div>
-
-            {/* KiotViet codes made before the rule stripped accents and signs. */}
-            {badCodes.length > 0 && (
-              <details className="mt-4 rounded-lg border border-amber-200 bg-white">
-                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm font-semibold"><TriangleAlert aria-hidden="true" className="size-4 text-amber-600" /> Mã KiotViet không theo quy tắc <span className="font-normal text-slate-500">({badCodes.length})</span></summary>
-                <div className="border-t border-amber-200 p-3 text-sm">
-                  <p className="text-xs text-slate-600">Có dấu, ký tự đặc biệt hoặc sai độ dài. Các mã này được GIỮ NGUYÊN (ví dụ Oral-B giữ ORAL--001): đơn kê bên Labcenter đang trỏ vào chúng. Chỉ sản phẩm mới dùng mã theo quy tắc.</p>
-                  <ul className="mt-2 divide-y divide-slate-100">
-                    {badCodes.map((c) => <li key={c.code} className="py-1"><span className="font-mono">{c.code}</span> {c.name} <span className="text-xs text-slate-500">· sản phẩm mới cùng loại sẽ bắt đầu bằng {codePrefix(c.name) || "—"}</span></li>)}
-                  </ul>
-                </div>
-              </details>
-            )}
-          </section>
         </>
       )}
     </div>

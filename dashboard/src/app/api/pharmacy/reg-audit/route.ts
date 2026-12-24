@@ -4,7 +4,7 @@ import { regNoCandidates } from "@/lib/pharmacy-decree163";
 import { auditProducts, countFlags, inList, suggestKeyword, type DavCandidate, type RegStatus, type Successor } from "@/lib/pharmacy-reg-audit";
 import { sbSelect } from "@/lib/supabase-rest";
 
-// ── GET /api/pharmacy/reg-audit — Danh mục → "Kiểm tra SĐK" ──────────────────
+// ── GET /api/pharmacy/reg-audit — Tồn kho → "Kiểm tra SĐK" ──────────────────
 // Every ACTIVE KiotViet product's số đăng ký, classified and looked up in what the
 // pharmacy database already holds (lib/pharmacy-reg-audit.ts). Cost per click: the
 // same KiotViet product read the morning sync makes (~3 pages) plus a few

@@ -366,7 +366,7 @@ export function PharmacyImport({ skuCodes, rxNames = [], seed, onCreated }: { sk
       setGroups([]);
       if (noReg.length) {
         toast.warning(`KiotViet không lưu SĐK cho ${noReg.length} thuốc: ${noReg.join(", ")}`, {
-          description: "Mở từng sản phẩm trong KiotViet → Chỉnh sửa → điền Số đăng ký, hoạt chất, hàm lượng. Danh mục → Kiểm tra SĐK liệt kê lại.",
+          description: "Mở từng sản phẩm trong KiotViet → Chỉnh sửa → điền Số đăng ký, hoạt chất, hàm lượng. Tồn kho → Kiểm tra SĐK liệt kê lại.",
           duration: 30000,
         });
       }

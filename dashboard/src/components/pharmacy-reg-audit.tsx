@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { classifyRegNo, verificationLinks } from "@/lib/pharmacy-decree163";
 import { FLAG_LABEL, FLAG_ORDER, type AuditFlag, type AuditRow } from "@/lib/pharmacy-reg-audit";
 
-// Danh mục → "Kiểm tra SĐK": one click reads KiotViet's product list once and checks
+// Tồn kho → "Kiểm tra SĐK", folded at the bottom: one click reads KiotViet's product list once and checks
 // each product's số đăng ký against our DAV copy (/api/pharmacy/reg-audit). No
 // timer: the list is only as old as the last click, and says when that was.
 
@@ -103,9 +103,10 @@ export function RegAudit() {
   const ok = res?.rows.filter((r) => r.flag === "OK") ?? [];
 
   return (
-    <div className="mb-4 rounded-lg border border-slate-200 bg-white p-3">
+    <details className="mt-4 rounded-lg border border-slate-200 bg-white">
+      <summary className="cursor-pointer px-3 py-2 text-sm font-semibold"><BadgeCheck aria-hidden="true" className="mr-1.5 inline size-4 text-sky-700" />Kiểm tra SĐK</summary>
+      <div className="border-t border-slate-200 p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold"><BadgeCheck aria-hidden="true" className="size-4 text-sky-700" /> Kiểm tra SĐK</h2>
         <span title="Đọc danh sách hàng trên KiotViet một lần, xếp loại từng số đăng ký và so với bản sao DAV (hiệu lực, tên). Không gọi cổng nhà nước, không chạy tự động."
           className="inline-flex cursor-help text-slate-400 hover:text-slate-600"><Info aria-hidden="true" className="size-3.5" /></span>
         <Button size="sm" variant="outline" onClick={() => void run()} disabled={busy}>
@@ -151,6 +152,7 @@ export function RegAudit() {
           )}
         </>
       )}
-    </div>
+      </div>
+    </details>
   );
 }
