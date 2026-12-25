@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, AlertCircle, AlertTriangle, Check, X, Plus, ImageOff } from "lucide-react";
 import { runningPayMonth } from "@/lib/pay-period";
+import { vnTimestamp } from "@/lib/time";
 import { REASON_LABEL, correctionBreaks } from "@/lib/pay-corrections";
 
 interface Correction {
@@ -34,6 +35,7 @@ interface Correction {
   note: string;
   proof_urls: string[];
   decision_note: string;
+  created_at: string;
   requested_mins: number;
   /** Breaks between split shifts that the requested window leaves unpaid. */
   breaks?: { start: string; end: string }[];
@@ -55,6 +57,11 @@ const ruleText = (e: Correction["evidence"]) => (e.rule_spans ?? []).filter((s) 
 const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const fmtH = (m: number) => `${Math.floor(Math.abs(m) / 60)}h${String(Math.abs(m) % 60).padStart(2, "0")}`;
 const fmtD = (d: string) => d.split("-").reverse().slice(0, 2).join("/");
+/** When the request was sent, Saigon time: "14:05 23/12". */
+const sentAt = (iso: string) => {
+  const t = vnTimestamp(new Date(iso));
+  return `${t.slice(11, 16)} ${fmtD(t.slice(0, 10))}`;
+};
 const WEEKDAY = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const weekday = (d: string) => WEEKDAY[new Date(`${d}T00:00:00Z`).getUTCDay()];
 /** Past this many minutes outside the day's stops, a request is flagged. */
@@ -181,6 +188,7 @@ function RequestRow({ r, busy, onDecide }: {
       <div className="min-w-0 space-y-1.5">
         <p className="text-sm font-semibold text-slate-900 leading-snug break-words">{shortName(r.driver_name)}</p>
         <p className="text-xs text-slate-600 tabular-nums">{weekday(r.date)}, {fmtD(r.date)}</p>
+        <p className="text-xs text-slate-600 tabular-nums">{r.source === "supervisor" ? "Nhập" : "Gửi"} lúc {sentAt(r.created_at)}</p>
         <p className="inline-flex text-[11px] font-semibold rounded px-1.5 py-0.5 bg-slate-100 text-slate-700">
           {REASON_LABEL[r.reason]}
         </p>
