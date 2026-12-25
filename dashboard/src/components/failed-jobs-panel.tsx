@@ -564,6 +564,7 @@ export function FailedJobsPanel({
   retryingSchedule,
   leaveToday,
   leaveTomorrow,
+  leaveMinimized,
   onLeaveRefresh,
   onOpenJob,
   onConfigSaved,
@@ -590,6 +591,8 @@ export function FailedJobsPanel({
   retryingSchedule: boolean;
   leaveToday: LeaveOnDate[];
   leaveTomorrow: LeaveOnDate[];
+  /** The Nghỉ phép panel is expanded: shrink both leave sections to headers. */
+  leaveMinimized: boolean;
   onLeaveRefresh: () => void;
   /** Open a job in the Điều chỉnh job panel (the "Điều chỉnh" chip on each row). */
   onOpenJob?: (jobId: number) => void;
@@ -826,12 +829,14 @@ export function FailedJobsPanel({
             <UncoveredLeaveSection
               entries={leaveToday}
               label="Nghỉ chưa có người thay"
+              minimized={leaveMinimized}
               drivers={drivers}
               onRefresh={onLeaveRefresh}
             />
             <UncoveredLeaveSection
               entries={leaveTomorrow}
               label="Nghỉ ngày mai chưa có người thay"
+              minimized={leaveMinimized}
               drivers={drivers}
               onRefresh={onLeaveRefresh}
             />

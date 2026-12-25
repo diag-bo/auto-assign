@@ -129,6 +129,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   /** Counts explicit leave refreshes, so the leave panel's week grid — which
    *  owns a fetch of its own — re-reads after a source sync completes. */
   const [leaveRefreshKey, setLeaveRefreshKey] = useState(0);
+  const [leavePanelOpen, setLeavePanelOpen] = useState(false);
   const [configRefreshKey, setConfigRefreshKey] = useState(0);
   const [syncingSource, setSyncingSource] = useState<"cartrack" | "labcenter" | null>(null);
   const [metadataReport, setMetadataReport] = useState<(LabcenterMetadataReport & {state:"running"|"complete"|"failed"; error?:string; morningAt?:string}) | null>(null);
@@ -1111,6 +1112,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                         onScheduleFailed={handleScheduleFailed}
                         leaveToday={leave.today}
                         leaveTomorrow={leave.tomorrow}
+                        leaveMinimized={leavePanelOpen}
                         onLeaveRefresh={async () => { await loadLeaveStatus(true); }}
                         onRetrySchedule={retrySchedule}
                         retryingSchedule={retryingSchedule}
@@ -1130,6 +1132,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                       drivers={drivers}
                       onRefresh={async () => { await loadLeaveStatus(true); }}
                       refreshKey={leaveRefreshKey}
+                      open={leavePanelOpen}
+                      onOpenChange={setLeavePanelOpen}
                     />
                   </div>
                   {/* Job admin (complete / geofence bypass / change dropoff) —

@@ -1668,18 +1668,33 @@ function UncoveredRowItem({
  * to fix. `label` names the day, since the rows themselves carry no date.
  *
  * Renders nothing when its day is fully covered, so a covered day costs no space.
+ *
+ * Shrinks to its header while the Nghỉ phép panel below is expanded
+ * (`minimized`): the week grid there already shows both days, and the two share
+ * one column of height. The header still opens it by hand.
  */
 export function UncoveredLeaveSection({
   entries,
   label,
   drivers,
   onRefresh,
+  minimized = false,
 }: {
   entries: LeaveOnDate[];
   label: string;
   drivers: ConfigDriver[];
   onRefresh: RefreshFn;
+  /** The Nghỉ phép panel is expanded. */
+  minimized?: boolean;
 }) {
+  // Follows the panel each time it opens or closes; a click in between wins
+  // until the next change.
+  const [shown, setShown] = useState(!minimized);
+  const [lastMinimized, setLastMinimized] = useState(minimized);
+  if (lastMinimized !== minimized) {
+    setLastMinimized(minimized);
+    setShown(!minimized);
+  }
   const items = uncoveredWindows(groupByDriver(entries));
   const fillSubs = makeFillSubs(onRefresh);
   const deleteRow = makeDeleteRow(onRefresh);
@@ -1687,8 +1702,21 @@ export function UncoveredLeaveSection({
 
   return (
     <div className="space-y-1.5">
-      <SectionHeader label={label} count={items.length} tone="amber" />
-      <div className="divide-y divide-slate-100 overflow-hidden rounded-md border border-slate-200">
+      <button
+        type="button"
+        onClick={() => setShown((v) => !v)}
+        aria-expanded={shown}
+        className="flex w-full items-center gap-1 rounded-sm pt-1 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={`size-3.5 shrink-0 text-amber-700 transition-transform duration-200 motion-reduce:transition-none ${shown ? "rotate-90" : ""}`}
+          strokeWidth={2}
+        />
+        <SectionHeader label={label} count={items.length} tone="amber" className="" />
+      </button>
+      {/* Hidden, not unmounted: a substitute half-typed in a row survives. */}
+      <div hidden={!shown} className="divide-y divide-slate-100 overflow-hidden rounded-md border border-slate-200">
         {items.map((item) => (
           <UncoveredRowItem
             key={`${item.driver_id}-${item.row.leave_from}-${item.row.timeLabel ?? "full"}`}
@@ -2332,9 +2360,15 @@ export function LeaveStatusPanel({
   drivers,
   onRefresh,
   refreshKey = 0,
+  open,
+  onOpenChange,
 }: {
   today: LeaveOnDate[];
   tomorrow: LeaveOnDate[];
+  /** Held by the dashboard: while this is open, the today/tomorrow leave
+   *  sections in the "Cần xử lý" list above are minimized. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** Rows whose driver_id came back blank. Both kinds are a sheet repair, but
    *  they are not equally urgent: a recovered row IS being honoured (the name
    *  matched exactly one working driver), while an unrecovered one is still
@@ -2356,7 +2390,6 @@ export function LeaveStatusPanel({
    *  below re-reads too — see WeekSection's own note. */
   refreshKey?: number;
 }) {
-  const [open, setOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [suppressionOpen, setSuppressionOpen] = useState(false);
   const noData = today.length === 0 && tomorrow.length === 0;
@@ -2423,7 +2456,7 @@ export function LeaveStatusPanel({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setOpen((v) => !v)}
+            onClick={() => onOpenChange(!open)}
             aria-expanded={open}
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
@@ -2443,7 +2476,7 @@ export function LeaveStatusPanel({
             <Button
               size="sm"
               className="h-7 shrink-0 bg-emerald-600 px-2.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
-              onClick={() => { setOpen(true); setAddOpen(true); }}
+              onClick={() => { onOpenChange(true); setAddOpen(true); }}
             >
               <Plus className="size-3.5" strokeWidth={2.5} />
               Thêm ngày nghỉ
@@ -2548,10 +2581,9 @@ export function LeaveStatusPanel({
               </div>
             )}
             {/* The whole week, today marked in place. There is no separate
-                today/tomorrow block here: the always-visible "Cần xử lý" list
-                above already carries the two urgent days, so repeating them
-                inside the panel you EXPAND for a wider range only showed the
-                same rows twice. */}
+                today/tomorrow block here: the "Cần xử lý" list above already
+                carries the two urgent days, and minimizes them while this panel
+                is open so the same rows are not shown twice. */}
             {/* Above the week, because it is the one thing here that CREATES a
                 row rather than repairing one — and after the alarms, which say
                 whether the sheet can be trusted at all right now. */}
