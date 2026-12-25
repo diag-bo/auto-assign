@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { Calendar, Clock, ClipboardCheck, FileText, NotepadText, CalendarDays, Eye, EyeOff, Search, Truck, MapPin, ArrowLeftRight, CheckCircle2, LogOut, RefreshCw, AlertCircle, LogIn, Loader2, ChevronRight, ChevronLeft, Wallet, ParkingSquare } from "lucide-react";
 import Image from "next/image";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
-import { pscAddresses } from "@/lib/sunday-roster-post";
+import { partTimes, pscAddresses, takePart } from "@/lib/sunday-roster-post";
 import { driverDisplayName, placeName } from "@/lib/display-names";
 import { employmentOf } from "@/lib/driver-label";
 import { CorrectionForm, CorrectionChip } from "@/components/correction-form";
@@ -174,6 +174,48 @@ interface ScheduleData {
   dateLabel: string;
   /** The Sunday as YYYY-MM-DD. */
   date?: string;
+}
+
+/** Under an open slot: which hours of it to take, in half-hour steps. */
+function TakeHours({ shift, value, busy, onChange, onCancel, onTake }: {
+  shift: string; value: { from: string; to: string }; busy: boolean;
+  onChange: (h: { from: string; to: string }) => void; onCancel: () => void; onTake: () => void;
+}) {
+  const times = partTimes(shift), last = times[times.length - 1];
+  const cut = takePart(shift, value.from, value.to);
+  // No spaces inside a range, so a narrow phone never breaks a line in the middle of one.
+  const left = [cut?.before, cut?.after].filter((h): h is string => !!h).map((h) => h.replace(" - ", "–"));
+  const select = "w-full min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50";
+  return (
+    <div className="basis-full rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="text-sm font-medium text-gray-700 space-y-1">
+          <span>Từ</span>
+          <select className={select} value={value.from} disabled={busy}
+            onChange={(e) => onChange({ from: e.target.value, to: value.to > e.target.value ? value.to : last })}>
+            {times.slice(0, -1).map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+        <label className="text-sm font-medium text-gray-700 space-y-1">
+          <span>Đến</span>
+          <select className={select} value={value.to} disabled={busy} onChange={(e) => onChange({ from: value.from, to: e.target.value })}>
+            {times.filter((t) => t > value.from).map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      </div>
+      {left.length > 0 && <p className="text-xs text-gray-600">Còn trống cho người khác: {left.map((h, i) => <span key={h} className="whitespace-nowrap">{i ? ", " : ""}{h}</span>)}</p>}
+      <div className="flex gap-2">
+        <button type="button" disabled={busy} onClick={onCancel}
+          className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+          Huỷ
+        </button>
+        <button type="button" disabled={busy || !cut} onClick={onTake}
+          className="min-h-11 flex-1 whitespace-nowrap rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
+          {busy ? <Loader2 size={16} className="mx-auto animate-spin" /> : left.length ? `Nhận ${value.from}–${value.to}` : "Nhận cả ca"}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function ShiftSection({ title, accent, rows, offBusy, onOff }: {
@@ -776,6 +818,8 @@ export default function ChamCongPage() {
   const [schedule,       setSchedule]       = useState<ScheduleData | null>(null);
   const [scheduleStatus, setScheduleStatus] = useState<Status>("idle");
   const [claimingSlot,   setClaimingSlot]   = useState<number | null>(null);
+  /** The open slot being taken, with the hours chosen so far (the whole shift to start). */
+  const [taking,         setTaking]         = useState<{ id: number; from: string; to: string } | null>(null);
   const [slotNotice,     setSlotNotice]     = useState<{ ok: boolean; text: string } | null>(null);
 
   // ── Nhận Việc tab ─────────────────────────────────────────────────────────
@@ -903,20 +947,28 @@ export default function ChamCongPage() {
   }, [tab, nvSession]);
 
   // "Nhận ca": the signed-in driver takes an open line. First one in wins on the
-  // server; either way the list is re-read so it shows who has it now.
-  async function claimSlot(e: ScheduleEntry) {
+  // server; either way the list is re-read so it shows who has it now. The button
+  // opens the hours to take; a line with no readable hours can only be taken whole.
+  function startTaking(e: ScheduleEntry) {
+    if (e.id === undefined) return;
+    const times = partTimes(e.ca);
+    setSlotNotice(null);
+    if (times.length) setTaking({ id: e.id, from: times[0], to: times[times.length - 1] });
+    else if (confirm(`Nhận ca ${e.addr} ${e.ca} Chủ nhật ${schedule?.dateLabel ?? ""}?`)) void claimSlot(e);
+  }
+  async function claimSlot(e: ScheduleEntry, hours?: { from: string; to: string }) {
     if (e.id === undefined || claimingSlot !== null) return;
-    if (!confirm(`Nhận ca ${e.addr} ${e.ca} Chủ nhật ${schedule?.dateLabel ?? ""}?`)) return;
     setClaimingSlot(e.id);
     setSlotNotice(null);
     try {
       const res = await fetch("/api/sunday-roster/claim", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.id }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: e.id, ...(hours ? { from: hours.from, to: hours.to } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       setSlotNotice(res.ok
-        ? { ok: true, text: `Đã nhận ca ${e.addr} ${e.ca}. Đội điều phối đã được báo.` }
+        ? { ok: true, text: `Đã nhận ca ${e.addr} ${hours ? `${hours.from} - ${hours.to}` : e.ca}. Đội điều phối đã được báo.` }
         : { ok: false, text: data.error ?? "Không nhận được ca — thử lại sau." });
+      setTaking(null);
       await loadSchedule(true);
     } finally {
       setClaimingSlot(null);
@@ -2090,7 +2142,7 @@ export default function ChamCongPage() {
                       </div>
                       <ul className="divide-y divide-gray-100">
                         {filteredSchedule.emptySlots.map((r, i) => (
-                          <li key={`empty-${i}`} className="px-4 py-2.5 flex items-center gap-2">
+                          <li key={`empty-${i}`} className="px-4 py-2.5 flex flex-wrap items-center gap-2">
                             <span className="text-xs text-gray-400 w-5 shrink-0 pt-0.5 self-start">{i + 1}</span>
                             <div className="min-w-0 flex-1">
                               {r.addr && <p className="text-sm text-gray-600">{r.addr}</p>}
@@ -2099,20 +2151,25 @@ export default function ChamCongPage() {
                                 {r.ca && <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 rounded px-1.5 py-0.5">{r.ca}</span>}
                               </div>
                             </div>
-                            {r.claimable && (
+                            {r.claimable && taking?.id !== r.id && (
                               <button
-                                type="button" disabled={claimingSlot !== null} onClick={() => void claimSlot(r)}
+                                type="button" disabled={claimingSlot !== null} onClick={() => startTaking(r)}
                                 className="shrink-0 min-h-11 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                               >
                                 {claimingSlot === r.id ? <Loader2 size={16} className="animate-spin" /> : "Nhận ca"}
                               </button>
+                            )}
+                            {r.claimable && taking && taking.id === r.id && (
+                              <TakeHours shift={r.ca} value={taking} busy={claimingSlot !== null}
+                                onChange={(h) => setTaking({ id: taking.id, ...h })}
+                                onCancel={() => setTaking(null)} onTake={() => void claimSlot(r, taking)} />
                             )}
                           </li>
                         ))}
                       </ul>
                       <p className="text-xs text-blue-700 bg-blue-50 border-t border-blue-100 px-4 py-2.5 leading-relaxed">
                         {filteredSchedule.emptySlots.some((r) => r.claimable)
-                          ? "📋 Bấm \"Nhận ca\" để đăng ký — ai nhận trước sẽ được xếp ca."
+                          ? "📋 Bấm \"Nhận ca\" để đăng ký — ai nhận trước sẽ được xếp ca. Không làm được cả ca thì chọn giờ để nhận một phần."
                           : "📋 Vui lòng liên hệ lên nhóm làm việc để đăng ký ca làm việc còn trống!"}
                       </p>
                     </div>

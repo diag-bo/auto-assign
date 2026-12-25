@@ -116,7 +116,7 @@ async function readTab(tab: ConfigTab, today: string): Promise<Mapping[] | null>
     // the read's five Supabase queries. activeLocationRules still sees the stored
     // names; its "{inactive}" tag only ever marks a client the id check already
     // drops (0 of 4,221 active rules differ, checked 2026-11-11).
-    const rows = await masterRuleRows(tab==="sunday" ? "sunday" : "weekday", undefined, false);
+    const rows = await masterRuleRows(tab==="sunday" ? "sunday" : "weekday", undefined, false, true);
     const duty = dutyRows(activeLocationRules(rows,await inactiveMasterClientIds()));
     // The same Sunday reading the engine uses: overlapping rules share, not clash.
     const mappings = tab === "sunday" ? mergeSundayOverlaps(duty) : duty;

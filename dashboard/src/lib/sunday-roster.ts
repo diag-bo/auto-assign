@@ -7,6 +7,7 @@
  * its API route, so nothing here may import server code.
  */
 import { addDays } from "./time";
+import { hoursMeet, shiftRange } from "./sunday-roster-post";
 
 export type RosterLine = { area: string; driver_id: string | null; raw_name: string | null; shift: string; note: string };
 /** An area someone can be rostered on, and how many Sunday rules point at it. */
@@ -23,13 +24,41 @@ export const TEMPLATE = "template";
 export const TEMPLATE_WEEKS = 6;
 
 /**
+ * A week with split shifts put back together: lines of one area that follow on
+ * from each other (06:00 - 10:00, then 10:00 - 15:00) are one shift that drivers
+ * took in parts. It counts for whoever drove at least half of it, else nobody,
+ * so next week starts from the whole shift and an hour's help is not a habit.
+ */
+export function wholeShifts(week: RosterLine[]): RosterLine[] {
+  type Open = { line: RosterLine; from: number; to: number; mins: Map<string, number> };
+  const out: (RosterLine | Open)[] = [];
+  const text = (t: number) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+  for (const line of week) {
+    const r = shiftRange(line.shift);
+    if (!r || r[0] >= r[1]) { out.push(line); continue; }
+    const prev = out.find((o): o is Open => "mins" in o && areaKey(o.line.area) === areaKey(line.area) && (o.to === r[0] || o.from === r[1]));
+    const open = prev ?? { line, from: r[0], to: r[1], mins: new Map() };
+    if (prev) { prev.from = Math.min(prev.from, r[0]); prev.to = Math.max(prev.to, r[1]); } else out.push(open);
+    if (line.driver_id) open.mins.set(line.driver_id, (open.mins.get(line.driver_id) ?? 0) + r[1] - r[0]);
+  }
+  return out.map((o) => {
+    if (!("mins" in o)) return o;
+    const own = shiftRange(o.line.shift)!;
+    if (own[0] === o.from && own[1] === o.to) return o.line;
+    const top = [...o.mins].sort((a, b) => b[1] - a[1])[0];
+    return { ...o.line, shift: `${text(o.from)} - ${text(o.to)}`, raw_name: null, driver_id: top && top[1] * 2 >= o.to - o.from ? top[0] : null };
+  });
+}
+
+/**
  * Lịch CN mẫu from saved Sundays, NEWEST FIRST: each area goes to whoever held
  * it on the most of them, a tie to the one who held it most recently, with the
  * shift and note of their latest Sunday there. Which areas, in what order and
  * how many lines each takes follow the newest Sunday, so an area added or
  * dropped shows at once; a line nobody voted for stays empty.
  */
-export function averageRoster(weeks: RosterLine[][]): RosterLine[] {
+export function averageRoster(saved: RosterLine[][]): RosterLine[] {
+  const weeks = saved.map(wholeShifts);
   const newest = weeks[0] ?? [];
   const out: RosterLine[] = [];
   const done = new Set<string>();
@@ -96,7 +125,7 @@ export const validShift = (shift: string) => !shift.trim() || SHIFT.test(shift.t
 /** Validate a week as the page sends it. Throws the sentence to show. */
 export function parseRosterLines(input: unknown): RosterLine[] {
   if (!Array.isArray(input) || input.length > 200) throw new Error("Danh sách lịch không hợp lệ");
-  const seen = new Set<string>();
+  const seen = new Map<string, string[]>();
   return input.map((raw, i) => {
     const l = (raw ?? {}) as Record<string, unknown>;
     const n = i + 1;
@@ -112,11 +141,11 @@ export function parseRosterLines(input: unknown): RosterLine[] {
     };
     const shift = text(l.shift, 20), note = text(l.note, 500), raw_name = text(l.raw_name, 200);
     if (!validShift(shift)) throw new Error(`Dòng ${n}: ca phải có dạng 06:00 - 15:00`);
-    // The database refuses this too, but by then the message names no line.
+    // One person can hold two separate parts of an area's shift, never the same hours twice.
     if (driver_id) {
-      const key = `${areaKey(area)}|${driver_id}`;
-      if (seen.has(key)) throw new Error(`Dòng ${n}: tài xế đã có trong khu vực này`);
-      seen.add(key);
+      const key = `${areaKey(area)}|${driver_id}`, held = seen.get(key) ?? [];
+      if (held.some((h) => hoursMeet(h, shift))) throw new Error(`Dòng ${n}: tài xế đã có trong khu vực này`);
+      seen.set(key, [...held, shift]);
     }
     return { area, driver_id, raw_name: driver_id ? null : raw_name || null, shift, note };
   });
@@ -131,6 +160,47 @@ export function parseRosterLines(input: unknown): RosterLine[] {
 export function sundayDrivers(areas: readonly string[], lines: readonly { area: string; driver_id: string | null }[]): string[] {
   const keys = new Set(areas.map(areaKey));
   return [...new Set(lines.filter((l) => l.driver_id && keys.has(areaKey(l.area))).map((l) => l.driver_id!))];
+}
+
+const DAY_MIN = 24 * 60;
+
+/**
+ * When a roster line's driver answers for its area. Normally the whole day: the
+ * clinic's rule decides the hours, and rosters start and end a little off them.
+ * Only a SPLIT area is held to the clock: where another line of the same area
+ * ends before this one starts, or starts after it ends, that edge is real.
+ */
+function dutySpan(line: DutyLine, all: readonly DutyLine[]): [number, number] {
+  const read = (l: DutyLine) => { const r = shiftRange(l.shift ?? ""); return r && r[0] < r[1] ? r : null; };
+  const own = read(line);
+  if (!own) return [0, DAY_MIN];
+  const others = all.filter((l) => l !== line && areaKey(l.area) === areaKey(line.area)).map(read);
+  return [others.some((o) => o && o[1] <= own[0]) ? own[0] : 0, others.some((o) => o && o[0] >= own[1]) ? own[1] : DAY_MIN];
+}
+type DutyLine = { area: string; driver_id: string | null; shift?: string | null };
+
+/**
+ * A Sunday rule cut where its area changes hands: who drives it, and from when
+ * to when. One slice, the rule's own hours and `sundayDrivers`, unless drivers
+ * took parts of the shift. A slice nobody took has no drivers. `lines` must
+ * include the EMPTY ones: they are what says a part is still open.
+ */
+export function sundaySlices(areas: readonly string[], lines: readonly DutyLine[], start: string, end: string): { start: string; end: string; driver_ids: string[] }[] {
+  const whole = [{ start, end, driver_ids: sundayDrivers(areas, lines) }];
+  const r = shiftRange(`${start} - ${end}`);
+  if (!r || r[0] >= r[1]) return whole;
+  const keys = new Set(areas.map(areaKey));
+  const spans = lines.filter((l) => keys.has(areaKey(l.area))).map((line) => ({ line, span: dutySpan(line, lines) }));
+  const cuts = [...new Set([...r, ...spans.flatMap((s) => s.span).filter((t) => t > r[0] && t < r[1])])].sort((a, b) => a - b);
+  const text = (t: number) => (t === r[0] ? start : t === r[1] ? end : `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+  const out: typeof whole = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const on = spans.filter((s) => s.span[0] <= cuts[i] && s.span[1] >= cuts[i + 1]).map((s) => s.line);
+    const driver_ids = sundayDrivers(areas, on), last = out[out.length - 1];
+    if (last && last.driver_ids.join() === driver_ids.join()) last.end = text(cuts[i + 1]);
+    else out.push({ start: text(cuts[i]), end: text(cuts[i + 1]), driver_ids });
+  }
+  return out;
 }
 
 /**

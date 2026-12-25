@@ -2,7 +2,7 @@ import { sbRpc, sbSelect, sbSelectAll } from "./supabase-rest";
 import type { ConfigCells } from "./unmapped-row";
 import type { WeekHours } from "./location-hours";
 import { timeToMins, vnDate } from "./time";
-import { rosterSunday, sundayDrivers } from "./sunday-roster";
+import { rosterSunday, sundayDrivers, sundaySlices } from "./sunday-roster";
 import { PROXY_ID, UUID } from "./master-reconcile";
 
 export type AssignmentMode = "fixed" | "smart";
@@ -13,6 +13,9 @@ export type MasterRule = {
   shift_start:string|null; shift_end:string|null; review_issues:string[];
   /** Sunday rules only: the roster areas whose drivers drive this rule. */
   areas?:string[];
+  /** Sunday rules whose area changes hands during the rule: its row_data once per
+   *  part, each with its own hours and drivers. `driver_ids` is everyone in them. */
+  parts?:Record<string,string>[];
 };
 export type MasterClient = { customer_id: string; cartrack: Record<string, unknown>; client_code: string | null; new_ward: string | null; nearest_psc_id: string | null; nearest_psc_name: string | null; nearest_psc_km: number | null; labcenter_location_id: number | null; default_dropoff_id: string | null; default_dropoff_name: string | null; eta_minutes: number | null; sales_name: string | null; sales_email: string | null; supervisor_name: string | null; supervisor_email: string | null; opening_hours?: WeekHours | null };
 export type MasterDriver = { driver_id: string; cartrack: Record<string, unknown>; roster: Record<string, string>; driver_zalo_id: string | null; bot_token: string | null; has_bot_token?:boolean; phone_number_update: string | null };
@@ -31,7 +34,7 @@ export async function masterRules(day:"weekday"|"sunday", scope: { ids?: number[
     scope.resolveNames === false ? Promise.resolve([]) : sbSelectAll<{customer_id:string;customer_name:string}>("master_clients","select=customer_id,customer_name","customer_id.asc"),
     scope.resolveNames === false ? Promise.resolve([]) : sbSelectAll<{driver_id:string;first_name:string;last_name:string}>("master_drivers","select=driver_id,first_name,last_name","driver_id.asc"),
     sunday ? sbSelectAll<{id:number;areas:string[]|null}>("master_config_rules","select=id,areas&day_type=eq.sunday&active=eq.true","id.asc") : Promise.resolve([]),
-    sunday ? sbSelectAll<{area:string;driver_id:string|null}>("master_sunday_roster",`select=area,driver_id&work_date=eq.${date}&driver_id=not.is.null`,"sort.asc,id.asc") : Promise.resolve([])]);
+    sunday ? sbSelectAll<{area:string;driver_id:string|null;shift:string|null}>("master_sunday_roster",`select=area,driver_id,shift&work_date=eq.${date}`,"sort.asc,id.asc") : Promise.resolve([])]);
   const areasById=new Map(areaRows.map(r=>[r.id,r.areas??[]]));
   const names=new Map(clients.map(c=>[c.customer_id,c.customer_name]));
   const driverNames=new Map(drivers.map(d=>[d.driver_id,`${d.first_name??""} ${d.last_name??""}`.trim()]));
@@ -48,21 +51,30 @@ export async function masterRules(day:"weekday"|"sunday", scope: { ids?: number[
       "Điểm Pick-up":names.get(r.pickup_customer_id??"")??r.row_data["Điểm Pick-up"]??"",
       "Điểm Drop-off":names.get(r.dropoff_customer_id??"")??r.row_data["Điểm Drop-off"]??"",
       Driver:driver_ids.map(id=>driverNames.get(id)??id).join(", ")};
-    return {...r,row_data,driver_ids,smart_driver_id};
+    const slices=sunday ? sundaySlices(areas,roster,row_data.shift_start,row_data.shift_end) : [];
+    const parts=slices.length>1 || (slices[0] && slices[0].driver_ids.length!==driver_ids.length) ? slices.map(s=>{
+      const smart=s.driver_ids.length>1;
+      return {...row_data,shift_start:s.start,shift_end:s.end,assignment_mode:smart?"smart":"fixed",driver_id:smart?"":s.driver_ids[0]??"",
+        smart_driver_id:smart?s.driver_ids.join(","):"",Driver:s.driver_ids.map(id=>driverNames.get(id)??id).join(", ")};
+    }) : undefined;
+    return {...r,row_data,driver_ids,smart_driver_id,...(parts?{parts}:{})};
   });
 }
 
-/** Only this boundary derives legacy fields for the unchanged assignment engine. */
-export async function masterRuleRows(day:"weekday"|"sunday", sundayDate?:string, resolveNames=true):Promise<Record<string,string>[]> {
+/** Only this boundary derives legacy fields for the unchanged assignment engine.
+ *  `byPart` gives a Sunday rule one row per driver's part of the shift: what
+ *  dispatch and duty questions need. The Config tab edits rules, so it takes one
+ *  row per rule. */
+export async function masterRuleRows(day:"weekday"|"sunday", sundayDate?:string, resolveNames=true, byPart=false):Promise<Record<string,string>[]> {
   const rules=await masterRules(day,{sundayDate,resolveNames});
-  const out:Record<string,string>[]=[];
+  const out:Record<string,string>[]=[],more:Record<string,string>[]=[];
   for (const r of rules) {
-    const row={...r.row_data};
-    if (r.review_issues.length) {row.driver_id="";row.smart_driver_id="";}
+    const [row,...rest]=(byPart&&r.parts||[r.row_data]).map(p=>r.review_issues.length?{...p,driver_id:"",smart_driver_id:""}:{...p});
     out[r.source_row-2]=row;
+    more.push(...rest);
   }
   for(let i=0;i<out.length;i++) out[i]??={};
-  return out;
+  return [...out,...more];
 }
 export const masterClients=()=>sbSelectAll<MasterClient>("master_clients_read","select=customer_id,cartrack,is_active,client_code,new_ward,nearest_psc_id,nearest_psc_name,nearest_psc_km,labcenter_location_id,default_dropoff_id,default_dropoff_name,eta_minutes,sales_name,sales_email,supervisor_name,supervisor_email,opening_hours","customer_id.asc");
 export async function inactiveMasterClientIds():Promise<string[]> {

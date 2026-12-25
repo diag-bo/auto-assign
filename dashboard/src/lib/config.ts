@@ -256,7 +256,7 @@ async function loadConfigAt(now: Date): Promise<Config | null> {
   }
 
   try {
-    const rawRows = await masterRuleRows(sunday ? "sunday" : "weekday", today);
+    const rawRows = await masterRuleRows(sunday ? "sunday" : "weekday", today, true, true);
     const inactiveLocationIds = await inactiveMasterClientIds();
     const rows = activeLocationRules(rawRows,inactiveLocationIds);
 

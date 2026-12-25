@@ -5,14 +5,15 @@ import { invalidateConfigCache } from "@/lib/config";
 import { vnDate } from "@/lib/time";
 import { loadSunday, loadSundayLines } from "@/lib/sunday-roster-zalo";
 import { notifyAdminGroup } from "@/lib/zalo";
-import { claimText, hoursMeet, isOpen, isPublished } from "@/lib/sunday-roster-post";
+import { claimText, hoursMeet, isOpen, isPublished, takePart } from "@/lib/sunday-roster-post";
 
 export const runtime = "nodejs";
 export const preferredRegion = "sin1";
 
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-/** POST { id } — the signed-in driver takes an open Sunday line ("Nhận ca").
+/** POST { id, from?, to? } — the signed-in driver takes an open Sunday line ("Nhận ca"),
+ *  or only from–to of it (half-hour steps); the hours left over stay open.
  *  The driver comes from the nv_session cookie only, never the body. First one
  *  in wins (master_claim_sunday_slot); an admin undoes it in Lịch Chủ nhật.
  *  The claim is announced to the ADMIN group only (user, 2026-12-16): the
@@ -21,7 +22,8 @@ export async function POST(req: NextRequest) {
   const session = verifySession(req.cookies.get(NV_COOKIE)?.value);
   if (!session) return fail("Đăng nhập ở Tab Nhận Việc trước khi nhận ca.", 401);
   try {
-    const id = Number((await req.json().catch(() => null))?.id);
+    const body = await req.json().catch(() => null);
+    const id = Number(body?.id);
     if (!Number.isSafeInteger(id)) return fail("Ca không hợp lệ");
 
     // Every roster save mints new ids, so a missing id means the roster moved under the page.
@@ -34,20 +36,28 @@ export async function POST(req: NextRequest) {
     const target = lines.find((l) => l.id === id);
     if (!target || !isPublished(target.area) || !isOpen(target)) return fail("Ca này vừa có người nhận.", 409);
     if (target.driver_id === session.driver_id) return fail("Bạn đang có tên trong ca này.");
-    const clash = lines.find((l) => l.driver_id === session.driver_id && !l.away && hoursMeet(l.shift || null, target.shift || null));
+    // from + to = part of the shift. Only the hours taken are checked against the
+    // driver's own shifts and leave, so someone busy in the morning can take the afternoon.
+    const partial = body?.from !== undefined || body?.to !== undefined;
+    const cut = partial ? takePart(target.shift, String(body.from), String(body.to)) : null;
+    if (partial && !cut) return fail("Giờ nhận ca không hợp lệ — tải lại trang rồi thử lại.");
+    const part = cut && (cut.before || cut.after) ? cut : null;
+    const hours = part?.part ?? target.shift;
+    const clash = lines.find((l) => l.driver_id === session.driver_id && !l.away && hoursMeet(l.shift || null, hours || null));
     if (clash) return fail(`Bạn đã có ca ${clash.area} ${clash.shift} trùng giờ.`);
-    const away = awayOf(session.driver_id, target.shift);
+    const away = awayOf(session.driver_id, hours);
     if (away) return fail(`Bạn đang có đơn nghỉ ngày này (${away}).`);
 
     const newId = await sbRpc<number>("master_claim_sunday_slot", {
       line_id: id, expected_driver: target.driver_id, claimer: session.driver_id,
+      ...(part ? { part_shift: part.part, before_shift: part.before, after_shift: part.after } : {}),
     });
     // The roster decides who drives every Sunday rule on that area.
     await invalidateConfigCache();
     after(async () => {
       const now = await loadSundayLines(date);
       const mine = now.find((l) => l.id === newId);
-      await notifyAdminGroup(claimText(date, mine?.name || session.driver_name, target, now), "markdown");
+      await notifyAdminGroup(claimText(date, mine?.name || session.driver_name, target, now, part?.part), "markdown");
     });
     return NextResponse.json({ ok: true, id: newId });
   } catch (e) {

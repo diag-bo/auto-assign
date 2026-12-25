@@ -12,7 +12,7 @@
 
 import {
   awayFor, displayArea, displayShift, hoursMeet, isMorning, isOpen, openLines, shiftRange,
-  weeklyPostText, claimText, adminAlertText, stageFor, pscAddresses, type PostLine,
+  weeklyPostText, claimText, adminAlertText, stageFor, pscAddresses, partTimes, takePart, type PostLine,
 } from "../src/lib/sunday-roster-post";
 
 let failures = 0;
@@ -98,6 +98,20 @@ eq("Saturday alert lists what is open", adminAlertText("2026-10-25", week)?.incl
 eq("and stays quiet when nothing is", adminAlertText("2026-10-25", [week[1]]), null);
 eq("says which post comes next", adminAlertText("2026-10-25", week, "draft")?.startsWith("⚠️ Lịch CN 25/10 còn 02 vị trí chưa có người — bản dự kiến gửi tài xế lúc 13:00 thứ Tư:"), true);
 eq("Thursday's points at Friday's final", adminAlertText("2026-10-25", week, "final")?.includes("bản chính thức gửi tài xế lúc 13:00 thứ Sáu"), true);
+
+console.log("taking part of a shift");
+eq("half-hour steps, both ends included", partTimes("8:00 - 10:00"), ["08:00", "08:30", "09:00", "09:30", "10:00"]);
+eq("a shift off the half hour keeps its own ends", partTimes("06:45 - 08:10"), ["06:45", "07:00", "07:30", "08:00", "08:10"]);
+eq("no readable hours, no parts", partTimes(""), []);
+eq("the start", takePart("06:00 - 15:00", "06:00", "10:00"), { part: "06:00 - 10:00", before: null, after: "10:00 - 15:00" });
+eq("the end", takePart("06:00 - 15:00", "10:30", "15:00"), { part: "10:30 - 15:00", before: "06:00 - 10:30", after: null });
+eq("the middle leaves two", takePart("06:00 - 15:00", "08:00", "10:00"), { part: "08:00 - 10:00", before: "06:00 - 08:00", after: "10:00 - 15:00" });
+eq("all of it leaves nothing", takePart("8:00 - 12:00", "08:00", "12:00"), { part: "08:00 - 12:00", before: null, after: null });
+for (const [f, t] of [["06:15", "10:00"], ["05:30", "10:00"], ["10:00", "10:00"], ["12:00", "10:00"], ["10:00", "15:30"], ["undefined", "10:00"]])
+  eq(`refuses ${f}–${t}`, takePart("06:00 - 15:00", f, t), null);
+eq("the admin line says which part of which shift",
+  claimText("2026-10-25", "Lan", week[0], [week[1], line({ id: 6, shift: "10:00 - 15:00" })], "06:00 - 10:00").startsWith(
+    "✅ Lan đã nhận ca D022 06:00 - 10:00 (một phần ca 06:00 - 15:00) — Chủ nhật 25/10.\nCòn 01 vị trí trống:\n- D022\t10:00 - 15:00"), true);
 
 console.log("PSC addresses under an area");
 eq("one PSC", pscAddresses("D007 ca 1").length, 1);

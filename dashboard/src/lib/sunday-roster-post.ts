@@ -48,6 +48,26 @@ export function hoursMeet(a: string | null, b: string | null): boolean {
   return ra[0] < rb[1] && rb[0] < ra[1];
 }
 
+/** The clock times a driver can start or end a part of a shift at: every half
+ *  hour inside it, plus the shift's own two ends. [] = unreadable hours. */
+export function partTimes(shift: string): string[] {
+  const r = shiftRange(shift);
+  if (!r || r[0] >= r[1]) return [];
+  const out = [r[0]];
+  for (let t = (Math.floor(r[0] / PART_STEP_MIN) + 1) * PART_STEP_MIN; t < r[1]; t += PART_STEP_MIN) out.push(t);
+  return [...out, r[1]].map((t) => `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}`);
+}
+const PART_STEP_MIN = 30;
+
+/** Taking `from`–`to` out of a shift: the part, and what stays open on either
+ *  side. Null when those are not times the shift offers. */
+export function takePart(shift: string, from: string, to: string): { part: string; before: string | null; after: string | null } | null {
+  const times = partTimes(shift), a = times.indexOf(from), b = times.indexOf(to);
+  if (a < 0 || b <= a) return null;
+  const last = times[times.length - 1];
+  return { part: `${from} - ${to}`, before: a > 0 ? `${times[0]} - ${from}` : null, after: to !== last ? `${to} - ${last}` : null };
+}
+
 /** Why a rostered driver will not drive this line, or null when they will. */
 export function awayFor(shift: string, facts: AwayFact[]): string | null {
   for (const f of facts) {
@@ -121,10 +141,10 @@ export function weeklyPostText(date: string, lines: PostLine[], stage: Stage = "
   return [...head, ...slots, ...tail].join("\n");
 }
 
-/** The group line after a driver takes a slot. `lines` is the roster AFTER the claim. */
-export function claimText(date: string, name: string, line: Pick<PostLine, "area" | "shift">, lines: PostLine[]): string {
+/** The group line after a driver takes a slot, or `part` of it. `lines` is the roster AFTER the claim. */
+export function claimText(date: string, name: string, line: Pick<PostLine, "area" | "shift">, lines: PostLine[], part?: string): string {
   const open = openLines(lines);
-  const took = `✅ ${name} đã nhận ca ${displayArea(line.area)} ${displayShift(line.shift)} — Chủ nhật ${dmy(date).slice(0, 5)}.`;
+  const took = `✅ ${name} đã nhận ca ${displayArea(line.area)} ${part ? `${part} (một phần ca ${displayShift(line.shift)})` : displayShift(line.shift)} — Chủ nhật ${dmy(date).slice(0, 5)}.`;
   return open.length
     ? `${took}\nCòn ${pad2(open.length)} vị trí trống:\n${slotList(open)}\nBấm "Nhận ca" trong Tab "Lịch CN": ${SUNDAY_TAB_URL}`
     : `${took}\nLịch chủ nhật đã đủ người 🎉`;

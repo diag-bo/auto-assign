@@ -145,3 +145,42 @@ console.log("sunday overlaps: ok");
   assert.deepEqual(averageRoster([]), []);
 }
 console.log("averageRoster ok");
+
+// A shift taken in parts: the rule changes hands at the part's edge, and only there.
+{
+  const { sundaySlices, wholeShifts } = await import("../src/lib/sunday-roster");
+  const l = (area: string, driver_id: string | null, shift: string) => ({ area, driver_id, shift });
+  const show = (areas: string[], lines: ReturnType<typeof l>[], s: string, e: string) =>
+    sundaySlices(areas, lines, s, e).map((x) => `${x.start}-${x.end} ${x.driver_ids.join("+") || "nobody"}`);
+  // An ordinary line answers for the whole rule, even where the rule runs past the shift.
+  assert.deepEqual(show(["D022"], [l("D022", "A", "06:00 - 15:00")], "05:45", "15:15"), ["05:45-15:15 A"]);
+  // First part taken: the rest has nobody until someone takes it.
+  const half = [l("D022", "A", "06:00 - 10:00"), l("d022", null, "10:00 - 15:00")];
+  assert.deepEqual(show(["D022"], half, "05:45", "15:15"), ["05:45-10:00 A", "10:00-15:15 nobody"]);
+  assert.deepEqual(show(["D022"], half, "10:00", "14:00"), ["10:00-14:00 nobody"]);
+  assert.deepEqual(show(["D022"], half, "07:00", "09:00"), ["07:00-09:00 A"]);
+  assert.deepEqual(show(["D022"], [half[0], l("D022", "B", "10:00 - 15:00")], "06:00", "14:00"), ["06:00-10:00 A", "10:00-14:00 B"]);
+  // The middle: open on both sides.
+  assert.deepEqual(show(["D022"], [l("D022", null, "06:00 - 08:00"), l("D022", "A", "08:00 - 10:00"), l("D022", null, "10:00 - 15:00")], "06:00", "15:00"),
+    ["06:00-08:00 nobody", "08:00-10:00 A", "10:00-15:00 nobody"]);
+  // Another area on the same rule is not affected, nor are overlapping lines of one area.
+  assert.deepEqual(show(["D022", "D001"], [...half, l("D001", "C", "06:00 - 15:00")], "06:00", "15:00"), ["06:00-10:00 A+C", "10:00-15:00 C"]);
+  assert.deepEqual(show(["D022"], [l("D022", "A", "06:00 - 14:00"), l("D022", "B", "08:00 - 15:00")], "06:00", "15:00"), ["06:00-15:00 A+B"]);
+  // No hours on the rule or the lines: nothing to cut.
+  assert.deepEqual(show(["D022"], half, "", ""), ["- A"]);
+  assert.deepEqual(show(["D022"], [l("D022", "A", ""), l("D022", null, "")], "06:00", "15:00"), ["06:00-15:00 A"]);
+
+  // Two separate parts of one area can be the same person's; the same hours cannot.
+  const p = (shift: string) => ({ area: "D022", driver_id: ID, shift });
+  assert.equal(parseRosterLines([p("06:00 - 08:00"), p("12:00 - 15:00")]).length, 2);
+  assert.throws(() => parseRosterLines([p("06:00 - 10:00"), p("09:00 - 15:00")]), /Dòng 2/);
+
+  // Next week starts from the whole shift, held by whoever drove at least half.
+  const w = (area: string, driver_id: string | null, shift: string) => ({ ...l(area, driver_id, shift), raw_name: null, note: "" });
+  const back = (ls: ReturnType<typeof w>[]) => wholeShifts(ls).map((x) => [x.area, x.driver_id, x.shift]);
+  assert.deepEqual(back([w("D022", null, "06:00 - 08:00"), w("D022", "A", "08:00 - 13:00"), w("D022", null, "13:00 - 15:00"), w("D001", "B", "8:00 - 12:00")]),
+    [["D022", "A", "06:00 - 15:00"], ["D001", "B", "8:00 - 12:00"]]);
+  assert.deepEqual(back([w("D022", "A", "06:00 - 08:00"), w("D022", null, "08:00 - 15:00")]), [["D022", null, "06:00 - 15:00"]]);
+  assert.equal(averageRoster([[w("D022", "A", "06:00 - 08:00"), w("D022", null, "08:00 - 15:00")], [w("D022", "B", "06:00 - 15:00")]]).length, 1);
+}
+console.log("sunday parts: ok");
