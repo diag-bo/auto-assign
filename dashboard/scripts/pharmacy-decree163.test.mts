@@ -163,14 +163,14 @@ assert.equal(DIAG_FACILITY, "HOSPITAL_RETAIL");
 assert.deepEqual(MARKUP_TIERS.map((t) => t.markup), [0.15, 0.10, 0.07, 0.05, 0.02]);
 
 { // Hospital retail: cap from the VAT-inclusive unit purchase price.
-  const ok = checkSale({ regNo: "VD-12345-20", purchaseUnitPrice: 12_713, retailPrice: 13_603 });
+  const ok = checkSale({ regNo: "VD-12345-20", purchaseUnitPrice: 12_713, retailPrice: 13_602 });
   assert.equal(ok.decree163, true);
   assert.equal(ok.markup, 0.07);
   assert.equal(ok.maxRetailPrice, maxRetailPrice(12_713)!.walkin);
-  assert.equal(ok.maxRetailPrice, 13_603);
+  assert.equal(ok.maxRetailPrice, 13_602);
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.duties, ["PRICE_TAG"]);
-  const over = checkSale({ regNo: "VD-12345-20", purchaseUnitPrice: 12_713, retailPrice: 13_604 });
+  const over = checkSale({ regNo: "VD-12345-20", purchaseUnitPrice: 12_713, retailPrice: 13_603 });
   assert.equal(over.ok, false);
   assert.equal(over.issues[0].code, "OVER_MARKUP_CAP");
 }

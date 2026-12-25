@@ -67,14 +67,14 @@ assert.equal(markupFor(100_000), 0.07);
 assert.equal(markupFor(1_000_000), 0.05);
 assert.equal(markupFor(1_000_001), 0.02);
 
-// The worked example: 12.713đ with 5% VAT → 13.603đ.
+// The worked example: 12.713đ with 5% VAT → 13.602,91 → 13.602đ, rounded down.
 const ex = maxRetailPrice(12_713, 0.05)!;
 assert.equal(ex.markup, 0.07);
-assert.equal(ex.walkin, 13_603);
-assert.equal(ex.beforeTax, 12_955);
+assert.equal(ex.walkin, 13_602);
+assert.equal(ex.beforeTax, 12_954);
 assert.equal(ex.tax, 648);
 // A before-VAT cost gets VAT added first: 12.107,62đ + 5% = 12.713đ → same price.
-assert.equal(sellingPrice(12_713 / 1.05, 0.05)!.walkin, 13_603);
+assert.equal(sellingPrice(12_713 / 1.05, 0.05)!.walkin, 13_602);
 // The tier is chosen on the VAT-inclusive price: 4.900đ before VAT = 5.145đ with → 7%, not 10%.
 assert.equal(sellingPrice(4_900, 0.05)!.markup, 0.07);
 // After VAT the pharmacy keeps markup / (1 + markup) of its price, whatever the VAT rate.
@@ -85,6 +85,15 @@ assert.equal(maxRetailPrice(0), null);
 assert.equal(maxRetailPrice(NaN), null);
 assert.equal(sellingPrice(NaN), null);
 
+// Never over the maximum, by even half a đồng: Trung Sơn's boxes of 14/12/2026, with VAT.
+for (const [box, units, price] of [[8_900, 10, 1_023], [172_400, 6, 30_744], [106_000, 50, 2_332], [120_000, 30, 4_400], [207_000, 14, 15_820]])
+  assert.equal(maxRetailPrice(box / units)!.walkin, price, `${box} / ${units}`);
+// ... and a price that IS a whole đồng is not lost to float noise.
+for (let buy = 100; buy <= 200_000; buy += 100) {
+  const exact = (buy * Math.round((1 + markupFor(buy)) * 100)) / 100;
+  assert.equal(maxRetailPrice(buy)!.walkin, exact, String(buy));
+}
+
 // The DAV declared price caps it too.
 assert.ok(overDeclared(13_603, 13_000));
 assert.ok(!overDeclared(13_603, 13_603));
@@ -92,10 +101,10 @@ assert.ok(!overDeclared(13_603, null));
 assert.ok(!overDeclared(13_603, 0));
 
 // Procurement's calculator.
-assert.equal(priceFromQuote({ price: 12_713, includesVat: true, vat: 0.05, units: 1 })!.walkin, 13_603);
-assert.equal(priceFromQuote({ price: 12_107.62, includesVat: false, vat: 0.05, units: 1 })!.walkin, 13_603);
+assert.equal(priceFromQuote({ price: 12_713, includesVat: true, vat: 0.05, units: 1 })!.walkin, 13_602);
+assert.equal(priceFromQuote({ price: 12_107.62, includesVat: false, vat: 0.05, units: 1 })!.walkin, 13_602);
 assert.equal(priceFromQuote({ price: 10_000, includesVat: false, vat: 0, units: 1 })!.walkin, 10_700);
-assert.equal(priceFromQuote({ price: 990, includesVat: true, vat: 0.05, units: 1 })!.walkin, 1_139);  // 15%
+assert.equal(priceFromQuote({ price: 990, includesVat: true, vat: 0.05, units: 1 })!.walkin, 1_138);  // 15%
 for (const bad of [{ price: 0, units: 1 }, { price: 100, units: 0 }, { price: NaN, units: 1 }])
   assert.equal(priceFromQuote({ ...bad, includesVat: false, vat: 0.05 }), null);
 

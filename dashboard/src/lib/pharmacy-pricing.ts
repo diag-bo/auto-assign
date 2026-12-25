@@ -113,7 +113,9 @@ export const isCleanCode = (code: string) => /^[A-Z0-9]{5}-\d{3,}$/.test(code.tr
 // and used 2.5% at the top: the first priced ~5% under the ceiling and left 1.9%
 // after VAT on most drugs; the second was over the legal cap.
 //
-// Prices are rounded to the đồng (ROUND(x, 0)); the result is the MAXIMUM.
+// The price is rounded DOWN to the đồng (user, 2026-12-25): it is the MAXIMUM, and
+// rounding to the nearest put it up to half a đồng over (Nabifar: 1.023,5 → 1.024).
+// Finance's sheet still uses ROUND(x, 0), so it can read 1đ higher.
 
 export const MARKUP_TIERS: { upTo: number; markup: number }[] = [
   { upTo: 1_000, markup: 0.15 },
@@ -133,6 +135,9 @@ export const markupFor = (purchase: number) => MARKUP_TIERS.find((t) => purchase
 /** ROUND(x, 0): halves away from zero; nudged past float noise (12713/1.05*1.05). */
 const round0 = (x: number) => Math.sign(x) * Math.round(Math.abs(x) + 1e-6);
 
+/** Whole đồng at or under x; nudged so that float noise under a whole number keeps it. */
+const floor0 = (x: number) => Math.floor(x + 1e-6);
+
 export interface SellingPrice {
   purchase: number;    // giá mua vào 1 đơn vị, ĐÃ gồm VAT — what the markup applies to
   cost: number;        // the same, before VAT (input VAT is claimed back)
@@ -147,7 +152,7 @@ export interface SellingPrice {
 export function maxRetailPrice(purchase: number, vat = 0.05): SellingPrice | null {
   if (!Number.isFinite(purchase) || purchase <= 0 || !Number.isFinite(vat) || vat < 0) return null;
   const markup = markupFor(round0(purchase * 100) / 100);
-  const walkin = round0(purchase * (1 + markup));
+  const walkin = floor0(purchase * (1 + markup));
   const beforeTax = round0(walkin / (1 + vat));
   const cost = purchase / (1 + vat);
   return { purchase, cost, vat, markup, walkin, beforeTax, tax: walkin - beforeTax, margin: beforeTax ? 1 - cost / beforeTax : 0 };

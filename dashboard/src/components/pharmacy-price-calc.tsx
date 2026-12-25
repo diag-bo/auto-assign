@@ -51,10 +51,10 @@ export function TierCard({ markup, cost, children }: { markup: number | null; co
           onPointerDownOutside={() => setPinned(false)} onEscapeKeyDown={() => setPinned(false)}
           className="z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-lg bg-white p-3 text-xs text-slate-700 shadow-lg shadow-slate-900/15 outline outline-1 outline-slate-200">
           <p className="font-semibold text-slate-900">Thặng số bán lẻ tối đa, Nghị định 163/2025</p>
-          <p className="mt-1">Giá bán ≤ giá mua 1 đơn vị đã gồm VAT × (1 + thặng số), làm tròn đến đồng, và không cao hơn giá kê khai trên DAV.</p>
+          <p className="mt-1">Giá bán ≤ giá mua 1 đơn vị đã gồm VAT × (1 + thặng số), làm tròn xuống đến đồng, và không cao hơn giá kê khai trên DAV.</p>
           {cost && markup != null ? (
             <p className="mt-2 rounded bg-sky-50 px-2 py-1 font-medium tabular-nums text-sky-900">
-              {vnd(cost)} × (1 + {pct(markup)}) = {vnd(cost * (1 + markup))}
+              {vnd(cost)} × (1 + {pct(markup)}) = {vnd(maxRetailPrice(cost)?.walkin ?? 0)}
             </p>
           ) : null}
           <table className="mt-2 w-full text-left tabular-nums">
