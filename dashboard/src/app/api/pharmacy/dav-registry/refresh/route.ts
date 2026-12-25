@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DAV_API, davPageBody, davRegistryRows, OLD_REG_COLUMN, parseDavItems, RENEWAL_COLUMNS, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
+import { DAV_API, davFetchError, davPageBody, davRegistryRows, OLD_REG_COLUMN, parseDavItems, RENEWAL_COLUMNS, REFRESH_PAGE } from "@/lib/pharmacy-drugs";
 import { sbUpsert } from "@/lib/supabase-rest";
 
 // ── POST /api/pharmacy/dav-registry/refresh?skip=N&at=<iso> — copy ONE DAV page ─
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     json = await res.json();
   } catch (e) {
-    const why = e instanceof Error && e.name === "AbortError" ? "quá thời gian" : String(e instanceof Error ? e.message : e);
+    const why = e instanceof Error && e.name === "AbortError" ? "quá thời gian" : davFetchError(e);
     return NextResponse.json({ error: `Cục Quản lý Dược không trả lời (${why})` }, { status: 502 });
   } finally {
     clearTimeout(timer);

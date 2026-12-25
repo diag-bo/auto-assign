@@ -44,6 +44,16 @@ export function matchesDrug(d: Pick<DrugRow, "ingredient" | "strength" | "form" 
 export const DAV_PAGE = "https://dichvucong.dav.gov.vn/congbothuoc/index";
 export const DAV_API = "https://dichvucong.dav.gov.vn/api/services/app/soDangKy/GetAllPublicServerPaging";
 
+/** Why a call to DAV failed, for the person reading it. Node says only "fetch failed"
+ *  when no connection was made and keeps the reason in `cause`. DAV has dropped
+ *  connections from our server (Vercel, Singapore) since about 2026-12-24 while a PC in
+ *  Vietnam gets through: scripts/dav-copy.mts takes the copy from such a PC. */
+export function davFetchError(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const code = (e.cause as { code?: string } | undefined)?.code;
+  return e.message === "fetch failed" ? `DAV không nhận kết nối từ máy chủ của mình${code ? `, ${code}` : ""}` : e.message;
+}
+
 /** A registration number: no spaces, has digits — "VN-17205-13", "539110009825",
  *  "VD-12345-10", "893110123423". Anything else is searched as a product name. */
 export const looksLikeRegNo = (q: string) => /^[A-Za-z]{0,4}-?\d[\d-]{4,}$/.test(q.trim());
@@ -127,8 +137,11 @@ export function parseDavItems(json: any): DavItem[] {
 // ── Our copy of the DAV registry (pharmacy_dav_registry) ─────────────────────
 /** One refresh request = one DAV page. DAV's lookup is not a published API, so the
  *  copy is taken a page at a time with a pause between pages (the browser drives it,
- *  see REFRESH_PAUSE_MS), and only when a person presses "Cập nhật DAV". */
-export const REFRESH_PAGE = 500;
+ *  see REFRESH_PAUSE_MS), and only when a person presses "Cập nhật DAV".
+ *  50 is DAV's own ceiling: it answers a larger ask with 50 rows (seen 2026-12-25;
+ *  probably 500 until mid December). Keep this at or under it: a failed page is skipped by
+ *  REFRESH_PAGE, so a larger number silently loses the rows in between. */
+export const REFRESH_PAGE = 50;
 export const REFRESH_PAUSE_MS = 1500;
 
 /** A copy run that did not finish, kept in the browser so the next press goes on

@@ -133,6 +133,7 @@ export function DavRefresh() {
     local: { key: SAVED, adopt: (shared, local) => shared ?? local },
   });
   const stop = useRef(false);
+  const why = useRef("");   // the last page's own error, shown when the run gives up
 
   useEffect(() => {
     getJson<{ refreshed_at: string | null }>("/api/pharmacy/dav-registry").then((r) => setLast(r.refreshed_at), () => setLast(null));
@@ -145,6 +146,7 @@ export function DavRefresh() {
         return await getJson<{ got: number; total: number; next: number }>(
           `/api/pharmacy/dav-registry/refresh?skip=${skip}&at=${encodeURIComponent(at)}${list === "otc" ? "&list=otc" : ""}`, { method: "POST" });
       } catch (e) {
+        why.current = e instanceof Error ? e.message : String(e);
         if (i >= REFRESH_RETRY_WAITS_MS.length || stop.current || /migration/.test(String(e))) { console.warn(`DAV page ${skip}:`, e); return null; }
         show(`trang lỗi, thử lại lần ${i + 2}…`);
         await wait(REFRESH_RETRY_WAITS_MS[i]);
@@ -217,14 +219,14 @@ export function DavRefresh() {
     }
     if (s.next === 0 && s.failed.length === 0) {   // nothing was read: no point keeping a resume point
       setSaved(null);
-      if (down) toast.error("Cục Quản lý Dược không trả lời — danh sách giữ nguyên. Thử lại sau.");
+      if (down) toast.error(`${why.current || "Cục Quản lý Dược không trả lời"} — danh sách giữ nguyên.`);
       else if (!stop.current) toast.error("DAV không trả về thuốc nào — danh sách giữ nguyên.");
       return;
     }
     keep();
     if (s.next > 0) setLast(s.at);
     const failedRows = s.failed.length * REFRESH_PAGE;
-    if (down) toast.error(`Cục Quản lý Dược không trả lời. Đã lưu chỗ dừng (${doneCount}${s.total ? ` / ${n(s.total)}` : ""} thuốc) — bấm "Chép tiếp" sau.`);
+    if (down) toast.error(`${why.current || "Cục Quản lý Dược không trả lời"}. Đã lưu chỗ dừng (${doneCount}${s.total ? ` / ${n(s.total)}` : ""} thuốc) — bấm "Chép tiếp" sau.`);
     else if (stop.current) toast.message(`Đã dừng ở ${doneCount} / ${n(s.total)} thuốc. Bấm "Chép tiếp" để đi tiếp.`);
     else toast.message(`Đã chép hết, còn ${s.failed.length} trang (~${n(failedRows)} thuốc) lỗi — bấm "Chép tiếp" để thử lại những trang đó.`);
   };

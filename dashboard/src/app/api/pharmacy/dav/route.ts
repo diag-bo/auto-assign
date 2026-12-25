@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DAV_API, DAV_PAGE, davOldNumberBody, davRequestBody, looksLikeRegNo, parseDavItems } from "@/lib/pharmacy-drugs";
+import { DAV_API, DAV_PAGE, davFetchError, davOldNumberBody, davRequestBody, looksLikeRegNo, parseDavItems } from "@/lib/pharmacy-drugs";
 
 // ── /api/pharmacy/dav?q= — look a product up in the DAV public registry ───────
 // Free and keyless: the same request DAV's own lookup page makes. On the server
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
     if (looksLikeRegNo(q) && !json?.result?.items?.length) json = await ask(davOldNumberBody(q));
     return NextResponse.json({ items: parseDavItems(json), total: Number(json?.result?.totalCount ?? 0) });
   } catch (e) {
-    const why = e instanceof Error && e.name === "AbortError" ? "quá thời gian" : String(e instanceof Error ? e.message : e);
+    const why = e instanceof Error && e.name === "AbortError" ? "quá thời gian" : davFetchError(e);
     return NextResponse.json({ error: `Không tra được Cục Quản lý Dược (${why})`, page: DAV_PAGE }, { status: 502 });
   } finally {
     clearTimeout(timer);

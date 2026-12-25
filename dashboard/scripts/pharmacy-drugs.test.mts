@@ -3,7 +3,7 @@
  * Run: npx tsx scripts/pharmacy-drugs.test.mts
  */
 import assert from "node:assert/strict";
-import { boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davOldNumberBody, davPageBody, davRegistryRows, davRequestBody, licenceValid, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
+import { davFetchError, boxOptions, packOptions, packFor, unitsPerBox, unitCostFromBox, newRefresh, pageFailed, readRefreshState, refreshDone, REFRESH_PAGE, cleanIngredient, cleanStrength, davOldNumberBody, davPageBody, davRegistryRows, davRequestBody, licenceValid, registryFilter, sellingUnit, drugKey, looksLikeRegNo, matchesDrug, parseDavItems, pgInList, sameDrug, suggestForm, type DrugRow } from "../src/lib/pharmacy-drugs.ts";
 
 // One drug = ingredient + strength + form, spacing and case aside; judged on the
 // columns, so a seeded row whose drug_key is spelled another way still counts.
@@ -15,6 +15,10 @@ assert.equal(drugKey(" Fenofibrate ", "145 mg", "Oral  Solid"), "fenofibrate|145
 assert.equal(sameDrug(rows, "FENOFIBRATE", "145mg", "oral  solid")?.id, 1);
 assert.equal(sameDrug(rows, "metformin", "500mg", "Oral solid")?.id, 2);
 assert.equal(sameDrug(rows, "Fenofibrate", "200mg", "oral solid"), undefined);
+
+// A connection DAV never accepted names its reason; any other error keeps its own text.
+assert.match(davFetchError(Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } })), /không nhận kết nối.*UND_ERR_CONNECT_TIMEOUT/);
+assert.equal(davFetchError(new Error("HTTP 500")), "HTTP 500");
 
 // Search ignores accents and needs every word.
 assert.ok(matchesDrug(rows[1], "glucophage 500"));
@@ -128,6 +132,7 @@ console.log("pharmacy-drugs: ok");
 // ── "Cập nhật DAV" resume point (2026-12-09) ──
 {
   const P = REFRESH_PAGE;
+  assert.ok(P <= 50, "DAV answers at most 50 rows a page: a larger step skips rows when a page fails");
   let s = { ...newRefresh("2026-12-09T00:00:00.000Z"), next: 2 * P, total: 10 * P };
   // a lone failed page is remembered and skipped
   let f = pageFailed(s, 2 * P, 0);
