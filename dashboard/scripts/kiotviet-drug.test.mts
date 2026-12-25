@@ -73,6 +73,7 @@ assert.match(newDrugProblem({ ...lyp, basePrice: 0 }), /Giá bán/);
 assert.match(newDrugProblem({ ...lyp, basePrice: 13603.5 }), /Giá bán/);
 assert.match(newDrugProblem({ ...lyp, unit: " " }), /đơn vị/);
 assert.match(newDrugProblem({ ...lyp, code: "lypst 3" }), /Mã hàng/);
+assert.equal(newDrugProblem({ ...lyp, code: "NABIF-001_NEW" }), "");   // same rule as the screen
 
 console.log("kiotviet-drug ok");
 

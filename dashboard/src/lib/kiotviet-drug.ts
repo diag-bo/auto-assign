@@ -97,7 +97,7 @@ export function newDrugProblem(d: NewKiotDrug): string {
   if (!d.name.trim()) return "Thiếu tên thuốc";
   if (!d.unit.trim()) return "Thiếu đơn vị tính";
   if (!(Number.isSafeInteger(d.basePrice) && d.basePrice > 0)) return "Giá bán phải là số đồng lớn hơn 0";
-  if (d.code && !/^[A-Z0-9-]{3,30}$/.test(d.code)) return "Mã hàng chỉ gồm chữ in hoa, số và dấu -";
+  if (d.code && !/^[A-Z0-9_-]{3,30}$/.test(d.code)) return "Mã hàng chỉ gồm chữ in hoa, số, dấu - và dấu _";
   if (d.kind && d.kind !== "drug" && !(Number.isSafeInteger(d.categoryId) && (d.categoryId ?? 0) > 0)) return "Chưa có nhóm hàng KiotViet cho loại này";
   return "";
 }

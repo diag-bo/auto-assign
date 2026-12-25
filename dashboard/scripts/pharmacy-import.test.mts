@@ -20,6 +20,8 @@ assert.equal(costInclVat(lyp), 12713);
 assert.equal(costExVat(lyp), 12108);
 assert.equal(displayName(lyp), "Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG");
 assert.deepEqual(rowProblems(lyp, vendors), []);
+assert.deepEqual(rowProblems({ ...lyp, code: "NABIF-001_NEW" }, vendors), []);   // "_" allowed (user, 2026-12-25)
+assert.deepEqual(rowProblems({ ...lyp, code: "NABIF 001" }, vendors), ["mã hàng"]);
 const sample = "﻿ExternalID,Stock category,Tag,Item code (*),Display name (*),Unit,Package size (*),Location,Vendor (*),Purchase price (before VAT),VAT rate,Department (*),Lead time delivery (*),COGS account,Asset account,Income account,Gain loss account,Variance account\r\n"
   + 'ITEM_LYPST-002,Pharma,Pharma,LYPST-002,"Lypstaplus 20/10/ROSUVASTATIN 20MG, EZETIMIBE 10MG",Viên,Hộp 3 vỉ x 10 viên,3,V000227 Công ty Cổ phần Dược Liệu Trung Ương 2 (Phytopharma),12108,5%,Branch Operations : Branch Operations General,30,1046,1040,1043,585,585\r\n';
 assert.equal(erpCsv([lyp], vendors), sample);

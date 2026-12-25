@@ -118,7 +118,7 @@ export function rowProblems(r: ImportRow, vendors: Vendor[]): string[] {
   const out: string[] = [];
   const drug = isDrug(r);
   if (!r.name.trim()) out.push(drug ? "tên thuốc" : "tên sản phẩm");
-  if (!/^[A-Z0-9-]{3,30}$/.test(r.code.trim())) out.push("mã hàng");
+  if (!/^[A-Z0-9_-]{3,30}$/.test(r.code.trim())) out.push("mã hàng");
   if (drug && !r.active.trim()) out.push("hoạt chất");
   if (!drug && !(sellPrice(r) > 0)) out.push("giá bán 1 đv");
   if (!r.unit.trim()) out.push("đơn vị");
