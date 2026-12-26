@@ -11,7 +11,7 @@
  *
  *   npx tsx scripts/smart-recheck.test.mts
  */
-import { isRecheckable, moveGain, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN } from "../src/lib/smart-recheck";
+import { isRecheckable, isAtPickup, startedInHistory, moveGain, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN } from "../src/lib/smart-recheck";
 import { selectReferenceStop, openTasks, withoutFullDrivers, MAX_OPEN_TASKS } from "../src/lib/smart-rank";
 import type { Job, TimelineStop } from "../src/lib/types";
 
@@ -45,6 +45,38 @@ ok("driver set off for the pickup (en route) → locked", !isRecheckable(job("A"
 ok("arrived at the pickup → locked", !isRecheckable(job("A", 3), rec, NOW));
 ok("pickup collected → locked", !isRecheckable(job("A", 4), rec, NOW));
 ok("two pickups, one under way → locked", !isRecheckable(job("A", 1, 2), rec, NOW));
+// A started job is never moved, whichever field or stop says so (2026-12-21).
+const stamped = (stop: number, field: string): Job => {
+  const j = job("A", 1);
+  (j.stops[stop] as Record<string, unknown>)[field] = "2026-10-19 08:58:00";
+  return j;
+};
+for (const f of ["activity_started_ts", "activity_arrived_ts", "activity_completed_ts"]) {
+  ok(`pickup status still "created" but ${f} is set → locked`, !isRecheckable(stamped(0, f), rec, NOW));
+}
+ok("drop-off started before the pickup → locked", !isRecheckable(stamped(1, "activity_started_ts"), rec, NOW));
+ok("no pickup stop → no", !isRecheckable({ ...job("A", 1), stops: [{ stop_type_id: 2, stop_status_id: 1 }] } as unknown as Job, rec, NOW));
+
+console.log("Started, then wiped by Cartrack");
+// Job 34583635, 26/12: started 13:47, its driver started another stop 16:08, and the job
+// read as untouched (status 1, no times) when the engine moved it at 16:18.
+const created = { actionType: "CREATE", actorKind: "ADMIN" }, given = { actionType: "ASSIGN_TO_DRIVER", actorKind: "ADMIN" };
+ok("the stops alone say it may move", isRecheckable(job("A", 1), rec, NOW));
+ok("the history says a driver started it → locked", startedInHistory([{ actionType: "STARTED", actorKind: "DRIVER" }, given, created]));
+ok("arrived → locked", startedInHistory([{ actionType: "ARRIVED", actorKind: "DRIVER" }, given, created]));
+ok("only created, assigned and edited → may move", !startedInHistory([{ actionType: "UPDATE", actorKind: "ADMIN" }, given, { actionType: "UNASSIGN", actorKind: "ADMIN" }, given, created]));
+ok("the lock record matches no driver → never re-checked", !isRecheckable(job("A", 1), { d: "started", t: NOW - 60 * MIN }, NOW));
+
+console.log("Standing at the pickup without having pressed start");
+const door = { lat: 10.7712, lon: 106.6668 };
+const fix = (metresNorth: number, ts: string | null | undefined) =>
+  ({ latitude: door.lat + metresNorth / 111_195, longitude: door.lon, position_ts: ts });
+ok("150 m away, fix 1 min old → stays with them", isAtPickup(fix(150, "2026-10-19 08:59:00.123456+07"), door, NOW));
+ok("fix exactly 5 min old → stays", isAtPickup(fix(0, "2026-10-19 08:55:00+07"), door, NOW));
+ok("fix 6 min old → proves nothing", !isAtPickup(fix(0, "2026-10-19 08:54:00+07"), door, NOW));
+ok("250 m away → not there", !isAtPickup(fix(250, "2026-10-19 08:59:00+07"), door, NOW));
+ok("no age, no position, no driver → not there", !isAtPickup(fix(0, undefined), door, NOW) && !isAtPickup(fix(0, null), door, NOW)
+  && !isAtPickup({ latitude: null, longitude: null, position_ts: "2026-10-19 08:59:00+07" }, door, NOW) && !isAtPickup(undefined, door, NOW));
 
 console.log("When the job moves");
 ok(`${RECHECK_MIN_GAIN_MIN} min sooner → moves, gain ${RECHECK_MIN_GAIN_MIN}`, moveGain("A", 12, "B", 7) === 5);

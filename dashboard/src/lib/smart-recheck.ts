@@ -12,7 +12,16 @@
  *  - Only jobs the ENGINE smart-assigned. Cartrack does not say who assigned a job,
  *    so the engine records each pick here; a job whose driver no longer matches the
  *    record was moved by a person and is never touched again.
- *  - Locked once any pickup is under way (en route, arrived, done).
+ *  - A started job is never moved (supervisor, 2026-12-21). Checked on the cycle's list
+ *    (status or activity timestamp), then on a fresh read AND the job's history right
+ *    before the move. The history is the one that counts: starting another stop wipes
+ *    the first one's status and times, so a started job looks untouched. That moved
+ *    four started jobs on 24-26/12 (34583635: started 13:47, driver started another
+ *    16:08, moved 16:18). Either read failing = not moved.
+ *  - Nor is a job whose driver is standing at the pickup without having pressed start
+ *    (supervisor, 2026-12-27): live fix within AT_PICKUP_M, at most AT_PICKUP_FIX_MIN
+ *    old. Uses the driver list the ranking already read, so it costs no call. A driver
+ *    due at lunch is still relieved, unless they pressed start.
  *  - Re-checked only after RECHECK_MIN_AGE_MIN with its driver, counted again after
  *    every move. No cap on the number of moves.
  *  - Both drivers are measured the way the first assignment measures them (from
@@ -29,8 +38,12 @@
  * SMART_RECHECK: unset = live (moves jobs), "log" = says what it WOULD move and
  * moves nothing, "off" = does nothing.
  */
-import type { Job } from "./types";
+import type { Driver, Job } from "./types";
+import type { JobActivity } from "./cartrack";
+import { isStopStarted } from "./job-filters";
+import { haversineKm } from "./distance";
 import { sharedRedis } from "./redis";
+import { parseVnTimestamp } from "./time";
 
 export type RecheckMode = "off" | "log" | "live";
 
@@ -41,16 +54,42 @@ export function recheckMode(): RecheckMode {
 
 export const RECHECK_MIN_AGE_MIN = 10;
 export const RECHECK_MIN_GAIN_MIN = 5;
+export const AT_PICKUP_M = 200;
+export const AT_PICKUP_FIX_MIN = 5;
 
 /** Who the engine last gave the job to (`d`), and when (`t`, epoch ms). */
 export interface SmartAssignRecord { d: string; t: number }
 
-/** True when the engine may re-rank this assigned job now. */
+/** Has a pickup, and the driver has not touched any stop. */
+export function isWaitingToStart(job: Job): boolean {
+  const stops = job.stops ?? [];
+  return stops.some((s) => s.stop_type_id === 1) && !stops.some(isStopStarted);
+}
+
+/** A driver has started, reached or worked this job at some point, whatever its stops say now. */
+export function startedInHistory(history: Pick<JobActivity, "actionType" | "actorKind">[]): boolean {
+  return history.some((h) => h.actorKind === "DRIVER" && /^(STARTED|ARRIVED|COMPLETE)/.test(h.actionType));
+}
+
+/** The driver's live fix puts them at the pickup. An old fix, or one with no age (the
+ *  REST list), proves nothing: false, and the job is judged as before. */
+export function isAtPickup(
+  driver: Pick<Driver, "latitude" | "longitude" | "position_ts"> | undefined,
+  pickup: { lat: number; lon: number },
+  nowMs: number,
+): boolean {
+  if (driver?.latitude == null || driver.longitude == null || !driver.position_ts) return false;
+  const at = parseVnTimestamp(driver.position_ts).getTime();
+  if (!Number.isFinite(at) || nowMs - at > AT_PICKUP_FIX_MIN * 60_000) return false;
+  return haversineKm(driver.latitude, driver.longitude, pickup.lat, pickup.lon) * 1000 <= AT_PICKUP_M;
+}
+
+/** True when the engine may re-rank this assigned job now, and, asked again of a
+ *  fresh read, when it may still move it. */
 export function isRecheckable(job: Job, rec: SmartAssignRecord | undefined, nowMs: number): boolean {
   if (!rec || rec.d !== job.delivery_driver_id) return false;
   if (nowMs - rec.t < RECHECK_MIN_AGE_MIN * 60_000) return false;
-  const pickups = (job.stops ?? []).filter((s) => s.stop_type_id === 1);
-  return pickups.length > 0 && pickups.every((s) => s.stop_status_id === 1);
+  return isWaitingToStart(job);
 }
 
 /** Minutes gained by moving the job, or null when it stays where it is. */
@@ -77,6 +116,10 @@ export async function recordSmartAssign(env: string, date: string, jobId: number
     if (added > 0) await redis.expire(key, REC_TTL_S);
   } catch { /* best-effort */ }
 }
+
+/** The holder has started this job: never look at it again today. A record that names
+ *  nobody matches no driver, so isRecheckable refuses it without asking Cartrack. */
+export const lockStarted = (env: string, date: string, jobId: number) => recordSmartAssign(env, date, jobId, "started");
 
 /** Every pick the engine recorded today. One command. */
 export async function readSmartAssigns(env: string, date: string): Promise<Map<number, SmartAssignRecord>> {

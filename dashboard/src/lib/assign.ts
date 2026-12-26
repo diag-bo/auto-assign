@@ -1,5 +1,5 @@
 import type { Config, Driver, FailedJob, Job, LogEntry, LogLevel, Mapping, PickupWarning, Stop, TimelineRoute, TimelineStop } from "./types";
-import { getDrivers, getActiveDriversFast, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getUnassignedJobsByIds, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
+import { getDrivers, getActiveDriversFast, getAllAssignedDriverJobs, assignJob, assignJobViaUpdate, getCustomerById, updateJobStops, parkOnProxy, updateJobSendToDriverAt, updateJobScheduledDeliveryTs, unassignJob, optimizeDriverRoute, getJobsByStatusAndDate, getUnassignedJobsFast, getUnassignedJobsByIds, getJobsByDate, getTimelineRoutes, timelineRoutesToJobs, getJobDetails, getJobDetailsFast, getJobActivity, jsonRpc, PROXY_DRIVER_ID, type Env } from "./cartrack";
 import { publishSnapshot } from "./day-snapshot";
 import { maybeCheckBatchArrivals } from "./batch-arrival";
 import { maybeBookBatchTrips, takeUndrivenTrips } from "./batch-trip-engine";
@@ -53,7 +53,7 @@ import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, 
 import type { WeekHours } from "./location-hours";
 import { MORNING_PASS_FROM_MIN } from "./auto-arm";
 import { noteFingerprint } from "./engine-trial";
-import { recheckMode, isRecheckable, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
+import { recheckMode, isRecheckable, isWaitingToStart, isAtPickup, startedInHistory, lockStarted, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
 
 
 const DUPLICATE_REJECT_REASON =
@@ -2369,10 +2369,7 @@ async function recheckSmartJobs(
   if (mode === "off") return;
   const nowMs = Date.now();
   // Free pre-filter: a waiting pickup at all, before the one Redis read.
-  const waiting = assigned.filter((j) => {
-    const pickups = (j.stops ?? []).filter((s) => s.stop_type_id === 1);
-    return !!j.delivery_driver_id && pickups.length > 0 && pickups.every((s) => s.stop_status_id === 1);
-  });
+  const waiting = assigned.filter((j) => !!j.delivery_driver_id && isWaitingToStart(j));
   if (waiting.length === 0) return;
   const records = await readSmartAssigns(env, today);
   const due = waiting.filter((j) => isRecheckable(j, records.get(j.job_id), nowMs));
@@ -2443,6 +2440,31 @@ async function recheckSmartJobs(
     // The pool was built before this cycle's moves: a driver who has just been
     // handed other jobs here may be at the limit by now.
     if ((prep.openTaskCount.get(winnerId) ?? 0) >= MAX_OPEN_TASKS) continue;
+    // At the door without having pressed start: they keep it. Not for a lunch hand-over.
+    if (!draining && isAtPickup(prep.allGpsDrivers.find((d) => d.delivery_driver_id === p.holderId), p.pickupPt, Date.now())) {
+      log(`Job ${jobId} - RECHECK không chuyển: ${driverDisplayName(holder.name)} đang ở điểm lấy (GPS) | ${route}`, "INFO");
+      await recordSmartAssign(env, today, jobId, p.holderId); // looked at again in 10 minutes
+      continue;
+    }
+    // Asked only for a job about to move. The fresh read catches a start or a person's
+    // move since the cycle's list; the history catches a start Cartrack has since wiped.
+    const [fresh, history] = await Promise.all([
+      getJobDetailsFast(jobId, env).then((d): Job | null => (d?.data?.job_id ? d.data : null), () => null),
+      getJobActivity(jobId, env).catch(() => null),
+    ]);
+    if (!fresh || !history) {
+      log(`Job ${jobId} - RECHECK không chuyển: không đọc lại được chuyến | ${route}`, "WARN");
+      continue;
+    }
+    if (startedInHistory(history)) {
+      log(`Job ${jobId} - RECHECK không chuyển: ${driverDisplayName(holder.name)} đã bắt đầu chuyến này | ${route}`, "INFO");
+      await lockStarted(env, today, jobId);
+      continue;
+    }
+    if (!isRecheckable(fresh, records.get(jobId), Date.now())) {
+      log(`Job ${jobId} - RECHECK không chuyển: chuyến vừa bắt đầu hoặc vừa đổi người | ${route}`, "INFO");
+      continue;
+    }
     const r = await assignJob(winnerId, jobId, env, p.pool.driverById.get(winnerId));
     if (r.status === 200) {
       log(`Job ${jobId} - RECHECK chuyển: ${detail} | ${route}`, "OK");

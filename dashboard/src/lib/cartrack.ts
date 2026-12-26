@@ -1803,6 +1803,19 @@ export async function getJobDetailsFast(jobId: number, env: Env = "prod"): Promi
   return { data: dj };
 }
 
+/** One line of a job's history: who did what, when. */
+export interface JobActivity { actionType: string; actorKind?: string | null; actorName?: string | null; createdTs?: string }
+
+/** The job's whole history (~0.1s). The only place a start survives: when a driver starts
+ *  another stop, Cartrack puts the first one back to "created" AND clears its started and
+ *  arrived times (seen 24-26/12/2026). Null when unreadable, which is not "no history". */
+export async function getJobActivity(jobId: number, env: Env = "prod"): Promise<JobActivity[] | null> {
+  const r = await jsonRpc<unknown>("delivery_get_job_activity", { data: { jobId } }, { env });
+  if (!r.ok || !r.result) return null;
+  const list = Array.isArray(r.result) ? r.result : Object.values(r.result as object).find(Array.isArray);
+  return (list as JobActivity[] | undefined) ?? null;
+}
+
 /** Several jobs in ONE delivery_get_job_details call, same shape as getJobDetailsFast.
  *  Null on any doubt — and note one deleted or foreign id fails the WHOLE call
  *  ("Access forbidden to resource jobIds.N", seen 2026-10-12), so callers must treat
