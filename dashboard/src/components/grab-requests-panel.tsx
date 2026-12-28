@@ -1,0 +1,331 @@
+"use client";
+
+/**
+ * Điều chỉnh job → "Gửi qua Grab": admins write down a Grab delivery, place it in the Grab app, and record
+ * what happened (lib/grab-request.ts, /api/admin/grab). Read when it is opened,
+ * after each change and on "Tải lại", never on a timer.
+ */
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowRight, Bike, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, Clock3, Copy, Loader2, Pencil, Phone, Plus, RefreshCw, RotateCcw, TriangleAlert, XCircle } from "lucide-react";
+import { toast } from "sonner";
+import { D001_RECEIVERS, d001OnDuty } from "@/lib/d001-receivers";
+import { DIAG_LOCATIONS } from "@/lib/diag-locations";
+import { costOf, GRAB_OPEN, GRAB_STATUS_LABEL, type GrabPlaces, type GrabRequest, type GrabStatus } from "@/lib/grab-request";
+import { formatVnd } from "@/lib/ride-hail";
+import { vnDate } from "@/lib/time";
+
+const OTHER = "other";
+const thisMonth = () => vnDate().slice(0, 7);
+const shiftMonth = (month: string, by: number) => {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
+};
+/** "07:32 16/12", Vietnam time. */
+const when = (iso: string) => {
+  const s = new Date(Date.parse(iso) + 7 * 3_600_000).toISOString();
+  return `${s.slice(11, 16)} ${s.slice(8, 10)}/${s.slice(5, 7)}`;
+};
+
+const field = "h-10 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-blue-600";
+const btn = "flex h-9 items-center gap-1.5 rounded-md border border-slate-300 px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+const primary = "flex h-9 items-center gap-1.5 rounded-md bg-emerald-700 px-3 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50";
+const STATUS_STYLE: Record<GrabStatus, { icon: typeof Clock3; badge: string; card: string }> = {
+  waiting: { icon: Clock3, badge: "bg-amber-100 text-amber-900", card: "border-amber-300" },
+  booked: { icon: Bike, badge: "bg-blue-100 text-blue-900", card: "border-blue-300" },
+  done: { icon: CheckCircle2, badge: "bg-emerald-100 text-emerald-900", card: "border-slate-200" },
+  failed: { icon: TriangleAlert, badge: "bg-red-100 text-red-900", card: "border-red-300" },
+  cancelled: { icon: XCircle, badge: "bg-slate-200 text-slate-700", card: "border-slate-200" },
+};
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-slate-700">{label}{children}</label>;
+}
+
+async function send(method: "POST" | "PATCH", body: unknown): Promise<GrabRequest> {
+  const res = await fetch("/api/admin/grab", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { status: res.status });
+  return data.request;
+}
+
+// ── New request ───────────────────────────────────────────────────────────────
+
+interface Place { pick: string; name: string; address: string; contact: string; phone: string }
+const EMPTY: Place = { pick: "", name: "", address: "", contact: "", phone: "" };
+/** A PSC from the list, with the D001 receiver on duty filled in when it is the lab. */
+function pscPlace(name: string): Place {
+  const loc = DIAG_LOCATIONS.find((l) => l.name === name);
+  if (!loc) return { ...EMPTY, pick: name };
+  const r = name === "D001" ? d001OnDuty() : undefined;
+  return { pick: name, name, address: loc.address, contact: r?.name ?? "", phone: r?.phone ?? "" };
+}
+const fromRequest = (r: GrabPlaces, side: "pickup" | "dropoff"): Place => {
+  const name = r[`${side}_name`];
+  return { pick: DIAG_LOCATIONS.some((l) => l.name === name) ? name : OTHER, name, address: r[`${side}_address`], contact: r[`${side}_contact`], phone: r[`${side}_phone`] };
+};
+
+function PlaceFields({ legend, value, onChange }: { legend: string; value: Place; onChange: (p: Place) => void }) {
+  const set = (part: Partial<Place>) => onChange({ ...value, ...part });
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3">
+      <legend className="px-1 text-sm font-semibold text-slate-900">{legend}</legend>
+      <Field label="Địa điểm">
+        <select required value={value.pick} onChange={(e) => onChange(pscPlace(e.target.value))} className={field}>
+          <option value="" disabled>Chọn PSC…</option>
+          <option value={OTHER}>Khác (nhập địa chỉ)</option>
+          {DIAG_LOCATIONS.map((l) => <option key={l.name} value={l.name}>{l.name} · {l.address.split(",").slice(0, 2).join(",")}</option>)}
+        </select>
+      </Field>
+      {value.pick === OTHER && <>
+        <Field label="Tên nơi này"><input required maxLength={120} value={value.name} onChange={(e) => set({ name: e.target.value })} placeholder="Phòng khám ABC" className={field} /></Field>
+        <Field label="Địa chỉ"><input required maxLength={300} value={value.address} onChange={(e) => set({ address: e.target.value })} placeholder="Số nhà, đường, phường, tỉnh/thành" className={field} /></Field>
+      </>}
+      {value.pick && value.pick !== OTHER && <p className="text-xs text-slate-600">{value.address}</p>}
+      {value.pick === "D001" && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Người nhận mẫu tại D001">
+          {D001_RECEIVERS.map((r) => (
+            <button key={r.phone} type="button" aria-pressed={value.phone === r.phone} title={r.hours.join(" · ")} onClick={() => set({ contact: r.name, phone: r.phone })}
+              className={`h-8 rounded-full border px-3 text-xs font-medium ${value.phone === r.phone ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
+              {r.name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Người liên hệ"><input required maxLength={80} value={value.contact} onChange={(e) => set({ contact: e.target.value })} className={field} /></Field>
+        <Field label="Điện thoại"><input required type="tel" inputMode="tel" maxLength={20} value={value.phone} onChange={(e) => set({ phone: e.target.value })} className={field} /></Field>
+      </div>
+    </fieldset>
+  );
+}
+
+function NewRequest({ copyOf, onSaved, onClose }: { copyOf: GrabRequest | null; onSaved: () => void; onClose: () => void }) {
+  const [pickup, setPickup] = useState<Place>(() => (copyOf ? fromRequest(copyOf, "pickup") : EMPTY));
+  const [dropoff, setDropoff] = useState<Place>(() => (copyOf ? fromRequest(copyOf, "dropoff") : pscPlace("D001")));
+  const [note, setNote] = useState(copyOf?.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setError("");
+    try {
+      await send("POST", {
+        pickup_name: pickup.name, pickup_address: pickup.address, pickup_contact: pickup.contact, pickup_phone: pickup.phone,
+        dropoff_name: dropoff.name, dropoff_address: dropoff.address, dropoff_contact: dropoff.contact, dropoff_phone: dropoff.phone, note,
+      });
+      toast.success("Đã thêm vào danh sách chờ đặt");
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} aria-label="Yêu cầu Grab mới" className="flex shrink-0 flex-col gap-3 rounded-lg border border-slate-300 bg-white p-3">
+      <div className="grid gap-3 @2xl:grid-cols-2">
+        <PlaceFields legend="Nơi lấy" value={pickup} onChange={setPickup} />
+        <PlaceFields legend="Nơi giao" value={dropoff} onChange={setDropoff} />
+      </div>
+      <Field label="Ghi chú cho tài xế (không bắt buộc)"><input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={field} /></Field>
+      {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" disabled={busy} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : <Plus aria-hidden className="size-4" />} Lưu yêu cầu</button>
+        <button type="button" onClick={onClose} disabled={busy} className={btn}>Đóng</button>
+        <span className="text-xs text-slate-600">Chỉ lưu vào danh sách. Đơn vẫn phải đặt trong app Grab.</span>
+      </div>
+    </form>
+  );
+}
+
+// ── One request ───────────────────────────────────────────────────────────────
+
+type Editing = "booked" | "failed" | "cancelled" | null;
+
+function StatusForm({ r, to, busy, onSubmit, onClose }: { r: GrabRequest; to: Exclude<Editing, null>; busy: boolean; onSubmit: (body: Record<string, string>) => void; onClose: () => void }) {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    onSubmit(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>);
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2 rounded-md bg-slate-50 p-2.5">
+      {to === "booked" ? <>
+        <Field label="Mã đơn Grab"><input name="order_code" required autoFocus maxLength={80} defaultValue={r.order_code ?? ""} placeholder="IN-3-…" className={field} /></Field>
+        <div className="grid grid-cols-3 gap-2">
+          <Field label="Giá cước (đ)"><input name="fare" required inputMode="numeric" defaultValue={r.fare_vnd?.toLocaleString("vi-VN") ?? ""} placeholder="17.000" className={field} /></Field>
+          <Field label="Tài xế"><input name="driver_name" maxLength={80} defaultValue={r.driver_name ?? ""} className={field} /></Field>
+          <Field label="Biển số"><input name="plate" maxLength={20} defaultValue={r.plate ?? ""} className={field} /></Field>
+        </div>
+      </> : <>
+        <Field label={to === "failed" ? "Vì sao không đặt được" : "Lý do hủy"}><input name="status_note" required autoFocus maxLength={300} className={field} /></Field>
+        {to === "cancelled" && r.status === "booked" && (
+          <Field label="Phí hủy Grab tính (đ)"><input name="cancel_fee" required inputMode="numeric" placeholder="Không mất phí: 0" className={field} /></Field>
+        )}
+      </>}
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy} className={primary}>{busy && <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" />}{to === "cancelled" ? "Xác nhận hủy" : "Lưu"}</button>
+        <button type="button" onClick={onClose} disabled={busy} className={btn}>Đóng</button>
+      </div>
+    </form>
+  );
+}
+
+function End({ label, name, address, contact, phone }: { label: string; name: string; address: string; contact: string; phone: string }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <p className="text-xs text-slate-600">{label}</p>
+      <p className="font-semibold text-slate-900">{name}</p>
+      <p className="break-words text-xs text-slate-600">{address}</p>
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-slate-800">{contact}
+        <a href={`tel:${phone}`} className="inline-flex items-center gap-1 tabular-nums text-blue-700 underline-offset-2 hover:underline"><Phone aria-hidden className="size-3" />{phone}</a>
+      </p>
+    </div>
+  );
+}
+
+function RequestCard({ r, onChanged, onStale, onCopy }: { r: GrabRequest; onChanged: (r: GrabRequest) => void; onStale: () => void; onCopy: () => void }) {
+  const [editing, setEditing] = useState<Editing>(null);
+  const [busy, setBusy] = useState(false);
+  const style = STATUS_STYLE[r.status];
+  const move = async (to: GrabStatus, body: Record<string, string> = {}) => {
+    setBusy(true);
+    try {
+      onChanged(await send("PATCH", { ...body, id: r.id, from: r.status, to }));
+      setEditing(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+      // Someone else moved it (their status is not the one on screen): show theirs.
+      if ((e as { status?: number }).status === 409 && !/Mã đơn/.test(String(e))) onStale();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copyText = async () => {
+    const lines = [
+      `Lấy: ${r.pickup_name}, ${r.pickup_address} (${r.pickup_contact} ${r.pickup_phone})`,
+      `Giao: ${r.dropoff_name}, ${r.dropoff_address} (${r.dropoff_contact} ${r.dropoff_phone})`,
+      ...(r.note ? [`Ghi chú: ${r.note}`] : []),
+    ];
+    try { await navigator.clipboard.writeText(lines.join("\n")); toast.success("Đã sao chép"); } catch { toast.error("Không sao chép được"); }
+  };
+  return (
+    <li className={`flex flex-col gap-2 rounded-lg border bg-white p-3 text-sm ${style.card}`}>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${style.badge}`}><style.icon aria-hidden className="size-3.5" /> {GRAB_STATUS_LABEL[r.status]}</span>
+        <span className="tabular-nums">#{r.id} · {when(r.created_at)}</span>
+        <span>{r.created_by}</span>
+        <button type="button" onClick={copyText} title="Sao chép địa chỉ và số điện thoại" className="ml-auto grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100"><Copy aria-hidden className="size-4" /><span className="sr-only">Sao chép địa chỉ</span></button>
+      </div>
+      <div className="flex items-start gap-2">
+        <End label="Lấy" name={r.pickup_name} address={r.pickup_address} contact={r.pickup_contact} phone={r.pickup_phone} />
+        <ArrowRight aria-hidden className="mt-5 size-4 shrink-0 text-slate-500" />
+        <End label="Giao" name={r.dropoff_name} address={r.dropoff_address} contact={r.dropoff_contact} phone={r.dropoff_phone} />
+      </div>
+      {r.note && <p className="break-words text-xs text-slate-700">Ghi chú: {r.note}</p>}
+      {r.order_code && (
+        <p className="break-all text-xs text-slate-800">
+          <span className="font-semibold tabular-nums">{r.fare_vnd ? formatVnd(r.fare_vnd) : ""}</span> · {r.order_code}
+          {(r.driver_name || r.plate) && <span className="block">{[r.driver_name, r.plate].filter(Boolean).join(" · ")}</span>}
+        </p>
+      )}
+      {r.status_note && <p className="break-words text-xs text-slate-800">Lý do: {r.status_note}{r.cancel_fee_vnd ? ` · Phí hủy ${formatVnd(r.cancel_fee_vnd)}` : ""}</p>}
+      {r.updated_by && <p className="text-xs text-slate-600">Cập nhật: {r.updated_by} · {when(r.updated_at)}</p>}
+
+      {editing ? <StatusForm r={r} to={editing} busy={busy} onSubmit={(b) => void move(editing, b)} onClose={() => setEditing(null)} /> : (
+        <div className="mt-auto flex flex-wrap gap-2 pt-1">
+          {r.status === "waiting" && <>
+            <button type="button" onClick={() => setEditing("booked")} className={primary}><Bike aria-hidden className="size-4" /> Nhập đơn đã đặt</button>
+            <button type="button" onClick={() => setEditing("failed")} className={btn}>Không đặt được</button>
+          </>}
+          {r.status === "booked" && <>
+            <button type="button" disabled={busy} onClick={() => void move("done")} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : <CheckCircle2 aria-hidden className="size-4" />} Xác nhận đã giao</button>
+            <button type="button" onClick={() => setEditing("booked")} className={btn}><Pencil aria-hidden className="size-3.5" /> Sửa</button>
+          </>}
+          {r.status === "failed" && <button type="button" disabled={busy} onClick={() => void move("waiting")} className={primary}><RotateCcw aria-hidden className="size-4" /> Đưa về chờ đặt</button>}
+          {GRAB_OPEN.includes(r.status) && <button type="button" onClick={() => setEditing("cancelled")} className={btn}>Hủy</button>}
+          {r.status === "done" && <button type="button" disabled={busy} onClick={() => void move("booked")} className={btn}><RotateCcw aria-hidden className="size-3.5" /> Đưa về đã đặt</button>}
+          {(r.status === "done" || r.status === "cancelled") && <button type="button" onClick={onCopy} className={btn}><Plus aria-hidden className="size-3.5" /> Tạo lại</button>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+// ── The page ──────────────────────────────────────────────────────────────────
+
+export function GrabRequestsPanel() {
+  /** null = the open list; otherwise one month, every status. */
+  const [month, setMonth] = useState<string | null>(null);
+  const [rows, setRows] = useState<GrabRequest[] | null>(null);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  /** Which list the last answer was for; anything else is still on its way. */
+  const wanted = `${month}|${reload}`;
+  const [answered, setAnswered] = useState("");
+  const loading = answered !== wanted;
+  const [form, setForm] = useState<{ copyOf: GrabRequest | null; key: number } | null>(null);
+
+  useEffect(() => {
+    let current = true; // a slow answer for a list already left must not replace this one
+    fetch(`/api/admin/grab${month ? `?month=${month}` : ""}`, { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+        if (current) { setRows(data.requests); setError(""); }
+      })
+      .catch((e) => { if (current) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (current) setAnswered(wanted); });
+    return () => { current = false; };
+  }, [month, wanted]);
+
+  const show = (m: string | null) => { if (m === month) return; setRows(null); setMonth(m); };
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
+  const openForm = (copyOf: GrabRequest | null) => setForm((f) => ({ copyOf, key: (f?.key ?? 0) + 1 }));
+  const changed = (r: GrabRequest) => setRows((prev) => (prev ?? []).map((x) => (x.id === r.id ? r : x)).filter((x) => month || GRAB_OPEN.includes(x.status)));
+
+  const count = (s: GrabStatus) => (rows ?? []).filter((r) => r.status === s).length;
+  const cost = (rows ?? []).reduce((sum, r) => sum + costOf(r), 0);
+  const chip = (on: boolean) => `flex items-center gap-1.5 rounded px-2.5 py-1.5 ${on ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`;
+
+  return (
+    // Sized by its own width, not the screen's: the panel is 26rem on a wide screen.
+    <section aria-label="Gửi qua Grab" className="@container flex flex-col gap-3">
+      <header className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Danh sách" className="flex rounded-md border border-slate-300 bg-white p-0.5 text-sm">
+          <button type="button" aria-pressed={!month} onClick={() => show(null)} className={chip(!month)}><CircleDot aria-hidden className="size-3.5" /> Đang xử lý</button>
+          <button type="button" aria-pressed={!!month} onClick={() => show(month ?? thisMonth())} className={chip(!!month)}>Theo tháng</button>
+        </div>
+        {month && (
+          <div className="flex items-center gap-1 text-sm">
+            <button type="button" aria-label="Tháng trước" onClick={() => show(shiftMonth(month, -1))} className="grid size-9 place-items-center rounded-md hover:bg-slate-200"><ChevronLeft aria-hidden className="size-4" /></button>
+            <span className="min-w-20 text-center font-medium tabular-nums">{Number(month.slice(5))}/{month.slice(0, 4)}</span>
+            <button type="button" aria-label="Tháng sau" disabled={month >= thisMonth()} onClick={() => show(shiftMonth(month, 1))} className="grid size-9 place-items-center rounded-md hover:bg-slate-200 disabled:opacity-40"><ChevronRight aria-hidden className="size-4" /></button>
+          </div>
+        )}
+        <div className="ml-auto flex gap-2">
+          <button type="button" onClick={refresh} disabled={loading} title="Tải lại" className="grid size-9 place-items-center rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            <RefreshCw aria-hidden className={`size-4 ${loading ? "motion-safe:animate-spin" : ""}`} /><span className="sr-only">Tải lại</span>
+          </button>
+          {!form && <button type="button" onClick={() => openForm(null)} className={primary}><Plus aria-hidden className="size-4" /> Yêu cầu mới</button>}
+        </div>
+      </header>
+
+      {form && <NewRequest key={form.key} copyOf={form.copyOf} onClose={() => setForm(null)} onSaved={() => { setForm(null); if (month) show(null); else refresh(); }} />}
+
+      {rows && rows.length > 0 && (
+        <p className="text-sm text-slate-700 tabular-nums">
+          {month
+            ? <><span className="font-semibold text-slate-900">{formatVnd(cost)}</span> · {count("booked") + count("done")} chuyến{count("cancelled") > 0 && ` · ${count("cancelled")} đã hủy`}</>
+            : <>{count("waiting")} chờ đặt · {count("booked")} đang giao{count("failed") > 0 && ` · ${count("failed")} không đặt được`}</>}
+        </p>
+      )}
+      {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800">{error}</p>}
+      {!rows && !error && <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> Đang tải…</p>}
+      {rows?.length === 0 && <p className="py-6 text-center text-sm text-slate-600">{month ? "Tháng này chưa có yêu cầu nào." : "Không có yêu cầu nào đang chờ."}</p>}
+
+      <ul className="grid auto-rows-min grid-cols-1 gap-3 @2xl:grid-cols-2 @6xl:grid-cols-3">
+        {(rows ?? []).map((r) => <RequestCard key={r.id} r={r} onChanged={changed} onStale={refresh} onCopy={() => openForm(r)} />)}
+      </ul>
+    </section>
+  );
+}

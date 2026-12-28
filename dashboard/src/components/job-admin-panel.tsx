@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bus, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
+import { AlertTriangle, Bike, Bus, ChevronDown, ChevronRight, ClipboardPlus, ExternalLink, LockOpen, Package, Wrench, X } from "lucide-react";
 import { KqvtBookingPanel } from "./kqvt-booking-panel";
 import { SapocheRequestPanel } from "./sapoche-request-panel";
 import { BusParcelPanel } from "./bus-parcel-panel";
+import { GrabRequestsPanel } from "./grab-requests-panel";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -93,7 +94,7 @@ export function JobAdminPanel({
   const inputId = useId();
 
   // ── Search ────────────────────────────────────────────────────────────────
-  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche" | "nhaxe">("fix");
+  const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche" | "nhaxe" | "grab">("fix");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -415,11 +416,11 @@ export function JobAdminPanel({
   const driverName = driverId ? driverNames.get(driverId) : undefined;
   const unlockedUntil = driverId && (openUntil[driverId] ?? 0) > now ? openUntil[driverId] : null;
 
-  // Four jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC,
-  // create a Sapoche (Labcenter) pickup request for a client, or send a parcel from
-  // D001 to a bus station for a provincial PSC.
-  const modeBtn = (m: "fix" | "kqvt" | "sapoche" | "nhaxe") =>
-    `flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+  // Five jobs in one panel: fix an existing job, book a KQ/VT trip from a PSC,
+  // create a Sapoche (Labcenter) pickup request for a client, send a parcel from
+  // D001 to a bus station for a provincial PSC, or keep the list of Grab deliveries.
+  const modeBtn = (m: typeof mode) =>
+    `flex-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
       mode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`;
   const header = (
     <CardHeader className="px-4 gap-2">
@@ -439,6 +440,10 @@ export function JobAdminPanel({
           title="Gửi vật tư / kết quả từ D001 ra nhà xe cho PSC tỉnh">
           <Bus aria-hidden className="size-3.5" /> Gửi nhà xe
         </button>
+        <button type="button" aria-pressed={mode === "grab"} onClick={() => setMode("grab")} className={modeBtn("grab")}
+          title="Danh sách đơn Grab: chờ đặt, đã đặt, đã giao, đã hủy">
+          <Bike aria-hidden className="size-3.5" /> Gửi qua Grab
+        </button>
       </div>
       <p className="text-xs text-slate-600">{mode === "fix"
         ? "Đổi điểm giao, mở khóa tọa độ hoặc hoàn thành một job."
@@ -446,9 +451,22 @@ export function JobAdminPanel({
           ? "Tạo chuyến giao kết quả / vật tư: chọn PSC đang giữ, rồi chọn khách hàng."
           : mode === "sapoche"
             ? "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."
-            : "Chuyến D001 → nhà xe, mang vật tư / kết quả cho PSC tỉnh. Tài xế ghi mã gửi tại quầy."}</p>
+            : mode === "nhaxe"
+              ? "Chuyến D001 → nhà xe, mang vật tư / kết quả cho PSC tỉnh. Tài xế ghi mã gửi tại quầy."
+              : "Ghi đơn cần gửi, đặt trong app Grab, rồi cập nhật trạng thái ở đây."}</p>
     </CardHeader>
   );
+
+  if (mode === "grab") {
+    return (
+      <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
+        {header}
+        <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+          <GrabRequestsPanel />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (mode === "nhaxe") {
     return (

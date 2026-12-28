@@ -21,6 +21,7 @@ import { PSC_DELIVERY_LABEL } from "@/lib/job-filters";
 import type { PickerDriver } from "@/lib/psc-driver-choices";
 import { WAIT_STOP_MINS, type DriverLast, type PscWait } from "@/lib/psc-wait";
 import { retirePending, type PendingReq } from "@/lib/pending-cards";
+import { D001_RECEIVERS, onDutyAt, type D001Receiver } from "@/lib/d001-receivers";
 import { DeliveryBooking } from "./delivery-booking";
 import { ExpectedResults } from "./expected-results";
 import { PscDrivers } from "./psc-drivers";
@@ -708,15 +709,6 @@ function IncomingBlock({ jobs, etaMins, now, notes, onOpen }: { jobs: Job[]; eta
   );
 }
 
-// Who receives samples at D001 — the recipient a branch types into the Grab/Be app when
-// it sends a trip to the lab. Hand-kept: change here when the people or their days change.
-// days: 0 = Sunday … 6 = Saturday; hours in VN time, end exclusive.
-const D001_RECEIVERS = [
-  { name: "Tú", phone: "0703977160", hours: ["T2 → T7: 6:00–15:00"], slots: [{ days: [1, 2, 3, 4, 5, 6], from: 6, to: 15 }] },
-  { name: "chị Hoa", phone: "0908066033", hours: ["T2, T4, T6: 15:00–21:00"], slots: [{ days: [1, 3, 5], from: 15, to: 21 }] },
-  { name: "Phát", phone: "0908064890", hours: ["T3, T5, T7: 15:00–21:00", "CN: 7:00–15:00"],
-    slots: [{ days: [2, 4, 6], from: 15, to: 21 }, { days: [0], from: 7, to: 15 }] },
-];
 const fmtPhone = (p: string) => p.replace(/^(\d{4})(\d{3})(\d{3})$/, "$1 $2 $3");
 
 /** The D001 receivers, whoever is on now first and marked: call, or copy the number
@@ -739,8 +731,7 @@ function D001Receivers() {
   const copy = async (phone: string) => {
     try { await navigator.clipboard.writeText(phone); setCopied(phone); setTimeout(() => setCopied(""), 2000); } catch {}
   };
-  const onDuty = (r: (typeof D001_RECEIVERS)[number]) =>
-    r.slots.some((x) => x.days.includes(now.day) && now.hour >= x.from && now.hour < x.to);
+  const onDuty = (r: D001Receiver) => onDutyAt(r, now);
   const list = [...D001_RECEIVERS].sort((a, b) => Number(onDuty(b)) - Number(onDuty(a)));
   return (
     <div>
