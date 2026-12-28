@@ -95,6 +95,8 @@ export function JobAdminPanel({
 
   // ── Search ────────────────────────────────────────────────────────────────
   const [mode, setMode] = useState<"fix" | "kqvt" | "sapoche" | "nhaxe" | "grab">("fix");
+  /** The job "Gửi qua Grab" was pressed on; null when the list is opened from the tab. */
+  const [grabJob, setGrabJob] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -440,8 +442,8 @@ export function JobAdminPanel({
           title="Gửi vật tư / kết quả từ D001 ra nhà xe cho PSC tỉnh">
           <Bus aria-hidden className="size-3.5" /> Gửi nhà xe
         </button>
-        <button type="button" aria-pressed={mode === "grab"} onClick={() => setMode("grab")} className={modeBtn("grab")}
-          title="Danh sách đơn Grab: chờ đặt, đã đặt, đã giao, đã hủy">
+        <button type="button" aria-pressed={mode === "grab"} onClick={() => { setGrabJob(null); setMode("grab"); }} className={modeBtn("grab")}
+          title="Danh sách đơn Grab: chờ đặt, đang đặt, đã đặt, đã giao, đã hủy">
           <Bike aria-hidden className="size-3.5" /> Gửi qua Grab
         </button>
       </div>
@@ -453,7 +455,7 @@ export function JobAdminPanel({
             ? "Tạo task SPC lấy mẫu, như khách tự gọi: Labcenter tự đặt chuyến."
             : mode === "nhaxe"
               ? "Chuyến D001 → nhà xe, mang vật tư / kết quả cho PSC tỉnh. Tài xế ghi mã gửi tại quầy."
-              : "Ghi đơn cần gửi, đặt trong app Grab, rồi cập nhật trạng thái ở đây."}</p>
+              : "Đơn gửi bằng Grab và trạng thái. Có job thì bấm Gửi qua Grab trong job đó để điền sẵn."}</p>
     </CardHeader>
   );
 
@@ -462,7 +464,7 @@ export function JobAdminPanel({
       <Card ref={rootRef} className="gap-3 py-3 lg:h-full lg:min-h-0">
         {header}
         <CardContent className="px-4 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
-          <GrabRequestsPanel />
+          <GrabRequestsPanel key={grabJob ?? "list"} fromJob={grabJob} />
         </CardContent>
       </Card>
     );
@@ -728,6 +730,19 @@ export function JobAdminPanel({
                                         {unlocking ? "Đang mở…" : "Mở khóa 5 phút"}
                                       </Button>
                                     )}
+                                  </section>
+                                )}
+
+                                {/* ── Grab: opens a request filled in from this job ── */}
+                                {env === "prod" && job.pickup && job.dropoff && (
+                                  <section className="space-y-1.5 border-t border-slate-200 pt-3" aria-label="Gửi qua Grab">
+                                    <h4 className="text-xs font-semibold text-slate-800">Gửi qua Grab</h4>
+                                    <p className="text-xs leading-snug text-slate-600">
+                                      Mở yêu cầu Grab đã điền sẵn địa chỉ, người liên hệ và số điện thoại từ job này. Job trên Cartrack giữ nguyên.
+                                    </p>
+                                    <Button size="sm" variant="outline" onClick={() => { setGrabJob(job.job_id); setMode("grab"); }}>
+                                      <Bike className="size-3.5" aria-hidden /> Gửi qua Grab…
+                                    </Button>
                                   </section>
                                 )}
 

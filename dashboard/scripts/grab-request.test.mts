@@ -1,7 +1,7 @@
 // npx tsx scripts/grab-request.test.mts — "Gửi qua Grab": what a request must hold, which
 // status may follow which, and what each one costs the company.
 import assert from "node:assert/strict";
-import { canMove, costOf, parseChange, parseNewRequest, parsePhone } from "../src/lib/grab-request";
+import { canMove, costOf, GRAB_STATUSES, isUnclear, parseChange, parseNewRequest, parsePhone, parsePoint, phoneOnline, placeFromStop, UNCLEAR_NOTE } from "../src/lib/grab-request";
 import { d001OnDuty } from "../src/lib/d001-receivers";
 
 for (const ok of ["0900000001", "0900 000 001", "+84 900.000.001", "84900000001"]) assert.equal(parsePhone(ok), "0900000001", ok);
@@ -46,6 +46,24 @@ assert.equal(parseChange({ id: 1, from: "nope", to: "booked" }).ok, false);
 
 const cost = (status: "waiting" | "booked" | "done" | "failed" | "cancelled") => costOf({ status, fare_vnd: 17000, cancel_fee_vnd: 5000 });
 assert.deepEqual((["waiting", "booked", "done", "failed", "cancelled"] as const).map(cost), [0, 17000, 17000, 0, 5000]);
+
+// The phone owns "placing": an admin moving it either way could buy the trip twice.
+for (const s of GRAB_STATUSES) { assert.equal(canMove("placing", s), false); assert.equal(canMove(s, "placing"), false); }
+assert.ok(isUnclear(UNCLEAR_NOTE) && !isUnclear("Grab đòi chụp selfie") && !isUnclear(null));
+assert.equal(phoneOnline({ last_seen_at: "2026-12-28T05:00:00Z" }, Date.parse("2026-12-28T05:02:00Z")), true);
+assert.equal(phoneOnline({ last_seen_at: "2026-12-28T05:00:00Z" }, Date.parse("2026-12-28T05:04:00Z")), false);
+assert.equal(phoneOnline({ last_seen_at: null }), false);
+
+// Filled in from a job: a client by its own name, a PSC by its code.
+const client = placeFromStop({ stop_type_id: 1, customer: { customer_name: "10001 - TD1 - KM - PK Kiểu Mẫu", address_line_1: "1 đường Mẫu", contact_code: "84", contact_number: "900000001", latitude: 10.98, longitude: 106.67 } });
+assert.deepEqual(client, { name: "PK Kiểu Mẫu", branch: null, address: "1 đường Mẫu", contact: "PK Kiểu Mẫu", phone: "0900000001", lat: 10.98, lng: 106.67 });
+const psc = placeFromStop({ customer_name: "BRA - D014", customer: { customer_name: "BRA - D014", contact_number: "", latitude: null, longitude: null } });
+assert.deepEqual([psc.name, psc.branch, psc.phone, psc.lat], ["D014", "D014", "", null]);
+assert.equal(placeFromStop(undefined).name, "");
+assert.equal(parsePoint(null, null), null); assert.equal(parsePoint(0, 0), null); assert.equal(parsePoint(106.67, 10.98), null, "swapped");
+const fromJob = parseNewRequest({ ...good, job_id: 12345678, pickup_lat: 10.98, pickup_lng: 106.67 });
+assert.ok(fromJob.ok && fromJob.value.job_id === 12345678 && fromJob.value.pickup_lat === 10.98 && fromJob.value.dropoff_lat === null);
+assert.ok(made.value.job_id === null);
 
 assert.equal(d001OnDuty(new Date("2026-12-28T10:00:00+07:00"))?.name, "Tú", "Monday morning");
 assert.equal(d001OnDuty(new Date("2026-12-28T16:00:00+07:00"))?.name, "chị Hoa", "Monday afternoon");

@@ -1,22 +1,38 @@
 /**
  * Điều chỉnh job → "Gửi qua Grab" (components/grab-requests-panel.tsx →
  * /api/admin/grab). Pure rules: what a request must hold and which status may follow
- * which. Placing the order itself happens in the Grab app; nothing here calls Grab.
+ * which. The order itself is placed in the Grab app, by the office phone when its helper
+ * is on (scripts/grab-phone/) or by a person; nothing here calls Grab.
  */
 import { parseVnd } from "./ride-hail";
 
-export const GRAB_STATUSES = ["waiting", "booked", "done", "failed", "cancelled"] as const;
+export const GRAB_STATUSES = ["waiting", "placing", "booked", "done", "failed", "cancelled"] as const;
 export type GrabStatus = (typeof GRAB_STATUSES)[number];
 export const GRAB_STATUS_LABEL: Record<GrabStatus, string> = {
-  waiting: "Chờ đặt", booked: "Đã đặt", done: "Đã giao", failed: "Không đặt được", cancelled: "Đã hủy",
+  waiting: "Chờ đặt", placing: "Đang đặt", booked: "Đã đặt", done: "Đã giao", failed: "Không đặt được", cancelled: "Đã hủy",
 };
 /** Still needs someone. */
-export const GRAB_OPEN: readonly GrabStatus[] = ["waiting", "booked", "failed"];
+export const GRAB_OPEN: readonly GrabStatus[] = ["waiting", "placing", "booked", "failed"];
 
-/** from → to. booked → booked corrects the fare or driver; done → booked undoes a wrong
+/** The phone ignores a request that has waited longer than this (grab_phone_claim), and one
+ *  it started this long ago without an answer is given up as unclear. */
+export const PHONE_QUEUE_MIN = 30;
+export const PHONE_PLACING_MIN = 10;
+/** Written when nobody knows whether Grab took the order: look in Grab before trying again. */
+export const UNCLEAR_NOTE = "Không rõ đã đặt hay chưa: kiểm tra app Grab trước khi đặt lại.";
+export const isUnclear = (note: string | null) => !!note?.startsWith("Không rõ đã đặt");
+
+/** The office phone, as the dashboard shows it. */
+export interface GrabPhone { enabled: boolean; set_up: boolean; last_seen_at: string | null; changed_by: string | null }
+/** Seen in the last 3 minutes: it asks for work every 20 seconds. */
+export const phoneOnline = (p: Pick<GrabPhone, "last_seen_at">, now = Date.now()) =>
+  !!p.last_seen_at && now - Date.parse(p.last_seen_at) < 3 * 60_000;
+
+/** from → to. "placing" belongs to the phone: an admin moving it could order the trip twice. booked → booked corrects the fare or driver; done → booked undoes a wrong
  *  "Đã giao". Cancelled is final (its fee is a cost already paid): "Tạo lại" copies it. */
 const NEXT: Record<GrabStatus, readonly GrabStatus[]> = {
   waiting: ["booked", "failed", "cancelled"],
+  placing: [],
   booked: ["booked", "done", "cancelled"],
   done: ["booked"],
   failed: ["waiting", "cancelled"],
@@ -28,7 +44,12 @@ export interface GrabPlaces {
   pickup_name: string; pickup_address: string; pickup_contact: string; pickup_phone: string;
   dropoff_name: string; dropoff_address: string; dropoff_contact: string; dropoff_phone: string;
 }
-export interface GrabRequest extends GrabPlaces {
+export interface GrabExtras {
+  job_id: number | null;
+  pickup_lat: number | null; pickup_lng: number | null;
+  dropoff_lat: number | null; dropoff_lng: number | null;
+}
+export interface GrabRequest extends GrabPlaces, GrabExtras {
   id: number;
   created_at: string;
   created_by: string;
@@ -41,6 +62,8 @@ export interface GrabRequest extends GrabPlaces {
   cancel_fee_vnd: number | null;
   status_note: string | null;
   booked_at: string | null;
+  queued_at: string | null;
+  claimed_at: string | null;
   updated_by: string | null;
   updated_at: string;
 }
@@ -56,7 +79,33 @@ export function parsePhone(raw: unknown): string | null {
   return /^0\d{9,10}$/.test(s) ? s : null;
 }
 
-export function parseNewRequest(b: unknown): Parsed<GrabPlaces & { note: string | null }> {
+/** A point in Vietnam, or null: a wrong one would send the phone looking elsewhere. */
+export function parsePoint(lat: unknown, lng: unknown): { lat: number; lng: number } | null {
+  const a = Number(lat), b = Number(lng);
+  return lat != null && lng != null && a >= 8 && a <= 24 && b >= 102 && b <= 110 ? { lat: a, lng: b } : null;
+}
+
+const BRANCH = /^BRA - (D\d{3})$/;
+/** One Cartrack stop → one side of a request. A PSC goes by its code ("D014"), a client by
+ *  the name without its number and district ("10001 - TD1 - KM - PK Kiểu Mẫu"). */
+export function placeFromStop(stop: Record<string, unknown> | undefined) {
+  const c = obj(stop?.customer ?? stop);
+  const full = text(c.customer_name ?? stop?.customer_name, 200);
+  const branch = BRANCH.exec(full)?.[1];
+  const name = branch ?? (full.split(" - ").pop() || full).slice(0, 120);
+  const digits = String(c.contact_number ?? "").replace(/\D/g, "");
+  const point = parsePoint(c.latitude ?? stop?.latitude, c.longitude ?? stop?.longitude);
+  return {
+    name, branch: branch ?? null, address: text(c.address_line_1 ?? stop?.address_line_1, 300),
+    contact: name.slice(0, 80), phone: parsePhone(digits.length === 9 ? `0${digits}` : digits) ?? "",
+    lat: point?.lat ?? null, lng: point?.lng ?? null,
+  };
+}
+export type JobPlace = ReturnType<typeof placeFromStop>;
+/** What the form opens with when it is started from a job. */
+export interface GrabPrefill { job_id: number; pickup: JobPlace; dropoff: JobPlace; note: string }
+
+export function parseNewRequest(b: unknown): Parsed<GrabPlaces & GrabExtras & { note: string | null }> {
   const o = obj(b);
   const place = (side: "pickup" | "dropoff", label: string): Parsed<{ name: string; address: string; contact: string; phone: string }> => {
     const name = text(o[`${side}_name`], 120), address = text(o[`${side}_address`], 300), contact = text(o[`${side}_contact`], 80);
@@ -69,7 +118,11 @@ export function parseNewRequest(b: unknown): Parsed<GrabPlaces & { note: string 
   const p = place("pickup", "Nơi lấy"); if (!p.ok) return p;
   const d = place("dropoff", "Nơi giao"); if (!d.ok) return d;
   if (p.value.address.toLowerCase() === d.value.address.toLowerCase()) return no("Nơi lấy và nơi giao đang trùng nhau.");
+  const job = Number(o.job_id);
+  const from = parsePoint(o.pickup_lat, o.pickup_lng), to = parsePoint(o.dropoff_lat, o.dropoff_lng);
   return { ok: true, value: {
+    job_id: Number.isSafeInteger(job) && job > 0 ? job : null,
+    pickup_lat: from?.lat ?? null, pickup_lng: from?.lng ?? null, dropoff_lat: to?.lat ?? null, dropoff_lng: to?.lng ?? null,
     pickup_name: p.value.name, pickup_address: p.value.address, pickup_contact: p.value.contact, pickup_phone: p.value.phone,
     dropoff_name: d.value.name, dropoff_address: d.value.address, dropoff_contact: d.value.contact, dropoff_phone: d.value.phone,
     note: text(o.note, 500) || null,
