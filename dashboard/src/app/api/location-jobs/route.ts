@@ -8,6 +8,10 @@ import { targetMinsFor } from "@/lib/tat";
 import { vnDate } from "@/lib/time";
 import { savedNotes } from "@/lib/trip-notes";
 import { readNoDriverRoutes } from "@/lib/psc-no-driver";
+import { batchBackupOpen } from "@/lib/batch-backup";
+import { isBatchTripPsc } from "@/lib/batch-trips";
+import { PSC_ROUTES } from "@/lib/psc-routes-data";
+import { shortCode } from "@/lib/psc-dup";
 import type { Job } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -99,6 +103,10 @@ export async function GET(req: NextRequest) {
       ? readNoDriverRoutes(env).then((ks) => ks.filter((k) => k.startsWith(`${code}|`)))
       : Promise.resolve([] as string[]);
 
+    // A batch-trip PSC while the engine cannot book for it: the page shows its request button.
+    const batchPsc = branchToday ? PSC_ROUTES.find((r) => r.pickup === code && isBatchTripPsc(r.psc_pickup))?.psc_pickup : undefined;
+    const backupP = batchPsc ? batchBackupOpen(shortCode(batchPsc)) : Promise.resolve(false);
+
     const day = wholeBranch
       ? await locationJobs(date, env, code).catch(() => null)
       : await jobsByIds(date, env, ids).catch(() => null);
@@ -114,7 +122,7 @@ export async function GET(req: NextRequest) {
       // The trips' SAVED notes and photos ride along (one Redis read), so most opens are
       // a single request; `notesMissing` are the few the page still has to ask for.
       const saved = await savedNotes(env, date, jobs.map((j) => j.job_id));
-      return NextResponse.json({ jobs, missing, settled, eta: await etaP, noDriverRoutes: await noDriverP, notes: saved.notes, notesMissing: saved.missing });
+      return NextResponse.json({ jobs, missing, settled, eta: await etaP, noDriverRoutes: await noDriverP, batchBackup: await backupP, notes: saved.notes, notesMissing: saved.missing });
     }
 
     // Day unavailable: the REST day, filtered the same way — an empty list here would
@@ -123,13 +131,13 @@ export async function GET(req: NextRequest) {
       `${BASE_URL}/jobs?filter[scheduled_delivery_ts_from]=${date} 00:00:00&filter[scheduled_delivery_ts_to]=${date} 23:59:59&limit=1000`,
       { headers: getHeaders(env), cache: "no-store" },
     );
-    if (!res.ok) return NextResponse.json({ jobs: [] });
+    if (!res.ok) return NextResponse.json({ jobs: [], batchBackup: await backupP });
     const allJobs: Job[] = (await res.json()).data ?? [];
     const jobs = allJobs
       .filter((j) => listed(j) && (wholeBranch ? touches(j) && keepOnBranchFeed(code, j) : ids.includes(j.job_id)))
       .map((j) => slimJob(j, driverDisplayName(j.driver)));
     const settled = ids.filter((id) => allJobs.some((j) => j.job_id === id) && !jobs.some((j) => j.job_id === id));
-    return NextResponse.json({ jobs, settled, eta: await etaP });
+    return NextResponse.json({ jobs, settled, eta: await etaP, batchBackup: await backupP });
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }

@@ -1200,6 +1200,8 @@ export default function QrPage() {
   // engine last published them (it rides the list reply): booking still works, then asks
   // "send by Grab?" (grabAsk), and a waiting card offers Grab first.
   const [noDriverRoutes, setNoDriverRoutes] = useState<Set<string>>(new Set());
+  // A batch-trip PSC while the engine cannot book for it: its request button is back.
+  const [batchBackup, setBatchBackup] = useState(false);
   const isLab = (route?.psc_pickup ?? "").replace(/^BRA\s*-\s*/i, "") === "D001";
   // Narrow the list to one driver. A filter over trips already loaded — no request of its own.
   const [driverId, setDriverId] = useState("");
@@ -1341,6 +1343,7 @@ export default function QrPage() {
       const data = await res.json();
       setEtaMins(data.eta ?? {});
       setNoDriverRoutes(new Set(data.noDriverRoutes ?? []));
+      setBatchBackup(data.batchBackup ?? !res.ok); // no answer at all: leave them a way to ask
       setLoadedAt(Date.now());
       const raw: Job[] = (data.jobs ?? []).filter((j: Job) => !cancelledRef.current.has(Number(j.job_id)));
       // A waiting card hides once the server has its trip at all — even one the filters
@@ -1479,6 +1482,11 @@ export default function QrPage() {
         // network's day would only fetch back what we just put on screen, and Cartrack
         // often has not indexed the job yet anyway, so it could come back WITHOUT it.
         // The placeholder retires itself once the job appears on a driver's route.
+      } else if (data.code === "batch_trip_psc") {
+        // The engine books again since this page was loaded: no trip was made here.
+        setAssignStatus("idle");
+        setBatchBackup(false);
+        showToast("Hệ thống đã tự gọi xe lại. Chỉ cần chuyển batch trên Labcenter.", true);
       } else if (res.status === 409) {
         // Not an error: the branch already has this trip. Take them to it instead.
         setAssignStatus("idle");
@@ -1727,7 +1735,8 @@ export default function QrPage() {
     : done;
 
   const isToday = date === todayVN();
-  const batchTrips = isBatchTripPsc(route.psc_pickup);
+  const isBatchPsc = isBatchTripPsc(route.psc_pickup);
+  const batchTrips = isBatchPsc && !batchBackup;
 
   return (
     <div className="min-h-screen bg-slate-100 flex justify-center">
@@ -1742,8 +1751,9 @@ export default function QrPage() {
 
         <div className={isLab ? "" : "lg:grid lg:grid-cols-[400px_minmax(0,1fr)] lg:gap-8 lg:items-start"}>
         <div>
-        {/* Batch-trip PSCs (pilot D015): no request button — the engine books the trip
-            from the batch they make in Labcenter (lib/batch-trip-engine.ts). */}
+        {/* Batch-trip PSCs: no request button — the engine books the trip from the batch they
+            transfer in Labcenter (lib/batch-trip-engine.ts). The button returns while it
+            cannot, or outside its hours (lib/batch-backup.ts). */}
         {!route.no_request && batchTrips && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5 flex items-start gap-3">
             <Boxes aria-hidden className="w-6 h-6 shrink-0 text-blue-700" />
@@ -1755,6 +1765,9 @@ export default function QrPage() {
         )}
         {!route.no_request && !batchTrips && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5">
+            {isBatchPsc && (
+              <p className="mb-2.5 text-[13px] font-semibold text-amber-700">Hệ thống tạm thời không tự gọi xe theo batch. Vui lòng bấm nút để đề nghị giao mẫu.</p>
+            )}
             {isToday && noDriverFor(route.pickup, route.dropoff) && (
               <p className="mb-2.5 text-[13px] font-semibold text-amber-700">Giao Nhận Mẫu của chi nhánh đang nghỉ lúc này. Vẫn đặt chuyến được, sau đó chọn gửi Grab hoặc chỉ định GNM.</p>
             )}

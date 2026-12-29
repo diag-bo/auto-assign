@@ -1,10 +1,10 @@
 /**
  * The engine books PSC trips from Labcenter batches, for the PSCs in BATCH_TRIP_PSCS
- * (pilot D015, user 2026-12-16). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
+ * (D015 first, user 2026-12-16; five more 2026-12-29). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
  * they make in Labcenter is the request.
  *
- * Each assign cycle, inside the PSC's hours: ONE Labcenter call (today's batches of the
- * pilot PSCs only), then a decision per route off the jobs the cycle already holds — no
+ * Each assign cycle, inside the PSC's hours: ONE Labcenter call (today's and yesterday's
+ * batches of those PSCs only), then a decision per route off the jobs the cycle already holds — no
  * Cartrack read of its own. A booking goes through the /api/psc-assign handler itself,
  * called in-process (no extra function invocation, no self-call hop), so it gets the
  * exact same duplicate guard, driver choice and run-log line as a tap did.
@@ -26,17 +26,12 @@
 import { NextRequest } from "next/server";
 import type { Job } from "./types";
 import { receptionistFetch } from "./labcenter";
-import { PSC_CLOSING, PSC_ROUTES } from "./psc-routes-data";
-import { BATCH_TRIP_PSCS, batchTripDecision, openTripOf, routeFor, type LisBatchRow, type RouteRef } from "./batch-trips";
+import { batchHoursOpen, markBatchLooksAlive } from "./batch-backup";
+import { PSC_ROUTES } from "./psc-routes-data";
+import { BATCH_TRIP_PSCS, batchesOfDay, batchTripDecision, openTripOf, routeFor, type LisBatchRow, type RouteRef } from "./batch-trips";
 import { pushRunLog } from "./smart-log-kv";
-import { vnDate, vnMinutesSinceMidnight, vnTimestamp } from "./time";
+import { vnDate, vnTimestamp } from "./time";
 
-/** Every PSC opens at 05:30; stop booking 10 min before it closes (as psc-closing does). */
-const OPEN_MIN = 5 * 60 + 30;
-const CLOSE_LEAD_MIN = 10;
-/** A PSC that still hands over batches after closing: book until this time instead
- *  (user, 2026-12-17: D015's B015261217114158 was made at 18:41, past the 18:50 cutoff). */
-const BOOK_UNTIL: Record<string, string> = { D015: "19:30" };
 /** After a booking attempt on a route, let Cartrack index the trip before asking again. */
 const RETRY_MS = 5 * 60_000;
 /** The later looks, counted from the start of the ping (the cycle itself is the first); one
@@ -44,10 +39,28 @@ const RETRY_MS = 5 * 60_000;
  *  run a cycle before the next ping, 180 s after this one. */
 export const LOOKS_MS = [40_000, 80_000, 120_000];
 
-async function todaysBatches(codes: string[], date: string): Promise<LisBatchRow[] | null> {
+const PER_PAGE = 100;
+const MAX_PAGES = 5;
+
+/** Batches made today or yesterday (one made last night may be handed over this morning).
+ *  Every page: Labcenter's own page count reads 1 even with more, so a full page means ask on.
+ *  All or nothing — a list with a hole in it would look like "no batch". */
+async function recentBatches(codes: string[], date: string): Promise<LisBatchRow[] | null> {
+  const rows: LisBatchRow[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const part = await batchPage(codes, date, page);
+    if (!part) return null;
+    rows.push(...part);
+    if (part.length < PER_PAGE) return rows;
+  }
+  console.error(`[batch-trip] more than ${PER_PAGE * MAX_PAGES} batches, oldest left out`);
+  return rows;
+}
+
+async function batchPage(codes: string[], date: string, page: number): Promise<LisBatchRow[] | null> {
   const p = new URLSearchParams({
-    batch_code: "", status: "", per_page: "100", page: "1", order_direction: "desc",
-    created_at_from: new Date(`${date}T00:00:00+07:00`).toISOString(),
+    batch_code: "", status: "", per_page: String(PER_PAGE), page: String(page), order_direction: "desc",
+    created_at_from: new Date(Date.parse(`${date}T00:00:00+07:00`) - 24 * 3_600_000).toISOString(),
     created_at_to: new Date(`${date}T23:59:59.999+07:00`).toISOString(),
   });
   for (const c of codes) p.append("source_location[]", c);
@@ -75,6 +88,8 @@ export function takeUndrivenTrips(): number[] {
 
 /** Swapped out by the offline test. */
 export interface BatchTripDeps {
+  /** The looks work: keeps the PSCs' backup button away (lib/batch-backup.ts). */
+  alive: () => Promise<void>;
   batches: (codes: string[], date: string) => Promise<LisBatchRow[] | null>;
   /** Books the trip; answers the job id when it still needs a driver. */
   book: (code: string, route: RouteRef, pending: string[], waitedSec: number | null) => Promise<number | null>;
@@ -84,21 +99,12 @@ const routeKey = (r: RouteRef) => `${r.pickup}|${r.dropoff}`;
 const triedLately = (r: RouteRef, now: Date) => now.getTime() - (lastTry.get(routeKey(r)) ?? 0) < RETRY_MS;
 
 /** The pilot PSCs inside their booking hours. */
-function openPscs(now: Date): string[] {
-  const minute = vnMinutesSinceMidnight(now);
-  return [...BATCH_TRIP_PSCS].filter((code) => {
-    const until = BOOK_UNTIL[code];
-    if (until) { const [h, m] = until.split(":").map(Number); return minute >= OPEN_MIN && minute < h * 60 + m; }
-    const close = PSC_CLOSING[code]?.close;
-    const [h, m] = (close ?? "23:59").split(":").map(Number);
-    return minute >= OPEN_MIN && minute < h * 60 + m - CLOSE_LEAD_MIN;
-  });
-}
+const openPscs = (now: Date) => [...BATCH_TRIP_PSCS].filter((code) => batchHoursOpen(code, now));
 
 /** Called by the assign cycle with every job of today it holds (unassigned, assigned, done). */
 export async function maybeBookBatchTrips(jobs: Job[], now = new Date(), deps: BatchTripDeps = LIVE): Promise<void> {
   lastJobs = { jobs, at: now.getTime() };
-  await look(openPscs(now), jobs, now, deps);
+  if (await look(openPscs(now), jobs, now, deps)) await deps.alive();
 }
 
 /**
@@ -131,7 +137,7 @@ export async function moreBatchLooks(opts: {
     const at = new Date(clock() + wait);
     const pscs = openPscs(at).filter((code) => {
       const route = routeFor(code.slice(1), PSC_ROUTES);
-      return typeof route !== "string" && !openTripOf(route, jobs) && !triedLately(route, at);
+      return typeof route !== "string" && !openTripOf(route, jobs, at) && !triedLately(route, at);
     });
     if (!pscs.length) return;
     await sleep(wait);
@@ -151,22 +157,30 @@ export async function moreBatchLooks(opts: {
 async function look(pscs: string[], jobs: Job[], now: Date, deps: BatchTripDeps, mayBook?: () => Promise<boolean>): Promise<boolean> {
   if (!pscs.length) return false;
   try {
-    const batches = await deps.batches(pscs.map((c) => c.slice(1)), vnDate(now));
-    if (!batches) { console.error("[batch-trip] Labcenter batch list unavailable"); return false; }
+    const rows = await deps.batches(pscs.map((c) => c.slice(1)), vnDate(now));
+    if (!rows) { console.error("[batch-trip] Labcenter batch list unavailable"); return false; }
+    const batches = batchesOfDay(rows, vnDate(now));
+    const due: (() => Promise<void>)[] = [];
     for (const code of pscs) {
       const route = routeFor(code.slice(1), PSC_ROUTES);
       if (typeof route === "string") continue;
       if (triedLately(route, now)) continue;
       const own = batches.filter((b) => b.batch_code?.startsWith(`B${code.slice(1)}`));
-      const d = batchTripDecision(route, own, jobs);
+      const d = batchTripDecision(route, own, jobs, now);
       if (!d.book) continue;
-      if (mayBook && !(await mayBook())) return false;
-      lastTry.set(routeKey(route), now.getTime());
-      // How long the newest batch waited, for the run log: the number this is meant to cut.
-      const newest = Math.max(...own.filter((b) => d.pending.includes(b.batch_code!)).map((b) => Date.parse(b.transferred_at ?? "") || 0));
-      const id = await deps.book(code, route, d.pending, newest ? Math.round((now.getTime() - newest) / 1000) : null);
-      if (id) undriven.push(id);
+      due.push(async () => {
+        lastTry.set(routeKey(route), now.getTime());
+        // How long the newest batch waited, for the run log: the number this is meant to cut.
+        const newest = Math.max(...own.filter((b) => d.pending.includes(b.batch_code!)).map((b) => Date.parse(b.transferred_at ?? "") || 0));
+        const id = await deps.book(code, route, d.pending, newest ? Math.round((now.getTime() - newest) / 1000) : null);
+        if (id) undriven.push(id);
+      });
     }
+    if (!due.length) return true;
+    if (mayBook && !(await mayBook())) return false;
+    // Side by side: each takes 2–4 s, and every other branch's assignment waits behind them.
+    // One that fails must not lose the others.
+    await Promise.all(due.map((run) => run().catch((e) => console.error("[batch-trip] booking", e))));
     return true;
   } catch (e) {
     console.error("[batch-trip]", e);
@@ -200,4 +214,4 @@ async function book(code: string, route: RouteRef, pending: string[], waitedSec:
   return res.ok && data.job_id && !data.driver_id ? Number(data.job_id) : null;
 }
 
-const LIVE: BatchTripDeps = { batches: todaysBatches, book };
+const LIVE: BatchTripDeps = { alive: markBatchLooksAlive, batches: recentBatches, book };

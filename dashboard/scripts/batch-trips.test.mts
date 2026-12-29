@@ -3,7 +3,9 @@
  * Run: npx tsx scripts/batch-trips.test.mts
  */
 import assert from "node:assert/strict";
-import { batchTripDecision, isBatchTripPsc, replayDay, summarize, type RouteRef } from "../src/lib/batch-trips";
+import { PSC_ROUTES } from "../src/lib/psc-routes-data";
+import { batchBackupOpen, batchHoursOpen } from "../src/lib/batch-backup";
+import { BATCH_TRIP_PSCS, batchesOfDay, batchTripDecision, isBatchTripPsc, replayDay, routeFor, summarize, type RouteRef } from "../src/lib/batch-trips";
 import type { Job } from "../src/lib/types";
 
 const routes: RouteRef[] = [
@@ -87,7 +89,39 @@ assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "created")
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "cancelled"), live("B006261208100100", "03:01", "completed")], []).book, false);
 // A cancelled trip is no trip.
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [{ ...tj(9, 1, null, []), job_status_id: 7 }]).book, true);
-// Pilot list.
+// ── A trip booked for much later does not hold back a batch ──
+const at10 = new Date(`${D}T10:00:00+07:00`);
+const slot = (from: string, extra = {}) => { const j = tj(9, 1, null, []); Object.assign(j.stops[0], { delivery_windows: [{ time_from: from }] }, extra); return j; };
+const nb = [live("B006261208090000", "02:00")];
+assert.equal(batchTripDecision(r6, nb, [slot("17:30:00+07")], at10).book, true);
+assert.equal(batchTripDecision(r6, nb, [slot("10:45:00+07")], at10).book, false, "due within the hour: ride it");
+assert.equal(batchTripDecision(r6, nb, [slot("08:00:00+07")], at10).book, false, "overdue: ride it");
+assert.equal(batchTripDecision(r6, nb, [slot("17:30:00+07", { activity_arrived_ts: `${D} 09:55:00` })], at10).book, false, "driver already there: ride it");
+
+// ── Batches made last night ──
+const [Y, M, DD] = D.split("-").map(Number);
+const prev = new Date(Date.UTC(Y, M - 1, DD - 1)).toISOString().slice(0, 10);
+const old = (transferred_at: string, status = "transferred") => ({ batch_code: "B006000000000000", status, created_at: `${prev}T12:00:00.000Z`, transferred_at });
+assert.equal(batchesOfDay([old(`${D}T00:30:00.000Z`)], D).length, 1, "made last night, handed over this morning");
+assert.equal(batchesOfDay([old(`${prev}T12:30:00.000Z`)], D).length, 0, "handed over last night: gone then");
+assert.equal(batchesOfDay([old(`${D}T00:30:00.000Z`, "arrived")], D).length, 0);
+assert.equal(batchesOfDay(nb, D).length, 1);
+
+// ── Backup button ──
+const t = (hhmm: string) => new Date(`${D}T${hhmm}:00+07:00`);
+const alive = async () => 1, dead = async () => null, broken = async () => { throw new Error("no answer"); };
+assert.equal(await batchBackupOpen("D015", t("10:00"), alive), false, "engine books: no button");
+assert.equal(await batchBackupOpen("D015", t("10:00"), dead), true, "engine silent: button");
+assert.equal(await batchBackupOpen("D015", t("10:00"), broken), true, "cannot tell: button");
+assert.equal(await batchBackupOpen("D015", t("20:00"), alive), true, "engine no longer books for it: button");
+assert.equal(await batchBackupOpen("D006", t("10:00"), dead), false, "not a batch PSC");
+assert.deepEqual(["05:29", "05:30", "19:29", "19:30"].map((x) => batchHoursOpen("D010", t(x))), [false, true, true, false]);
+assert.deepEqual(["21:29", "21:30"].map((x) => batchHoursOpen("D002", t(x))), [true, false]);
+
+// The list. Every PSC on it must have a route the engine can book, and no hub may be on it.
+for (const c of BATCH_TRIP_PSCS) assert.equal(typeof routeFor(c.slice(1), PSC_ROUTES), "object", c);
+for (const hub of ["D004", "D007", "D009"]) assert.equal(isBatchTripPsc(`BRA - ${hub}`), false, `${hub}: many trips carry no batch of their own`);
+assert.equal(isBatchTripPsc("BRA - D048"), true);
 assert.equal(isBatchTripPsc("BRA - D015"), true);
 assert.equal(isBatchTripPsc("BRA - D006"), false);
 console.log("batch-trips: ok");

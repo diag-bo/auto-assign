@@ -20,11 +20,16 @@
  * carried the batch: positive = the engine would have asked sooner.
  */
 import type { Job } from "./types";
+import { isFarWindowPickup, isStopStarted } from "./job-filters";
+import { vnMinutesSinceMidnight } from "./time";
 
 /** PSCs whose trips the ENGINE books from their Labcenter batches (lib/batch-trip-engine.ts).
  *  Their /qr page has no "Đề Nghị Giao Mẫu" button and /api/psc-assign refuses a page
- *  booking for them. Pilot: D015 (user, 2026-12-16). */
-export const BATCH_TRIP_PSCS: ReadonlySet<string> = new Set(["D015"]);
+ *  booking for them, except while the engine cannot book (lib/batch-backup.ts).
+ *  Pilot: D015 (user, 2026-12-16). First group: D002, D010, D040, D041, D048 (user, 2026-12-29).
+ *  Do NOT add the hubs D004, D007, D009: 25–52% of their trips carry no batch of their own
+ *  (measured 22–28/12), so the engine would never book those. */
+export const BATCH_TRIP_PSCS: ReadonlySet<string> = new Set(["D002", "D010", "D015", "D040", "D041", "D048"]);
 export const isBatchTripPsc = (pscPickup: string) => BATCH_TRIP_PSCS.has(`D${/D(\d{3})/.exec(pscPickup)?.[1] ?? ""}`);
 
 /** One assign cycle: the engine sees a new batch at the next cycle after it appears. */
@@ -222,13 +227,29 @@ const ownTrips = (route: RouteRef, jobs: Job[]) => jobs.filter((j) => j.job_stat
   && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup)
   && j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
 
+/** A booked slot more than an hour away (Lịch cố định, Hẹn giờ) that no driver has started:
+ *  not a trip on its way, so it must not hold back the batch in front of it. The booking
+ *  handler and the engine's duplicate check use the same hour. */
+const isLaterTrip = (j: Job, now: Date) => {
+  const p = j.stops.find((s) => s.stop_type_id === 1);
+  return !!p && !isStopStarted(p) && isFarWindowPickup(p, vnMinutesSinceMidnight(now));
+};
+
 /** A trip of this route still waiting for its pickup: while it is there, nothing books. */
-export function openTripOf(route: RouteRef, jobs: Job[]): Job | undefined {
-  return ownTrips(route, jobs).find((j) => !isPickupDone(j));
+export function openTripOf(route: RouteRef, jobs: Job[], now = new Date()): Job | undefined {
+  return ownTrips(route, jobs).find((j) => !isPickupDone(j) && !isLaterTrip(j, now));
+}
+
+/** Today's batches, plus those made earlier but handed over (transferred) today. One already
+ *  transferred on an earlier day is left out: its samples went then, and today's trips cannot
+ *  show it, so counting it would send a driver for nothing. */
+export function batchesOfDay(rows: LisBatchRow[], date: string): LisBatchRow[] {
+  const day = (v?: string | null) => vn(v)?.slice(0, 10);
+  return rows.filter((b) => day(b.created_at) === date || (b.status === "transferred" && day(b.transferred_at) === date));
 }
 
 /** Does this route need a trip now? See lib/batch-trip-engine.ts for the rule. */
-export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs: Job[]): BatchTripDecision {
+export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs: Job[], now = new Date()): BatchTripDecision {
   const own = ownTrips(route, jobs);
   const done = own.filter(isPickupDone);
   const carried = new Set(done.flatMap((j) => j.item_tracking_numbers ?? []));
@@ -242,7 +263,7 @@ export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs:
     .filter((b) => !carried.has(b.batch_code!) && (tsMs(b.transferred_at) ?? tsMs(b.created_at) ?? 0) > lastPickup)
     .map((b) => b.batch_code!);
   if (!pending.length) return { book: false, pending, reason: "none" };
-  const open = openTripOf(route, own);
+  const open = openTripOf(route, own, now);
   if (open) return { book: false, pending, reason: "open", open_job: open.job_id };
   return { book: true, pending };
 }

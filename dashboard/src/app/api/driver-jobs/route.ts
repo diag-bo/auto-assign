@@ -11,7 +11,7 @@ import type { Job, Stop, TimelineStop } from "@/lib/types";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { isBatchTripPsc } from "@/lib/batch-trips";
 
-// Trips from a batch-trip PSC (pilot D015, user 2026-12-16) are booked and assigned by
+// Trips from a batch-trip PSC (user 2026-12-16) are booked and assigned by
 // the engine from Labcenter batches, so no driver can take one over from Nhận việc.
 const NO_CLAIM_PICKUPS = new Set(PSC_ROUTES.filter((r) => isBatchTripPsc(r.psc_pickup)).map((r) => r.pickup));
 

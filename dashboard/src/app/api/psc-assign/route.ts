@@ -14,6 +14,7 @@ import { resolveFixedDriver } from "@/lib/fixed-driver";
 import { pushRunLog } from "@/lib/smart-log-kv";
 import { check3plHandoff, complete3plHandoff } from "@/lib/three-pl-handoff";
 import { isBatchTripPsc } from "@/lib/batch-trips";
+import { batchBackupOpen } from "@/lib/batch-backup";
 
 export const runtime = "nodejs";
 // No preferredRegion, on purpose: with the same settings as /api/assign/cron
@@ -106,12 +107,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    // Batch-trip PSCs (pilot D015): the engine books from their Labcenter batches
+    // Batch-trip PSCs: the engine books from their Labcenter batches
     // (lib/batch-trip-engine.ts, in-process with the cron secret). The page has no
-    // button for them; a stale page or a bookmark is refused here too.
+    // button for them; a stale page or a bookmark is refused here too — unless the engine
+    // cannot book right now, when the page shows its backup button.
     const secret = process.env.CRON_SECRET;
     const fromEngine = !!secret && req.headers.get("authorization") === `Bearer ${secret}`;
-    if (isBatchTripPsc(psc_pickup) && !fromEngine) {
+    if (isBatchTripPsc(psc_pickup) && !fromEngine && !(await batchBackupOpen(shortCode(psc_pickup)))) {
       return NextResponse.json({
         error: `${shortCode(psc_pickup)} không cần đề nghị giao mẫu: chuyến tự tạo khi chi nhánh chuyển batch (transferred) trên Labcenter.`,
         code: "batch_trip_psc",
