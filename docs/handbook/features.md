@@ -56,7 +56,7 @@ Find the operator's term below, then follow the row from left to right. UI names
 | Tồn kho: look up stock, SĐK and hoạt chất by code, name, ingredient or SĐK | `pharmacy/products` | `pharmacy-stock`, `kiotviet`. Live KiotViet read per opening; searched in the browser. | `pharmacy-stock` |
 | Chụp hộp: box photos to read the SĐK | `pharmacy/box-photos` | `pharmacy-box-photos` | `pharmacy-box-photos` |
 | Restock, order files and stock sync | `pharmacy/restock`, `pharmacy/orders/*` | `pharmacy-restock`, `pharmacy-order-xlsx`, `pharmacy-sync` | `pharmacy-restock` |
-| Doanh thu, Zalo revenue and doctor reports | `pharmacy/login`, `pharmacy/revenue-report`, `zalo/daily-report`, `zalo/webhook` | `pharmacy-session`, `pharmacy-revenue`, `pharmacy-sales`, `pharmacy-items`, `pharmacy-split`, `pharmacy-doctors`, `kiot-bot` | `pharmacy-revenue`, `pharmacy-doctors`, `pharmacy-split` |
+| Doanh thu, Zalo revenue and doctor reports | `pharmacy/login`, `pharmacy/revenue-report`, `pharmacy/revenue-stats`, `zalo/daily-report`, `zalo/webhook` | `pharmacy-session`, `pharmacy-revenue`, `pharmacy-sales`, `pharmacy-items`, `pharmacy-split`, `pharmacy-doctors`, `kiot-bot` | `pharmacy-revenue`, `pharmacy-doctors`, `pharmacy-split` |
 | Zalo messages, client bots and logistics reporting | `zalo/*`, `client-bots/*` | `client-bot-actions`, `daily-report`, `zalo` | `zalo-webhook-silence`, `zalo-sample-cancel`, `daily-report` |
 
 ## Finding a new feature

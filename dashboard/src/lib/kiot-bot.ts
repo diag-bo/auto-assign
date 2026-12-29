@@ -212,31 +212,41 @@ export function statsLines(
   return lines.join("\n");
 }
 
+/** How a figure moved against its baseline, worded the one way the bot and
+ *  /pharmacy → "Doanh thu" both show it. `none` = no baseline to measure against;
+ *  null = nothing on either side, so nothing to say. */
+export interface Delta { dir: "up" | "down" | "flat" | "none"; text: string }
+
+export function revenueDelta(current: number, previous: number): Delta | null {
+  // No baseline: a percentage against zero is either infinity or meaningless.
+  if (previous <= 0) return current > 0 ? { dir: "none", text: "—" } : null;
+
+  const pct = ((current - previous) / previous) * 100;
+  if (Math.abs(pct) < 0.05) return { dir: "flat", text: "không đổi" };
+
+  // Against a very small baseline a percentage explodes into noise — "+29.457,1%"
+  // is accurate and unreadable. Past 10x, a multiplier is the honest summary.
+  const text =
+    pct >= 1000
+      ? `gấp ${(current / previous).toLocaleString("vi-VN", { maximumFractionDigits: 0 })} lần`
+      : `${pct > 0 ? "+" : "-"}${Math.abs(pct).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
+  return { dir: pct > 0 ? "up" : "down", text };
+}
+
 /** The day-over-day revenue line.
  *
  *  Colour is carried by Zalo's {green}/{red} markdown tags, but the arrow and the
  *  explicit +/- sign carry it too: colour alone is invisible to a colour-blind
  *  reader and disappears entirely if the tags ever stop rendering, and a delta
  *  whose direction is ambiguous is worse than no delta at all. */
-function deltaLine(current: number, previous: number, label: string): string | null {
-  if (previous <= 0) {
-    // No baseline: a percentage against zero is either infinity or meaningless.
-    return current > 0 ? `📊 So với ${label}: — (${label} chưa có doanh thu)` : null;
-  }
-
-  const pct = ((current - previous) / previous) * 100;
-  if (Math.abs(pct) < 0.05) return `➖ So với ${label}: không đổi`;
-
-  // Against a very small baseline a percentage explodes into noise — "+29.457,1%"
-  // is accurate and unreadable. Past 10x, a multiplier is the honest summary.
-  const magnitude =
-    pct >= 1000
-      ? `gấp ${(current / previous).toLocaleString("vi-VN", { maximumFractionDigits: 0 })} lần`
-      : `${pct > 0 ? "+" : "-"}${Math.abs(pct).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
-
-  return pct > 0
-    ? `📈 So với ${label}: {green}▲ ${magnitude}{/green}`
-    : `📉 So với ${label}: {red}▼ ${magnitude}{/red}`;
+export function deltaLine(current: number, previous: number, label: string): string | null {
+  const d = revenueDelta(current, previous);
+  if (!d) return null;
+  if (d.dir === "none") return `📊 So với ${label}: — (${label} chưa có doanh thu)`;
+  if (d.dir === "flat") return `➖ So với ${label}: ${d.text}`;
+  return d.dir === "up"
+    ? `📈 So với ${label}: {green}▲ ${d.text}{/green}`
+    : `📉 So với ${label}: {red}▼ ${d.text}{/red}`;
 }
 
 const VN_WEEKDAYS = [
@@ -269,12 +279,26 @@ function vnClock(): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 }
 
-/** Build a report for `date`, compared against the day before.
+type Sales = { orders: number; revenue: number };
+
+/** One day's figures: what the bot words into a message and /pharmacy → "Doanh thu"
+ *  shows on screen, so the two can never disagree. */
+export interface DayReport {
+  date: string; // YYYY-MM-DD
+  until: string | null; // "HH:MM" both days are cut at when `date` is today
+  day: Sales;
+  previous: Sales & { date: string; label: string };
+  delta: Delta | null;
+  month: Sales; // 1st of the month to `date`
+  split: { day: Split; month: Split } | null; // null = could not be told this time
+}
+
+/** The figures for `date`, compared against the day before.
  *
  *  When the date is today the comparison is capped at the current clock time on BOTH
  *  days. Otherwise a query at 09:00 would hold a few hours of trading up against
  *  yesterday's finished total and report a ~-97% crash every morning. */
-async function buildReport(date: string, headline: string): Promise<string> {
+export async function getDayReport(date: string): Promise<DayReport> {
   const isToday = date === vnDate();
   const untilClock = isToday ? vnClock() : undefined;
   const prevDate = previousBusinessDay(date);
@@ -296,7 +320,17 @@ async function buildReport(date: string, headline: string): Promise<string> {
       : `${VN_WEEKDAYS[dayOfWeek(prevDate)]} ${formatVnDate(prevDate).slice(0, 5)}`;
   const label = isToday ? `cùng giờ ${base}` : base;
 
-  return statsLines(headline, stats, deltaLine(stats.revenue, prev.revenue, label), month, split);
+  // Counts only: `rows` name the orders and stay on the server.
+  const sales = (s: Sales): Sales => ({ orders: s.orders, revenue: s.revenue });
+  return {
+    date, until: untilClock ?? null, day: sales(stats), previous: { ...sales(prev), date: prevDate, label },
+    delta: revenueDelta(stats.revenue, prev.revenue), month: sales(month), split,
+  };
+}
+
+async function buildReport(date: string, headline: string): Promise<string> {
+  const r = await getDayReport(date);
+  return statsLines(headline, r.day, deltaLine(r.day.revenue, r.previous.revenue, r.previous.label), r.month, r.split);
 }
 
 /** The scheduled afternoon push. Explicitly stamped "tính đến HH:MM" because the

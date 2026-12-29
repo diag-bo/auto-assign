@@ -1,6 +1,6 @@
 // npx tsx scripts/pharmacy-split.test.mts
 import assert from "node:assert/strict";
-import { splitLines, statsLines } from "../src/lib/kiot-bot";
+import { deltaLine, revenueDelta, splitLines, statsLines } from "../src/lib/kiot-bot";
 import { itemsOf, kindsByCode, saleKind, splitPayments } from "../src/lib/pharmacy-split";
 
 const P = (code: string, regNo: string, category: string) => ({ code, regNo, category });
@@ -68,4 +68,16 @@ assert.equal(statsLines("Doanh thu hôm nay", { orders: 2, revenue: 1_000_000 },
   "   💊 Thuốc: 4.000.000đ (100%)", "   🌿 TPCN/TBYT: 0đ (0%)",
 ].join("\n"));
 assert.match(statsLines("x", { orders: 2, revenue: 1_000_000 }, null, month, null), /1\.000\.000đ\*\*\n {3}⚠️ Chưa tách được/);
+// The comparison: one wording for the message and for /pharmacy → Doanh thu.
+assert.deepEqual(revenueDelta(1_125_000, 1_000_000), { dir: "up", text: "+12,5%" });
+assert.deepEqual(revenueDelta(500_000, 1_000_000), { dir: "down", text: "-50%" });
+assert.deepEqual(revenueDelta(1_000_000, 1_000_000), { dir: "flat", text: "không đổi" });
+assert.deepEqual(revenueDelta(20_000_000, 1_000_000), { dir: "up", text: "gấp 20 lần" });
+assert.deepEqual(revenueDelta(5, 0), { dir: "none", text: "—" });
+assert.equal(revenueDelta(0, 0), null);
+assert.equal(deltaLine(1_125_000, 1_000_000, "hôm qua"), "📈 So với hôm qua: {green}▲ +12,5%{/green}");
+assert.equal(deltaLine(500_000, 1_000_000, "hôm qua"), "📉 So với hôm qua: {red}▼ -50%{/red}");
+assert.equal(deltaLine(1, 1, "hôm qua"), "➖ So với hôm qua: không đổi");
+assert.equal(deltaLine(5, 0, "hôm qua"), "📊 So với hôm qua: — (hôm qua chưa có doanh thu)");
+assert.equal(deltaLine(0, 0, "hôm qua"), null);
 console.log("ok");

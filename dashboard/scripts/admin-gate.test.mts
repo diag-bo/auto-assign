@@ -24,7 +24,7 @@ const OPEN = new Set([
   "/api/pharmacy/vendor-docs/file", "/api/pharmacy/box-photos", "/api/pharmacy/vendors",
   "/api/pharmacy/restock", "/api/pharmacy/orders", "/api/pharmacy/orders/file", "/api/pharmacy/reg-audit", "/api/pharmacy/products",
   // own sign-in (pharmacist or delivery-admin, lib/pharmacy-session.ts)
-  "/api/pharmacy/login", "/api/pharmacy/revenue-report",
+  "/api/pharmacy/login", "/api/pharmacy/revenue-report", "/api/pharmacy/revenue-stats",
   "/api/ao", "/api/ao/draft", "/api/ao/exclusions", "/api/ao/prints", "/api/assign/cron", "/api/audit",
   "/api/cham-cong", "/api/cham-cong/tap", "/api/corp", "/api/customers", "/api/dashboard-login",
   "/api/distance-checking", "/api/driver-auth", "/api/driver-jobs", "/api/drivers", "/api/env-fingerprint",

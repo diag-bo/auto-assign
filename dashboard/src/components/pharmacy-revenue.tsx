@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Banknote, Download, FileSpreadsheet, Loader2, LogOut, QrCode, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LabcenterGate } from "@/components/labcenter-gate";
+import { PharmacyRevenueStats } from "@/components/pharmacy-revenue-stats";
 import { addDays, vnDate } from "@/lib/time";
 import { buildVietQr, cashDepositNote, PHARMACY_ACCOUNT, vndAmount } from "@/lib/vietqr";
 
@@ -22,6 +23,7 @@ export function PharmacyRevenue() {
       hint="Bảng kê có tên bệnh nhân: đăng nhập bằng tài khoản Labcenter Dược sĩ của bạn.">
       {(user, logout) => (
         <div className="flex flex-col gap-4">
+          <PharmacyRevenueStats />
           <Export name={user.name || user.email} logout={logout} />
           <CashQr />
         </div>
