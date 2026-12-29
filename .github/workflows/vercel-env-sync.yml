@@ -39,3 +39,4 @@ jobs:
           VERCEL_TOKEN_B: ${{ secrets.VERCEL_TOKEN_B }}
           VERCEL_TOKEN_C: ${{ secrets.VERCEL_TOKEN_C }}
           VERCEL_TOKEN_D: ${{ secrets.VERCEL_TOKEN_D }}
+          VERCEL_TOKEN_E: ${{ secrets.VERCEL_TOKEN_E }}

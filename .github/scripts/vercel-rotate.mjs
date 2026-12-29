@@ -1,24 +1,56 @@
 // Moves diag-logistics.vercel.app round-robin across the healthy accounts: each holds
 // it for one turn, then it passes to the next healthy account in order; a paused
-// account is skipped and moved off straight away. Run every 5 minutes by
+// account is skipped and moved off straight away, and one serving old code gets no turn. Run every 5 minutes by
 // .github/workflows/vercel-rotate.yml; every run works the whole answer out again
 // from the domain itself, so a missed or late run costs nothing.
-import { ACCOUNTS, DOMAIN, api, inspect } from "./vercel-accounts.mjs";
+import { ACCOUNTS, DOMAIN, api, inspect, servedCommit } from "./vercel-accounts.mjs";
 
 // One turn = 8 days of holding the domain. The engine runs on a fixed beat (every
 // 3 minutes, 05:00–22:00), so days held IS runs done — the share is equal without
 // counting anything. The 6 h slack keeps the hand-over inside the night window.
 export const TURN_MS = 8 * 86_400_000 - 6 * 3_600_000;
 
+// A push takes a few minutes to build, so an account is "behind" only when it lacks a
+// commit older than this.
+export const BUILD_GRACE_MS = 30 * 60_000;
+
+/** missing = the master commits an account doesn't serve, as GitHub's compare lists them. */
+export function isBehind(missing, now) {
+  return missing.some((c) => now - Date.parse(c.commit.committer.date) > BUILD_GRACE_MS);
+}
+
 /** Pure decision. ids in rotation order; holder = id or null; healthy = Set of ids;
- *  heldMs = how long the holder has had the domain. Returns the id to move to, or
- *  null to stay. */
-export function plan({ ids, holder, healthy, heldMs, hour, force }) {
+ *  behind = Set of ids serving old code; heldMs = how long the holder has had the
+ *  domain. Returns the id to move to, or null to stay. An account that is behind gets
+ *  no planned turn (B put weeks-old code live on 2026-12-21), but old code still beats
+ *  a paused holder, and a manual move is a person's decision. */
+export function plan({ ids, holder, healthy, behind = new Set(), heldMs, hour, force }) {
   if (force) return healthy.has(force) && force !== holder ? force : null;
   const h = ids.indexOf(holder);
-  const next = [...ids.slice(h + 1), ...ids.slice(0, h + 1)].find((id) => id !== holder && healthy.has(id)) ?? null;
-  if (!holder || !healthy.has(holder)) return next; // holder down: move now
+  const able = [...ids.slice(h + 1), ...ids.slice(0, h + 1)].filter((id) => id !== holder && healthy.has(id));
+  const next = able.find((id) => !behind.has(id)) ?? null;
+  if (!holder || !healthy.has(holder)) return next ?? able[0] ?? null; // holder down: move now
   return hour < 5 && heldMs >= TURN_MS ? next : null; // turn over only 00:00–04:59 VN, engine asleep
+}
+
+/** Is this account serving old code? Not being able to tell counts as no, with a
+ *  warning: a failed lookup must not stop the rotation. */
+async function checkBehind(acct, alias) {
+  try {
+    const sha = await servedCommit(acct, alias);
+    const res = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/compare/${sha}...master`, {
+      headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) throw new Error(`GitHub compare → ${res.status}`);
+    const { ahead_by, commits } = await res.json();
+    const behind = isBehind(commits, Date.now());
+    console.log(`${acct.id} serves ${sha.slice(0, 8)}, ${ahead_by} commit(s) behind master`);
+    if (behind) console.log(`::warning::${acct.id} is serving old code (${sha.slice(0, 8)}, ${ahead_by} commits behind) — no planned turn until it builds master`);
+    return behind;
+  } catch (e) {
+    console.log(`::warning::could not tell which commit ${acct.id} serves: ${e.message}`);
+    return false;
+  }
 }
 
 async function main() {
@@ -31,11 +63,13 @@ async function main() {
   }
   const holder = ACCOUNTS.find((a) => state[a.id].holds)?.id ?? null;
   const healthy = new Set(ACCOUNTS.filter((a) => state[a.id].healthy).map((a) => a.id));
+  const behind = new Set();
+  for (const a of ACCOUNTS) if (healthy.has(a.id) && await checkBehind(a, state[a.id].alias)) behind.add(a.id);
   const heldMs = holder ? Date.now() - state[holder].since : 0;
   if (holder && !state[holder].since) console.log(`::warning::no start time for ${holder}'s hold — planned turns cannot advance`);
   else if (holder) console.log(`${holder} has held ${DOMAIN} ${(heldMs / 86_400_000).toFixed(1)} days (turn: ${(TURN_MS / 86_400_000).toFixed(2)})`);
   const to = plan({
-    ids: ACCOUNTS.map((a) => a.id), holder, healthy, heldMs,
+    ids: ACCOUNTS.map((a) => a.id), holder, healthy, behind, heldMs,
     hour: vn.getUTCHours(), force: force === "AUTO" ? "" : force,
   });
   if (!to) return console.log(`stay: ${DOMAIN} on ${holder ?? "nobody"}`);

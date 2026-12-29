@@ -19,9 +19,10 @@ The **GitHub→Vercel integration auto-deploys `master` to production** within ~
 
 Production URL: **https://diag-logistics.vercel.app** — the one address every link,
 QR code, Zalo hook and cron job uses. It is a *movable* address that **rotates across
-four Vercel Hobby accounts**, round-robin, 8 days each (C `auto-assign` in team diag4 /
+five Vercel Hobby accounts**, round-robin, 8 days each (C `auto-assign` in team diag4 /
 `auto-assign-six.vercel.app`, D `auto-assign` in team diag-bo2 /
-`auto-assign-eta.vercel.app`, B `auto-assign` / `diag-bo.vercel.app`, A `diag-logistics`),
+`auto-assign-eta.vercel.app`, B `auto-assign` / `diag-bo.vercel.app`, A `diag-logistics` / `account-1a.vercel.app`,
+E `auto-assign` in team logisitcs / `auto-assign-tau.vercel.app`),
 so no account reaches its monthly CPU limit. A turn is 8 days of HOLDING the domain
 (measured from when it was added to the project), not calendar dates, and a paused
 account is skipped — so the healthy ones share the load evenly. The engine runs on a
@@ -29,9 +30,12 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
 
 - **`.github/workflows/vercel-rotate.yml`** runs every 5 minutes and moves the domain to the
   next healthy account once the holder's turn is up (planned moves 00:00–04:59 VN), or
-  off a paused account at once. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.
-  Run it by hand with `to` = A/B/C/D for an emergency move. Tokens: GitHub secrets
-  `VERCEL_TOKEN_A/B/C/D`. Off until the repo variable `VERCEL_ROTATE` is `on`.
+  off a paused account at once. An account lacking a `master` commit older than 30 minutes
+  gets no planned turn (a `::warning::` in the run names it; B put weeks-old code live on
+  2026-12-21); it is still used if the holder is paused and nothing newer is up, and a move
+  by hand is never blocked. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.
+  Run it by hand with `to` = A/B/C/D/E for an emergency move. Tokens: GitHub secrets
+  `VERCEL_TOKEN_A/B/C/D/E`. Off until the repo variable `VERCEL_ROTATE` is `on`.
 - **`.github/workflows/vercel-build-b.yml`** asks account B to build after every push to
   `master`, through a deploy hook (secret `VERCEL_HOOK_B`): B is linked to the repo but
   never built a push by itself (2026-12-21 to 12-29). A red run means B is on old code.

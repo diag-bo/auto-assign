@@ -1,6 +1,6 @@
 // Run: node .github/scripts/vercel-rotate.test.mjs — no network.
 import assert from "node:assert/strict";
-import { plan, TURN_MS } from "./vercel-rotate.mjs";
+import { BUILD_GRACE_MS, isBehind, plan, TURN_MS } from "./vercel-rotate.mjs";
 
 const ids = ["C", "D", "B", "A"];
 const all = new Set(ids);
@@ -22,4 +22,18 @@ assert.equal(p({ holder: "C", healthy: new Set() }), null, "nothing healthy → 
 assert.equal(p({ holder: "C", heldMs: NaN, healthy: all }), null, "unknown hold time → no planned move");
 assert.equal(p({ holder: "C", hour: 14, force: "B" }), "B", "manual move any time");
 assert.equal(p({ holder: "C", force: "A", healthy: new Set(["C"]) }), null, "manual move never into a paused account");
+
+// Old code: no planned turn, but better than a paused holder.
+const oldB = new Set(["B"]);
+assert.equal(p({ holder: "D", heldMs: 8 * DAY, behind: oldB }), "A", "next account is on old code → skipped");
+assert.equal(p({ holder: "D", heldMs: 8 * DAY, behind: new Set(["B", "A", "C"]) }), null, "every other account is on old code → stay");
+assert.equal(p({ holder: "D", heldMs: 8 * DAY, behind: new Set(["D"]) }), "B", "holder itself on old code → its turn still ends");
+assert.equal(p({ holder: "D", hour: 14, healthy: new Set(["B", "A"]), behind: oldB }), "A", "holder paused → the current one first");
+assert.equal(p({ holder: "D", hour: 14, healthy: new Set(["B"]), behind: oldB }), "B", "holder paused, only old code left → old code beats nothing");
+assert.equal(p({ holder: "D", hour: 14, force: "B", behind: oldB }), "B", "manual move is not blocked");
+const at = (ms) => ({ commit: { committer: { date: new Date(ms).toISOString() } } });
+const now = Date.parse("2026-12-29T00:00:00Z");
+assert.equal(isBehind([], now), false, "serves the latest master");
+assert.equal(isBehind([at(now - 5 * 60_000)], now), false, "just pushed, still building");
+assert.equal(isBehind([at(now - BUILD_GRACE_MS - 1000), at(now)], now), true, "lacks an older commit");
 console.log("vercel-rotate: ok");

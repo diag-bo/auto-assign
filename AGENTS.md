@@ -23,7 +23,7 @@ A dispatch service for Diag's sample-transport fleet in Ho Chi Minh City. It ass
 4. **Never replace TAT history (`/api/tat/archive` backfills, deletes on `tat_legs`) unless asked.** It replaces a whole day of records.
 5. **After pushing, stop.** Do not check production or watch the deploy. Every probe spends the 4 hours of monthly CPU each free Vercel account gets.
 6. **Never add a second schedule** for work that rides the engine's cron: TAT seal, pay archive, failed-delivery alerts, Sunday posts, the daily KiotViet report. A second trigger doubles the work and the Zalo posts, and burns CPU.
-7. **App settings live in GitHub secrets, never on one Vercel account.** The domain rotates across four accounts and the env sync overwrites them. One account with a different login broke every AO lookup on 2026-11-09.
+7. **App settings live in GitHub secrets, never on one Vercel account.** The domain rotates across five accounts and the env sync overwrites them. One account with a different login broke every AO lookup on 2026-11-09.
 8. **Code that calls its own site uses `SELF_URL`, never a fixed host.** The domain moves between accounts.
 9. **The morning sync never chains more than 2 calls to itself.** Vercel refuses longer chains (508), which is how MISA leave silently stopped being written from 16/10.
 10. **Every new API route is either behind the dashboard sign-in (the matcher in `dashboard/src/proxy.ts`) or listed as open in `dashboard/scripts/admin-gate.test.mts`.** Otherwise dispatch data is public. The test fails on a route in neither.

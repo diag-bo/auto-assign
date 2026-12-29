@@ -11,7 +11,8 @@ export const ACCOUNTS = [
   { id: "C", project: "auto-assign" }, // team diag4 (auto-assign-six.vercel.app)
   { id: "D", project: "auto-assign" }, // team diag-bo2 (auto-assign-eta.vercel.app)
   { id: "B", project: "auto-assign" }, // team bologistics283-8297s-projects (diag-bo.vercel.app)
-  { id: "A", project: "diag-logistics" }, // team longnguyenthanh075-5963s-projects (paused till end of Nov 2026)
+  { id: "A", project: "diag-logistics" }, // team longnguyenthanh075-5963s-projects (account-1a.vercel.app)
+  { id: "E", project: "auto-assign" }, // team logisitcs, spelled so (auto-assign-tau.vercel.app)
 ];
 
 const teams = {};
@@ -55,4 +56,12 @@ export async function inspect(acct) {
   }
   const since = domains.find((d) => d.name === DOMAIN)?.createdAt ?? null;
   return { holds: names.includes(DOMAIN), since, alias, healthy };
+}
+
+/** The commit an account's own address is serving right now (hook builds and redeploys
+ *  carry the commit they were built from, so a redeploy of old code shows as old). */
+export async function servedCommit(acct, alias) {
+  const { meta } = await api(acct, "GET", `/v13/deployments/${alias}`);
+  if (!meta?.githubCommitSha) throw new Error("the deployment names no commit");
+  return meta.githubCommitSha;
 }
