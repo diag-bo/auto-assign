@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Env } from "@/lib/cartrack";
 import { sbPatch, sbSelectAll, sbUpsert, supabaseConfigured } from "@/lib/supabase-rest";
-import { check3plHandoff, complete3plHandoff } from "@/lib/three-pl-handoff";
+import { check3plHandoff, complete3plHandoff, handoffItems } from "@/lib/three-pl-handoff";
 import { RIDE_HAIL_ADMINS, RIDE_HAIL_PROVIDERS, rideHailReport, type RideHailRow, type RideHailTrip } from "@/lib/ride-hail";
 
 // ── /api/admin/ride-hail — "Gửi xe công nghệ" in Điều chỉnh job ──────────────
@@ -61,14 +61,7 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
     }], "job_id");
 
-    // The update REPLACES the job's items, so carry any batch codes already on it.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const batches: string[] = (job.data?.items ?? []).map((it: any) => String(it?.tracking_number ?? "").trim())
-      .filter((t: string) => t && t !== waybill);
-    const done = await complete3plHandoff(job, [
-      ...batches.map((t) => ({ description: "🧪 Mẫu", tracking_number: t })),
-      { description: `🚕 ${b.provider}`, tracking_number: waybill },
-    ], env);
+    const done = await complete3plHandoff(job, handoffItems(job, b.provider, waybill), env);
     if (!done.ok) return err(`Đã lưu, nhưng ${done.error.toLowerCase()} — bấm gửi lại`, done.status);
 
     await sbPatch("ride_hail_trips", `job_id=eq.${jobId}`, { completed_at: new Date().toISOString() });

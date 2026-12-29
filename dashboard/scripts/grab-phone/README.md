@@ -18,7 +18,7 @@ A Bash program in Termux on the shared Android phone. It takes requests from Đi
 
 ## Running it
 
-The phone needs USB debugging on, no screen lock, Grab signed in with the account that has LOG 2000k, Termux from Google Play with its `android-tools` package, and Android's own keyboard as the default (Laban Key swaps digits and commas). Termux must be allowed to always run in the background, or the phone stops it from asking for work while the screen is off.
+The phone needs USB debugging on, no screen lock, Grab signed in with the account that has LOG 2000k, Termux from Google Play with its `android-tools` package, and Android's own keyboard as the default (Laban Key swaps digits and commas). Termux must be allowed to always run in the background, or the phone stops it from asking for work while the screen is off: answer Android's own question with "Allow", and on a OnePlus also turn on Settings → Apps → Termux → Battery usage → "Allow background activity" (without it Termux is frozen about 10 seconds after the screen goes off).
 
 A computer with a cable sets the fixed port once. It stays until the phone restarts, and Wireless debugging can be off:
 
@@ -28,6 +28,8 @@ Then in Termux:
 
     bash ~/grab-phone/helper.sh 5555
 
-`~/.grab/config` (never in this repository) holds `URL`, `KEY` (publishable) and `TOKEN`, plus `DONE="x y"`: where the keyboard's "Done" key is on this phone's screen. `bash helper.sh PORT try FILE` walks through one order without tapping Book.
+`~/.grab/config` (never in this repository) holds `URL`, `KEY` (publishable) and `TOKEN`, plus `DONE="x y"`: where the keyboard's "Done" key is on this phone's screen. `bash helper.sh PORT try FILE` walks through one order without tapping Book. `bash helper.sh PORT look CODE RECIPIENT` reads in Grab how one order ended.
+
+Before booking, the phone takes the first discount Grab lists for the order (`offer` in `forms.sh`), never gift codes or GrabCoins. After booking, it looks each order up in Grab's history every 5 minutes for 12 hours (`follow.sh`) and reports delivered or cancelled; what that does to the Cartrack job is `src/lib/grab-settle.ts`.
 
 Tests, no phone needed: `bash match.test.sh`, `bash lib.test.sh`.

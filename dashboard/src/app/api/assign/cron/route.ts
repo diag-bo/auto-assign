@@ -22,6 +22,7 @@ import { maybePharmacySync, pharmacySyncDue } from "@/lib/pharmacy-sync";
 import { PRIMARY_HOST } from "@/lib/self-url";
 import { maybeClientBotGuides } from "@/lib/client-bot-actions";
 import { maybeAlertFailedDeliveries } from "@/lib/labcenter-failed";
+import { settleGrabRequests } from "@/lib/grab-settle";
 
 // The cycle (Cartrack + Goong calls) can take a while, and the last batch look starts 120 s in
 // and may run one more cycle. Must stay under LOCK_SEC, and that under the 180 s between pings.
@@ -83,6 +84,8 @@ export async function GET(req: NextRequest) {
   after(() => maybeClientBotGuides().catch(e => console.error("[cron] client bot guide:", e)));
   // Labcenter outsource deliveries that failed → admin Zalo, each once. ≤1 Labcenter read / 10 min.
   after(() => maybeAlertFailedDeliveries());
+  // "Gửi qua Grab": orders Grab delivered → complete the job, cancelled → book again.
+  after(() => settleGrabRequests().catch(e => console.error("[cron] grab settle:", e)));
 
   // The pharmacy's morning sync runs on this ping (once a day, 05:00–05:30): leave it
   // the invocation rather than risk a cycle beside it; the next ping runs the engine.

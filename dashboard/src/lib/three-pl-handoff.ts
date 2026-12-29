@@ -20,7 +20,8 @@ export interface HandoffItem {
   tracking_number: string;
 }
 
-type Fail = { ok: false; status: number; error: string; details?: unknown };
+/** `done`: the job is already completed. status >= 500: Cartrack did not answer, worth another try. */
+type Fail = { ok: false; status: number; error: string; done?: true; details?: unknown };
 export interface HandoffJob {
   ok: true;
   jobId: number;
@@ -34,10 +35,11 @@ export interface HandoffJob {
  *  en route (2) or arrived (3) can still hand over to a courier. */
 export async function check3plHandoff(jobId: number, env: Env): Promise<HandoffJob | Fail> {
   const res = await fetch(`${BASE_URL}/jobs/${jobId}`, { headers: getHeaders(env), cache: "no-store" });
+  if (res.status >= 500 || res.status === 429 || res.status === 401) return { ok: false, status: 502, error: `Cartrack không trả lời (HTTP ${res.status})` };
   if (!res.ok) return { ok: false, status: 404, error: "Job not found" };
   const data = (await res.json()).data;
   const statusId: number | null = data?.job_status_id ?? null;
-  if (statusId === 5) return { ok: false, status: 409, error: "Chuyến đã hoàn thành rồi" };
+  if (statusId === 5) return { ok: false, status: 409, error: "Chuyến đã hoàn thành rồi", done: true };
   if (statusId === 3 || statusId === 7) return { ok: false, status: 409, error: "Chuyến đã huỷ/thất bại" };
   const stops: Stop[] = data?.stops ?? [];
   const pickup = stops.find((s) => s.stop_type_id === 1);
@@ -46,6 +48,17 @@ export async function check3plHandoff(jobId: number, env: Env): Promise<HandoffJ
     return { ok: false, status: 409, error: "Không thể gửi: tài xế đã hoàn thành lấy mẫu." };
   }
   return { ok: true, jobId, data, pickup, dropoff };
+}
+
+/** The update REPLACES the job's items, so any batch codes already on it are carried along. */
+export function handoffItems(job: HandoffJob, provider: string, waybill: string): HandoffItem[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const batches: string[] = (job.data?.items ?? []).map((it: any) => String(it?.tracking_number ?? "").trim())
+    .filter((t: string) => t && t !== waybill);
+  return [
+    ...batches.map((t) => ({ description: "🧪 Mẫu", tracking_number: t })),
+    { description: `🚕 ${provider}`, tracking_number: waybill },
+  ];
 }
 
 export async function complete3plHandoff(job: HandoffJob, items: HandoffItem[], env: Env): Promise<{ ok: true } | Fail> {

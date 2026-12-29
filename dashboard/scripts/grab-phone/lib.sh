@@ -15,7 +15,10 @@ read_screen() {
   for i in 1 2 3; do
     on "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; rm -f /sdcard/.g.xml; timeout 12 uiautomator dump /sdcard/.g.xml >/dev/null 2>&1; cat /sdcard/.g.xml 2>/dev/null; rm -f /sdcard/.g.xml" > "$WORK/x"
     if grep -q '</hierarchy>' "$WORK/x"; then
-      awk -f "$HERE/screen.awk" "$WORK/x" > "$WORK/rows"; rm -f "$WORK/x"; plain < "$WORK/rows" > "$WORK/s"; return 0
+      awk -f "$HERE/screen.awk" "$WORK/x" > "$WORK/rows"; rm -f "$WORK/x"; plain < "$WORK/rows" > "$WORK/s"
+      # News about an order already on its way ("Your GrabExpress Driver is nearby.") covers any page.
+      has text 'Your GrabExpress .*' && has text OK && [ $i -lt 3 ] && { tap text OK; sleep 1; continue; }
+      return 0
     fi
     sleep 1
   done
@@ -73,6 +76,8 @@ paste_over() { on "$(rub_out "$1"); $IN_GRAB && input keyevent KEYCODE_PASTE"; }
 
 front() { on "dumpsys window displays | grep mCurrentFocus"; }
 wake() { on "input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard; sleep 1"; ! front | grep -q NotificationShade; }
+# Grab's own call screen: a driver is ringing. Nothing may touch the phone then.
+ringing() { read_screen && has text Accept && has text Decline; }
 # Staff also book by hand on this phone. An app open on a lit screen is somebody's.
 in_use() {
   on "dumpsys power | grep mWakefulness=" | grep -q Awake || return 1

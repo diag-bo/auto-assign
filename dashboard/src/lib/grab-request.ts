@@ -64,6 +64,13 @@ export interface GrabRequest extends GrabPlaces, GrabExtras {
   booked_at: string | null;
   queued_at: string | null;
   claimed_at: string | null;
+  /** After Grab ended the order: what the site still has to do on Cartrack (lib/grab-settle.ts);
+   *  "look" = a person must. */
+  job_todo: "complete" | "rebook" | "look" | null;
+  job_note: string | null;
+  /** 1 = the first order for this delivery; a rebooking counts up and names the one before. */
+  attempt: number;
+  rebook_of: number | null;
   updated_by: string | null;
   updated_at: string;
 }

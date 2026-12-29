@@ -2,11 +2,12 @@
 # The office phone's Grab helper. Runs in Termux ON the phone (setup: README.md here).
 #   bash helper.sh PORT            wait for requests from the dashboard and order them
 #   bash helper.sh PORT try FILE   walk through one order from a file, never tap Book
+#   bash helper.sh PORT look CODE RECIPIENT   how did this order end? Only reads Grab
 # PORT is the fixed adb port, 5555 (README.md). ~/.grab/config holds URL, KEY,
 # and TOKEN; the dashboard's switch decides whether it is given anything to order.
 PORT=$1; HERE=$(cd "$(dirname "$0")" && pwd)
 case "$PORT" in ''|*[!0-9]*) echo "Thiếu số port. Ví dụ: bash helper.sh 5555"; exit 1 ;; esac
-. "$HERE/lib.sh"; . "$HERE/order.sh"; . "$HERE/forms.sh"
+. "$HERE/lib.sh"; . "$HERE/order.sh"; . "$HERE/forms.sh"; . "$HERE/follow.sh"
 
 take() { # take TEXT: the order's fields into O[...]
   local k v; declare -gA O=()
@@ -41,7 +42,7 @@ driver() { # who Grab sent; asked for a few minutes, the order stands without it
   done
 }
 
-leave() { on "input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"; rm -f "$WORK"/{x,rows,s,near,found,ys}; }
+leave() { if ringing; then log "a driver is calling"; else on "input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"; fi; rm -f "$WORK"/{x,rows,s,near,found,ys}; }
 
 adb connect "127.0.0.1:$PORT" >/dev/null 2>&1; on true || { echo "Không nối được với điện thoại ở port $PORT."; exit 1; }
 [ -r "$WORK/config" ] && . "$WORK/config"
@@ -50,6 +51,8 @@ DPI=$(on "wm density" | grep -oE '[0-9]+' | tail -1)
 if [ "$2" = try ]; then
   BOOK=no; take "$(cat "$3")"; place_order; echo "$WHY"; leave; exit
 fi
+
+if [ "$2" = look ]; then find_ending "$3" "$4"; echo "${ENDING:-not known} $PAID"; leave; exit; fi
 
 [ -n "$TOKEN" ] || { echo "Thiếu file cấu hình ~/.grab/config"; exit 1; }
 exec 9>"$WORK/lock"; flock -n 9 || { echo "Đang chạy rồi."; exit 1; }
@@ -64,6 +67,11 @@ while :; do
   in_use && { now_is "phone in use: $(front | grep -oE '[a-z.]+/' | head -1)"; continue; }
   answer=$(call grab_phone_claim "{\"p_token\":$(json "$TOKEN")}") || { now_is "no answer from our list"; continue; }
   now_is "${answer%%$'\n'*}"
+  if [ "${answer%%$'\n'*}" = state=follow ]; then # an order on its way: has Grab finished with it?
+    take "$answer"
+    wake && find_ending "${O[code]}" "${O[dropoff_contact]}" && { log "order ${O[id]} $ENDING"; report "$ENDING" "${O[code]}" "$PAID"; }
+    leave; continue
+  fi
   [ "${answer%%$'\n'*}" = state=order ] || continue
   take "$answer"; BOOK=yes; log "order ${O[id]}"
   if place_order; then log "order ${O[id]} booked"; report booked "$CODE" "$FARE"; driver

@@ -234,6 +234,7 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${style.badge}`}><style.icon aria-hidden className="size-3.5" /> {GRAB_STATUS_LABEL[r.status]}</span>
         <span className="tabular-nums">#{r.id} · {when(r.created_at)}</span>
         <span>{r.created_by}</span>
+        {r.rebook_of && <span>Đặt lại lần {r.attempt - 1}, từ #{r.rebook_of}</span>}
         {r.job_id && <a href={`https://fleetweb-vn.cartrack.com/delivery/map?job=${r.job_id}`} target="_blank" rel="noreferrer" className="font-medium text-blue-800 underline-offset-2 hover:underline">Job {r.job_id}</a>}
         <button type="button" onClick={copyText} title="Sao chép địa chỉ và số điện thoại" className="ml-auto grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100"><Copy aria-hidden className="size-4" /><span className="sr-only">Sao chép địa chỉ</span></button>
       </div>
@@ -250,6 +251,8 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         </p>
       )}
       {r.status_note && <p className="break-words text-xs text-slate-800">Lý do: {r.status_note}{r.cancel_fee_vnd ? ` · Phí hủy ${formatVnd(r.cancel_fee_vnd)}` : ""}</p>}
+      {r.job_note && <p className={`break-words text-xs ${r.job_todo === "look" ? "font-semibold text-red-800" : "text-slate-800"}`}>{r.job_note}</p>}
+      {!r.job_note && (r.job_todo === "complete" || r.job_todo === "rebook") && <p className="text-xs text-slate-800">{r.job_todo === "complete" ? "Đang chờ hoàn thành job trên Cartrack…" : "Đang chờ kiểm tra job để đặt lại…"}</p>}
       {r.updated_by && <p className="text-xs text-slate-600">Cập nhật: {r.updated_by} · {when(r.updated_at)}</p>}
 
       {editing ? <StatusForm r={r} to={editing} busy={busy} onSubmit={(b) => void move(editing, b)} onClose={() => setEditing(null)} /> : (

@@ -79,6 +79,32 @@ note() { form2() { node Sender "" TextView "" "[10,500][90,520]"; node "Note to 
   TITLE=Sender; TTY=$WORK/tty; : > "$WORK/tty"; : > "$WORK/sent"; ( sleep() { :; }; log() { :; }; read_screen; COPIED=no; copy 'Đến 12 Đường $(id)' && COPIED=yes; write_note 'Đến 12 Đường $(id)'; echo "$?|$(grep -c 'KEYCODE_PASTE' "$WORK/sent")|$(grep -c 'input text' "$WORK/sent")|$(grep -cE 'Đường|\$\(id' "$WORK/sent")|$(sed 's/.*;c;//' "$WORK/tty" | tr -d '\a' | base64 -d)" ); }
 is "note pasted with accents" "$(note 'Đến 12 Đường $(id)')" '0|1|0|0|Đến 12 Đường $(id)'
 is "note not pasted: typed plainly" "$(note 'something else')" '1|1|3|0|Đến 12 Đường $(id)'
+# Names too: pasted with accents, typed without them when the box reads anything else.
+person_name() { box() { node "Contact number" "" TextView "" "[10,900][90,920]"; node "$1" "g:id/express_phone_book_search_box" EditText "" "[10,300][90,320]"; }; page box "$1" > "$WORK/screen.xml"; : > "$WORK/sent"
+  ( sleep() { SECONDS=$((SECONDS + 5)); }; log() { :; }; COPIED=$2; read_screen; touch_at() { [ "$*" != "$DONE" ] || page node x "" TextView "" "[10,10][90,30]" > "$WORK/screen.xml"; }
+    type_over() { page box "$2" > "$WORK/screen.xml"; echo "typed $2" >> "$WORK/sent"; }; fill_name "Chị Đức Mẫu"; echo "$?|$(grep -c KEYCODE_PASTE "$WORK/sent")|$(grep typed "$WORK/sent")" ); }
+is "name pasted with accents" "$(person_name 'Chị Đức Mẫu' yes)" "0|1|"
+is "name not pasted: typed plainly" "$(person_name 'Someone Else' yes)" "0|1|typed Chi Duc Mau"
+is "name not copied: typed plainly" "$(person_name '' no)" "0|0|typed Chi Duc Mau"
+# News about another order covers the page: OK, and the page under it is read.
+news() { node "Your GrabExpress Driver is nearby." "" TextView "" "[10,300][90,320]"; node OK "" TextView "" "[10,400][90,420]"; }
+is "news about another order is put away" "$(page news > "$WORK/screen.xml"; sleep() { :; }; tap() { echo "tap $2"; page node "Review Order" "" TextView "" "[10,10][90,30]" > "$WORK/screen.xml"; }; read_screen; echo "$?"; by_id ''; has text 'Review Order' && echo page)" "$(printf 'tap OK\n0\nReview Order\npage')"
+call_page() { node Calling "" TextView "" "[10,300][90,320]"; node Decline "" TextView "" "[10,400][90,420]"; node Accept "" TextView "" "[110,400][190,420]"; }
+is "a ringing call is seen" "$(page call_page > "$WORK/screen.xml"; ringing && echo yes)" yes
+is "no call" "$(page news > "$WORK/screen.xml"; sleep() { :; }; ringing || echo no)" no
+# The discount for this booking is taken; gift codes and GrabCoins never are, and no discount is no reason to stop.
+offered() { # offered COINS [OFFER...]: the taps made, then whether the order goes on
+  local coins=$1; shift; offers=("$@"); details() { node "Delivery Details" "" TextView "" "[10,10][90,30]"; node "Use Offers to get discounts" "" TextView "" "[10,100][90,120]"; }
+  offers_page() { local y=300 t; node "Enter promo or gift code here" "g:id/promo_code_edittext" EditText "" "[10,200][90,220]"; for t in "${offers[@]}" "Use GrabGifts" "Up to VND4.000 off" "Redeem using up to 120 GrabCoins"; do node "$t" "" TextView "" "[10,$y][90,$((y + 20))]"; y=$((y + 100)); done; [ -z "$chosen" ] || node Apply "" TextView "" "[10,2000][90,2020]"; }
+  one_offer() { node "8% off" "g:id/offer_details_title" TextView "" "[10,300][90,320]"; node "$coins" "g:id/text_points" TextView "" "[10,400][90,420]"; node "Use Now" "g:id/btn_offer_details" Button "" "[10,2100][90,2120]"; }
+  chosen=; page details > "$WORK/screen.xml"; read_screen; : > "$WORK/taps"
+  ( sleep() { SECONDS=$((SECONDS + 5)); }; log() { :; }; show() { page "$1" > "$WORK/screen.xml"; }
+    adb() { shift 3; case "$*" in *KEYCODE_BACK*) if grep -q btn_offer "$WORK/screen.xml"; then show offers_page; else show details; fi ;; *uiautomator*) cat "$WORK/screen.xml" ;; esac; }
+    touch_at() { echo "$2" >> "$WORK/taps"; case $2 in 110) show offers_page ;; 2110) chosen=1; show offers_page ;; 2010) show details ;; *) show one_offer ;; esac; }
+    offer; echo "$?|$(tr '\n' ' ' < "$WORK/taps")" ); }
+is "discount taken" "$(offered 0 '[GrabForBusiness] 8% off GrabExpress')" "0|110 310 2110 2010 "
+is "a discount that costs coins is left" "$(offered 50 '8% off')" "0|110 310 "
+is "only gifts and coins: none taken" "$(offered 0)" "0|110 "
 # The note's box must not be behind "Confirm" when it is tapped.
 form() { node Sender "" TextView "" "[10,500][90,520]"; node "Note to driver" "" TextView "" "[10,$1][90,$(($1 + 20))]"; node "" "" EditText "" "[10,$(($1 + 40))][90,$(($1 + 60))]"; node Confirm "" TextView "" "[10,1400][90,1420]"; }
 behind() { page form "$1" > "$WORK/screen.xml"; read_screen; TITLE=Sender; ( sleep() { :; }; clear_of_confirm 'Note to driver'; echo $? ); }
@@ -95,4 +121,21 @@ review "LOG 2000k" 0900000009; check_review; is "a wrong phone number is refused
 review "LOG 2000k"; check_review
 : > "$WORK/sent"; BOOK=no TAPPED=no; book; is "dry run" "$?|$TAPPED|$(grep -c 'input tap' "$WORK/sent")" "1|no|0"
 : > "$WORK/sent"; BOOK=yes TAPPED=no; book; is "no code after Book" "$?|$TAPPED|$WHY|$(grep -c 'input tap' "$WORK/sent")" "1|yes|$UNCLEAR|1"
+# How an order ended: the list and the order's own page must agree on it, under exactly this code.
+. ./follow.sh
+card() { node "$1" "g:id/tvHeaderSub" TextView "" "[10,$3][90,$(($3 + 20))]"; node "$2" "g:id/tvRecipientName" TextView "" "[10,$(($3 + 280))][90,$(($3 + 300))]"; }
+past() { node Past "g:id/tvTitle" TextView "" "[10,400][90,420]"; node "Chị Mẫu" "g:id/tvRecipientName" TextView "" "[10,440][90,460]"; card Completed "Chị Mẫu" 500; card Completed "Người khác" 900; card "$1" "Chị Mẫu" 1300; }
+order_page() { node "$1" "g:id/booking_code_value" TextView "" "[10,300][90,320]"; [ -z "$2" ] || node "$2" "" TextView "" "[10,400][90,420]"; node "$3" "g:id/tv_fare_price" TextView "" "[10,600][90,620]"; }
+ending() { # ending STATUS-IN-LIST TEXT-ON-PAGE PAID: the wanted order is the third card
+  list() { page past "$1" > "$WORK/screen.xml"; read_screen; }; what=$1 text=$2 paid=$3; : > "$WORK/taps"
+  ( adb() { shift 3; case "$*" in *KEYCODE_BACK*) page node "Activity History" "" TextView "" "[10,10][90,30]" > "$WORK/screen.xml" ;; *uiautomator*) cat "$WORK/screen.xml" ;; esac; }
+    open_past() { :; }; page_of_past() { list "$what"; }; down() { page node Nothing "" TextView "" "[10,10][90,90]" > "$WORK/screen.xml"; }
+    touch_at() { echo "$2" >> "$WORK/taps"; if [ "$2" = 790 ]; then page order_page IN-3-OTHER "" "9.000₫"; else page order_page IN-3-MINE "$text" "$paid"; fi > "$WORK/screen.xml"; }
+    find_ending "${4:-IN-3-MINE}" "Chi Mau"; echo "$?|$ENDING|$PAID|$(tr '\n' ' ' < "$WORK/taps")" ); }
+is "delivered" "$(ending Completed "" "25.000₫")" "0|delivered|25000|790 1590 "
+is "cancelled, no fee" "$(ending Cancelled "Booking cancelled" "0₫")" "0|cancelled|0|790 1590 "
+is "list says done, page says cancelled" "$(ending Completed "Booking cancelled" "0₫" | cut -d'|' -f1,2)" "1|"
+is "list says cancelled, page does not" "$(ending Cancelled "" "25.000₫" | cut -d'|' -f1,2)" "1|"
+is "still on its way" "$(ending "Driver on the way" "" "25.000₫" | cut -d'|' -f1,2)" "1|"
+is "a code Grab does not list" "$(ending Completed "" "25.000₫" IN-3-NONE | cut -d'|' -f1,2)" "1|"
 [ $bad = 0 ] && echo "grab-phone lib: ok"; exit $bad

@@ -11,8 +11,26 @@ delivery_details() {
   [ "$(by_id primary_text | sed -n 1p)" = "$FROM" ] && [ "$(by_id primary_text | sed -n 2p)" = "$TO" ] ||
     { stop "Địa chỉ trên Grab không khớp với địa chỉ đã chọn."; return 1; }
   contacts_and_item || return 1
+  offer || return 1
   tap text 'Review Order'
   wait_for 15 text 'Book delivery' || { stop "Grab không mở trang xem lại đơn."; return 1; }
+}
+
+# The first discount Grab lists for this booking (user, 2026-12-29). Below the discounts sit gift
+# codes and the account holder's own GrabCoins: never those, nor an offer that costs coins. No
+# discount is no reason to stop, only not getting back to the form is.
+offer() {
+  local p i name
+  tap text 'Use Offers to get discounts' || return 0 # none offered, or one is on already
+  if wait_for 10 id promo_code_edittext; then
+    p=$(awk -F'\t' '$3 == "promo_code_edittext" { on = 1; next } $5 ~ /GrabGifts|GrabCoins|^Up to / { exit } on && $5 ~ /[0-9].* off( |$)/ { print $1, $2; exit }' "$WORK/s")
+    if [ -n "$p" ] && touch_at $p && wait_for 10 id btn_offer_details; then
+      name=$(by_id offer_details_title | tail -1)
+      [ "$(by_id text_points | tail -1)" = 0 ] && tap id btn_offer_details && wait_for 8 text Apply && tap text Apply && wait_for 8 text "$DETAILS" && log "offer: $name"
+    fi
+  fi
+  for i in 1 2 3; do on_page 3 text "$DETAILS" && return 0; on "input keyevent KEYCODE_BACK"; done
+  on_page 5 text "$DETAILS" || stop "Grab không quay lại đơn sau khi xem ưu đãi."
 }
 
 # field LABEL: the text box under that label, as "x y current text"; with $WORK/rows, as written
@@ -42,8 +60,8 @@ write_note() { # write_note TEXT, already copied when COPIED=yes
 # The name box is on screen but missing from the dump: it is always px 95 above "Contact number".
 # Tapping it opens a small pop-up with its own box; Grab may ask for the phone's contacts, always no.
 BOOK_BOX=express_phone_book_search_box
-fill_name() {
-  local y i quiet=0; y=$(find text 'Contact number' | cut -d' ' -f2); [ -n "$y" ] || return 1
+fill_name() { # fill_name NAME, already copied when COPIED=yes; without accents if that does not take
+  local y i quiet=0 plain_name; plain_name=$(clean "$1"); y=$(find text 'Contact number' | cut -d' ' -f2); [ -n "$y" ] || return 1
   touch_at $(px 360) $((y - $(px 95)))
   # Grab's question about the phone's contacts can come up a moment after the box does: answer
   # it with "Don't allow", and go on only when the box has been alone on two reads in a row.
@@ -53,9 +71,12 @@ fill_name() {
     elif has id $BOOK_BOX; then quiet=$((quiet + 1)); [ $quiet = 2 ] && break; fi
   done
   [ $quiet = 2 ] || { log 'name box did not settle'; return 1; }
-  retype "$(by_id $BOOK_BOX)" "$1"
-  [ "$(by_id $BOOK_BOX)" = "$1" ] || retype "$(by_id $BOOK_BOX)" "$1"
-  [ "$(by_id $BOOK_BOX)" = "$1" ] || { log 'name was not typed right'; return 1; }
+  i=$(by_id $BOOK_BOX); [ "$COPIED" = yes ] && { paste_over ${#i}; read_screen; }
+  if [ "$COPIED" != yes ] || [ "$(by_id $BOOK_BOX "$WORK/rows")" != "$1" ]; then
+    log 'name not pasted, typing it without accents'
+    for i in 1 2; do [ "$(by_id $BOOK_BOX)" = "$plain_name" ] || retype "$(by_id $BOOK_BOX)" "$plain_name"; done
+    [ "$(by_id $BOOK_BOX)" = "$plain_name" ] || { log 'name was not typed right'; return 1; }
+  fi
   # Only the keyboard's own "Done" keeps the name: Back drops it, Enter and a tap outside do nothing.
   touch_at $DONE; read_screen; gone 5 id $BOOK_BOX
 }
@@ -80,10 +101,14 @@ person() { # person 1|2 NAME PHONE NOTE
   [ "$n" = 2 ] && TITLE='Recipient 1' side='người nhận'
   p=$(nth secondary_text "$n" | cut -d' ' -f1,2); [ -n "$p" ] || p=$(find id proceed_text)
   has text "$TITLE" || { [ -n "$p" ] && touch_at $p && wait_for 10 text "$TITLE"; } || { stop "Grab không mở thông tin $side."; return 1; }
-  # Copied before any box is touched: Grab comes back with the keyboard open on the last box used,
-  # and that keyboard would cover the note's box (2026-12-29: the note landed in the phone number).
+  # Only a name that reads the same without its accents is pasted: the later checks compare plain letters.
+  COPIED=no; [ "$(printf %s "$2" | plain)" = "$name" ] && copy "$2" && COPIED=yes
+  fill_name "$2" || { stop "Không điền được thông tin $side."; return 1; }
+  # Grab comes back from a copy with the keyboard open on the last box used, and that keyboard covers
+  # the note's box (2026-12-29: the note landed in the phone number). So: copy, close it, go on.
   COPIED=no; copy "$note" && COPIED=yes
-  fill_name "$name" && fill 'Contact number' "$phone" || { stop "Không điền được thông tin $side."; return 1; }
+  hide_keyboard
+  fill 'Contact number' "$phone" || { stop "Không điền được thông tin $side."; return 1; }
   hide_keyboard
   clear_of_confirm 'Note to driver' && write_note "$note" || { stop "Không ghi được chỉ dẫn cho tài xế ($side)."; return 1; }
   hide_keyboard; tap text Confirm

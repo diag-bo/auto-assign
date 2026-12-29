@@ -1,11 +1,13 @@
 /**
  * Điều chỉnh job → "Gửi qua Grab" (lib/grab-request.ts, components/grab-requests-panel.tsx). Dashboard-only:
  * behind the admin gate (src/proxy.ts matches /api/admin/:path*). Reads and writes
- * grab_requests only: never Grab. Cartrack is only read, for ?job.
+ * grab_requests only: never Grab. Cartrack is only read, for ?job. What Grab's own
+ * "delivered" or "cancelled" does to the Cartrack job is lib/grab-settle.ts.
  * While the office phone's helper is on, a new "waiting" request is a real, paid order
  * within a minute (grab_phone_claim in 20261228140000_grab_phone.sql).
  *
- *   GET    → every open request, oldest first, and the phone's state.
+ *   GET    → every open request, oldest first, and the phone's state. Also, for 12 hours, one
+ *            Grab ended whose Cartrack job is not settled or needs a person (job_todo).
  *          ?month=YYYY-MM → that month's requests in any status, newest first.
  *          ?job=ID → { prefill }: a new request filled in from that Cartrack job.
  *   POST   { pickup_*, dropoff_*, note, job_id? } → a new "waiting" request.
@@ -25,7 +27,7 @@ export const preferredRegion = "sin1";
 const err = (error: string, status: number) => NextResponse.json({ error }, { status });
 function dbError(e: unknown, doing: string) {
   const s = String(e);
-  if (/42P01|42703|PGRST20[45]/.test(s)) return err("Supabase thiếu bảng hoặc cột của Gửi qua Grab — cần chạy migration 20261228120000 và 20261228140000", 503);
+  if (/42P01|42703|PGRST20[45]/.test(s)) return err("Supabase thiếu bảng hoặc cột của Gửi qua Grab — cần chạy migration 20261228120000, 20261228140000 và 20261229180000", 503);
   if (/grab_requests_one_per_job/.test(s)) return err("Job này đã có một yêu cầu Grab đang chờ hoặc đã đặt.", 409);
   if (/grab_requests_order_code/.test(s)) return err("Mã đơn Grab này đã ghi ở một yêu cầu khác — kiểm tra lại mã.", 409);
   return err(`${doing}: ${s.slice(0, 160)}`, 502);
@@ -73,7 +75,8 @@ export async function GET(req: NextRequest) {
   const month = req.nextUrl.searchParams.get("month");
   if (month != null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return err("month phải có dạng YYYY-MM", 400);
   try {
-    let query = `select=*&status=in.(${GRAB_OPEN.join(",")})`, order = "id.asc";
+    const recent = new Date(Date.now() - 12 * 60 * 60_000).toISOString();
+    let query = `select=*&or=(status.in.(${GRAB_OPEN.join(",")}),and(job_todo.not.is.null,updated_at.gt.${recent}))`, order = "id.asc";
     if (month) {
       const [y, m] = month.split("-").map(Number);
       const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
@@ -130,7 +133,7 @@ export async function PATCH(req: NextRequest) {
     const changed = values.status === "waiting" ? await phoneChanged(body) : null;
     if (changed) return changed;
     const [request] = await sbPatch<GrabRequest>("grab_requests", `id=eq.${id}&status=eq.${from}`, {
-      ...values, updated_by: who, updated_at: now,
+      ...values, updated_by: who, updated_at: now, job_todo: null, job_note: null, // a person has decided
       ...(from === "waiting" && values.status === "booked" ? { booked_at: now } : {}),
       ...(values.status === "waiting" ? { queued_at: now, claimed_at: null } : {}),
     });
