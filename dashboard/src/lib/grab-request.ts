@@ -71,9 +71,14 @@ export interface GrabRequest extends GrabPlaces, GrabExtras {
   /** 1 = the first order for this delivery; a rebooking counts up and names the one before. */
   attempt: number;
   rebook_of: number | null;
+  /** Booked in another Grab account: only Grab's receipt by mail can say it was delivered. */
+  other_phone: boolean;
   updated_by: string | null;
   updated_at: string;
 }
+
+/** A Grab receipt from the mail script (scripts/grab-mail) whose order nobody wrote down. */
+export interface GrabReceipt { order_code: string; fare_vnd: number; sent_at: string; pickup_address: string | null; dropoff_address: string | null }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 const no = (error: string) => ({ ok: false as const, error });
@@ -136,6 +141,25 @@ export function parseNewRequest(b: unknown): Parsed<GrabPlaces & GrabExtras & { 
   } };
 }
 
+/** The order somebody placed in the Grab app. */
+function parseOrder(o: Record<string, unknown>) {
+  const order_code = text(o.order_code, 80).replace(/\s+/g, "");
+  const fare_vnd = parseVnd(String(o.fare ?? ""));
+  if (!order_code) return no("Nhập mã đơn Grab.");
+  if (fare_vnd == null) return no("Nhập giá cước, ví dụ 17.000.");
+  return { ok: true as const, value: { order_code, fare_vnd, driver_name: text(o.driver_name, 80) || null, plate: text(o.plate, 20).toUpperCase() || null } };
+}
+
+/** A new request for an order that is already placed: written down as booked, so no phone buys it. */
+export function parseBooked(b: unknown): Parsed<{ status: "booked"; other_phone: boolean; order_code: string; fare_vnd: number; driver_name: string | null; plate: string | null } | null> {
+  const o = obj(b);
+  if (o.booked == null) return { ok: true, value: null };
+  const order = parseOrder(obj(o.booked));
+  if (!order.ok) return order;
+  if (!/^IN-\d+-[A-Z0-9]{8,}$/i.test(order.value.order_code)) return no("Mã đơn Grab phải có dạng IN-3-… (xem trong app Grab hoặc hóa đơn).");
+  return { ok: true, value: { status: "booked", other_phone: obj(o.booked).other_phone !== false, ...order.value } };
+}
+
 export interface GrabChange { id: number; from: GrabStatus; values: Partial<GrabRequest> & { status: GrabStatus } }
 
 /** { id, from, to, … } → the columns to write. `from` is the status the admin was looking
@@ -150,11 +174,8 @@ export function parseChange(b: unknown): Parsed<GrabChange> {
   const done = (values: GrabChange["values"]): Parsed<GrabChange> => ({ ok: true, value: { id, from, values } });
 
   if (to === "booked" && from !== "done") {
-    const order_code = text(o.order_code, 80).replace(/\s+/g, "");
-    const fare_vnd = parseVnd(String(o.fare ?? ""));
-    if (!order_code) return no("Nhập mã đơn Grab.");
-    if (fare_vnd == null) return no("Nhập giá cước, ví dụ 17.000.");
-    return done({ status: to, order_code, fare_vnd, driver_name: text(o.driver_name, 80) || null, plate: text(o.plate, 20).toUpperCase() || null, status_note: null });
+    const order = parseOrder(o);
+    return order.ok ? done({ status: to, ...order.value, status_note: null }) : order;
   }
   if (to === "failed" || to === "cancelled") {
     const status_note = text(o.status_note, 300);

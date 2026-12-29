@@ -1,7 +1,7 @@
 // npx tsx scripts/grab-request.test.mts — "Gửi qua Grab": what a request must hold, which
 // status may follow which, and what each one costs the company.
 import assert from "node:assert/strict";
-import { canMove, costOf, GRAB_STATUSES, isUnclear, parseChange, parseNewRequest, parsePhone, parsePoint, phoneOnline, placeFromStop, UNCLEAR_NOTE } from "../src/lib/grab-request";
+import { canMove, costOf, GRAB_STATUSES, isUnclear, parseBooked, parseChange, parseNewRequest, parsePhone, parsePoint, phoneOnline, placeFromStop, UNCLEAR_NOTE } from "../src/lib/grab-request";
 import { d001OnDuty } from "../src/lib/d001-receivers";
 
 for (const ok of ["0900000001", "0900 000 001", "+84 900.000.001", "84900000001"]) assert.equal(parsePhone(ok), "0900000001", ok);
@@ -24,6 +24,14 @@ assert.ok(booked.ok);
 assert.deepEqual(booked.value.values, { status: "booked", order_code: "IN-3-ABC", fare_vnd: 17000, driver_name: null, plate: "59A1-234.56", status_note: null });
 assert.equal(parseChange({ ...book, order_code: "" }).ok, false, "a booked trip names its order");
 assert.equal(parseChange({ ...book, fare: "17k" }).ok, false, "a booked trip has a fare");
+// Already placed by hand: saved as booked, never as "waiting", which the office phone would buy.
+const placed = parseBooked({ ...good, booked: { order_code: " in-3-MAUMAU12 ", fare: "49.000", other_phone: true } });
+assert.ok(placed.ok);
+assert.deepEqual(placed.value, { status: "booked", other_phone: true, order_code: "in-3-MAUMAU12", fare_vnd: 49000, driver_name: null, plate: null });
+assert.deepEqual(parseBooked(good), { ok: true, value: null }, "an ordinary request");
+for (const booked of [{}, { order_code: "IN-3-MAUMAU12" }, { fare: "49.000" }, { order_code: "12345678", fare: "49.000" }, true]) assert.equal(parseBooked({ ...good, booked }).ok, false, JSON.stringify(booked));
+const office = parseBooked({ booked: { order_code: "IN-3-MAUMAU12", fare: "49.000", other_phone: false } });
+assert.ok(office.ok && office.value?.other_phone === false);
 // Undoing a wrong "Đã giao" must not touch the order or the fare.
 const undo = parseChange({ id: 1, from: "done", to: "booked" });
 assert.ok(undo.ok);

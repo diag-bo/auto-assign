@@ -11,7 +11,7 @@ import { ArrowRight, Bike, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, C
 import { toast } from "sonner";
 import { D001_RECEIVERS, d001OnDuty } from "@/lib/d001-receivers";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
-import { costOf, GRAB_OPEN, GRAB_STATUS_LABEL, isUnclear, PHONE_QUEUE_MIN, phoneOnline, type GrabExtras, type GrabPhone, type GrabPlaces, type GrabPrefill, type GrabRequest, type GrabStatus, type JobPlace } from "@/lib/grab-request";
+import { costOf, GRAB_OPEN, GRAB_STATUS_LABEL, isUnclear, PHONE_QUEUE_MIN, phoneOnline, type GrabExtras, type GrabPhone, type GrabPlaces, type GrabPrefill, type GrabReceipt, type GrabRequest, type GrabStatus, type JobPlace } from "@/lib/grab-request";
 import { formatVnd } from "@/lib/ride-hail";
 import { vnDate } from "@/lib/time";
 
@@ -69,7 +69,7 @@ function jobPlace(p: JobPlace): Place {
   return psc ? { ...psc, contact: psc.contact || p.contact, phone: psc.phone || p.phone, lat: p.lat, lng: p.lng } : { pick: OTHER, ...own };
 }
 /** What a new request starts from: a job, an old request, or nothing. */
-interface Start { pickup: Place; dropoff: Place; note: string; jobId: number | null }
+interface Start { pickup: Place; dropoff: Place; note: string; jobId: number | null; receipt?: GrabReceipt }
 const fromRequest = (r: GrabPlaces & GrabExtras, side: "pickup" | "dropoff"): Place => {
   const name = r[`${side}_name`];
   return { pick: DIAG_LOCATIONS.some((l) => l.name === name) ? name : OTHER, name, address: r[`${side}_address`], contact: r[`${side}_contact`], phone: r[`${side}_phone`], lat: r[`${side}_lat`], lng: r[`${side}_lng`] };
@@ -120,19 +120,23 @@ function NewRequest({ start, phoneOn, onSaved, onClose }: { start: Start | null;
   const [pickup, setPickup] = useState<Place>(() => start?.pickup ?? EMPTY);
   const [dropoff, setDropoff] = useState<Place>(() => start?.dropoff ?? pscPlace("D001"));
   const [note, setNote] = useState(start?.note ?? "");
+  const [placed, setPlaced] = useState(!!start?.receipt); // somebody already booked it in the Grab app
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const buys = phoneOn && !placed;
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const order = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     setBusy(true); setError("");
     try {
       await send("POST", {
         pickup_name: pickup.name, pickup_address: pickup.address, pickup_contact: pickup.contact, pickup_phone: pickup.phone,
         dropoff_name: dropoff.name, dropoff_address: dropoff.address, dropoff_contact: dropoff.contact, dropoff_phone: dropoff.phone, note,
         phone_on: phoneOn, job_id: start?.jobId ?? null, pickup_lat: pickup.lat, pickup_lng: pickup.lng, dropoff_lat: dropoff.lat, dropoff_lng: dropoff.lng,
+        ...(placed ? { booked: { order_code: order.order_code, fare: order.fare, driver_name: order.driver_name, plate: order.plate, other_phone: order.placed_on !== "office" } } : {}),
       });
-      toast.success(phoneOn ? "Đã gửi cho điện thoại đặt Grab" : "Đã thêm vào danh sách chờ đặt");
+      toast.success(placed ? "Đã ghi đơn Grab, không đặt thêm" : phoneOn ? "Đã gửi cho điện thoại đặt Grab" : "Đã thêm vào danh sách chờ đặt");
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -147,13 +151,56 @@ function NewRequest({ start, phoneOn, onSaved, onClose }: { start: Start | null;
         <PlaceFields legend="Nơi giao" value={dropoff} onChange={setDropoff} />
       </div>
       <Field label="Ghi chú cho tài xế (không bắt buộc)"><input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={field} /></Field>
+      <label className="flex items-center gap-2 self-start text-sm font-medium text-slate-900"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} className="size-4" /> Đã tự đặt trên app Grab rồi</label>
+      {placed && (
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 @2xl:grid-cols-5">
+          <Field label="Mã đơn Grab"><input name="order_code" required maxLength={80} defaultValue={start?.receipt?.order_code} placeholder="IN-3-…" className={field} /></Field>
+          <Field label="Giá cước (đ)"><input name="fare" required inputMode="numeric" defaultValue={start?.receipt?.fare_vnd.toLocaleString("vi-VN")} placeholder="17.000" className={field} /></Field>
+          <Field label="Đặt trên máy nào"><select name="placed_on" className={field}><option value="other">Điện thoại khác</option><option value="office">Điện thoại văn phòng</option></select></Field>
+          <Field label="Tài xế (nếu có)"><input name="driver_name" maxLength={80} className={field} /></Field>
+          <Field label="Biển số (nếu có)"><input name="plate" maxLength={20} className={field} /></Field>
+        </div>
+      )}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : phoneOn ? <Smartphone aria-hidden className="size-4" /> : <Plus aria-hidden className="size-4" />} {phoneOn ? "Đặt Grab ngay" : "Lưu yêu cầu"}</button>
+        <button type="submit" disabled={busy} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : placed ? <CheckCircle2 aria-hidden className="size-4" /> : phoneOn ? <Smartphone aria-hidden className="size-4" /> : <Plus aria-hidden className="size-4" />} {placed ? "Ghi đơn đã đặt" : phoneOn ? "Đặt Grab ngay" : "Lưu yêu cầu"}</button>
         <button type="button" onClick={onClose} disabled={busy} className={btn}>Đóng</button>
-        <span className="text-xs text-slate-600">{phoneOn ? "Điện thoại sẽ đặt đơn này và công ty trả tiền thật." : "Chỉ lưu vào danh sách. Đơn vẫn phải đặt trong app Grab."}</span>
+        <span className="text-xs text-slate-600">{placed ? "Chỉ ghi lại. Điện thoại không đặt thêm đơn nào." : buys ? "Điện thoại sẽ đặt đơn này và công ty trả tiền thật." : "Chỉ lưu vào danh sách. Đơn vẫn phải đặt trong app Grab."}</span>
       </div>
     </form>
+  );
+}
+
+// ── A receipt nobody wrote down ───────────────────────────────────────────────
+
+async function jobPrefill(jobId: number | string): Promise<GrabPrefill> {
+  const res = await fetch(`/api/admin/grab?job=${jobId}`, { cache: "no-store" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data.prefill;
+}
+
+function ReceiptCard({ x, onStart, onGone }: { x: GrabReceipt; onStart: (s: Start) => void; onGone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const act = async (work: () => Promise<void>) => {
+    setBusy(true);
+    try { await work(); } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  const attach = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const job = String(new FormData(e.currentTarget).get("job") ?? "").trim();
+    void act(async () => onStart({ ...jobStart(await jobPrefill(job)), receipt: x }));
+  };
+  return (
+    <li className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-white p-3 text-sm">
+      <p className="break-all"><span className="font-semibold tabular-nums">{formatVnd(x.fare_vnd)}</span> · {x.order_code} · <span className="tabular-nums">{when(x.sent_at)}</span></p>
+      <p className="break-words text-xs text-slate-700">{x.pickup_address || "?"} → {x.dropoff_address || "?"}</p>
+      <form onSubmit={attach} className="mt-auto flex flex-wrap items-end gap-2">
+        <Field label="Job ID trên Cartrack"><input name="job" required inputMode="numeric" pattern="[1-9][0-9]{0,14}" title="Chỉ nhập số" className={`${field} max-w-36`} /></Field>
+        <button type="submit" disabled={busy} className={primary}>Gắn với job</button>
+        <button type="button" disabled={busy} onClick={() => void act(async () => { await send("PATCH", { receipt: x.order_code, ignored: true }); onGone(); })} className={btn}>Bỏ qua</button>
+      </form>
+    </li>
   );
 }
 
@@ -236,6 +283,7 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${style.badge}`}><style.icon aria-hidden className="size-3.5" /> {GRAB_STATUS_LABEL[r.status]}</span>
         <span className="tabular-nums">#{r.id} · {when(r.created_at)}</span>
         <span>{r.created_by}</span>
+        {r.other_phone && <span>Đặt trên máy khác</span>}
         {r.rebook_of && <span>Đặt lại lần {r.attempt - 1}, từ #{r.rebook_of}</span>}
         {r.job_id && <a href={`https://fleetweb-vn.cartrack.com/delivery/map?job=${r.job_id}`} target="_blank" rel="noreferrer" className="font-medium text-blue-800 underline-offset-2 hover:underline">Job {r.job_id}</a>}
         <button type="button" onClick={copyText} title="Sao chép địa chỉ và số điện thoại" className="ml-auto grid size-8 place-items-center rounded-md text-slate-600 hover:bg-slate-100"><Copy aria-hidden className="size-4" /><span className="sr-only">Sao chép địa chỉ</span></button>
@@ -257,6 +305,7 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         ? <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{r.job_note}</span></p>
         : <p className="break-words text-xs text-slate-800">{r.job_note}</p>)}
       {!r.job_note && (r.job_todo === "complete" || r.job_todo === "rebook") && <p className="text-xs text-slate-800">{r.job_todo === "complete" ? "Đang chờ hoàn thành job trên Cartrack…" : "Đang chờ kiểm tra job để đặt lại…"}</p>}
+      {r.other_phone && r.status === "booked" && <p className="text-xs text-slate-800">Chờ hóa đơn Grab gửi qua email. Nếu Grab hủy đơn này, bấm Hủy: không tự đặt lại.</p>}
       {r.updated_by && <p className="text-xs text-slate-600">Cập nhật: {r.updated_by} · {when(r.updated_at)}</p>}
 
       {editing ? <StatusForm r={r} to={editing} busy={busy} onSubmit={(b) => void move(editing, b)} onClose={() => setEditing(null)} /> : (
@@ -339,6 +388,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
   const loading = answered !== wanted;
   const [form, setForm] = useState<{ start: Start | null; key: number } | null>(null);
   const [phone, setPhone] = useState<GrabPhone | null>(null);
+  const [receipts, setReceipts] = useState<GrabReceipt[]>([]);
   const phoneOn = !!phone?.enabled;
   const [jobError, setJobError] = useState("");
   const [jobLoading, setJobLoading] = useState(fromJob != null);
@@ -346,12 +396,8 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
   useEffect(() => {
     if (fromJob == null) return;
     let current = true;
-    fetch(`/api/admin/grab?job=${fromJob}`, { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-        if (current) setForm((f) => ({ start: jobStart(data.prefill), key: (f?.key ?? 0) + 1 }));
-      })
+    jobPrefill(fromJob)
+      .then((prefill) => { if (current) setForm((f) => ({ start: jobStart(prefill), key: (f?.key ?? 0) + 1 })); })
       .catch((e) => { if (current) setJobError(`Job ${fromJob}: ${e instanceof Error ? e.message : String(e)}`); })
       .finally(() => { if (current) setJobLoading(false); });
     return () => { current = false; };
@@ -363,7 +409,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-        if (current) { setRows(data.requests); setPhone(data.phone ?? null); setError(""); }
+        if (current) { setRows(data.requests); setPhone(data.phone ?? null); setReceipts(data.receipts ?? []); setError(""); }
       })
       .catch((e) => { if (current) setError(e instanceof Error ? e.message : String(e)); })
       .finally(() => { if (current) setAnswered(wanted); });
@@ -417,6 +463,14 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
       {jobError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800">{jobError}</p>}
       {form && <NewRequest key={form.key} start={form.start} phoneOn={phoneOn} onClose={() => setForm(null)} onSaved={() => { setForm(null); if (month) show(null); else refresh(); }} />}
 
+      {!month && receipts.length > 0 && (
+        <section aria-label="Hóa đơn Grab chưa gắn với job" className="flex flex-col gap-2">
+          <p className="text-sm text-slate-800"><span className="font-semibold">{receipts.length} hóa đơn Grab chưa gắn với job.</span> Grab báo đã giao, nhưng chưa ai ghi đơn này vào danh sách.</p>
+          <ul className="grid auto-rows-min grid-cols-1 gap-3 @2xl:grid-cols-2 @6xl:grid-cols-3">
+            {receipts.map((x) => <ReceiptCard key={x.order_code} x={x} onStart={openForm} onGone={() => setReceipts((all) => all.filter((y) => y.order_code !== x.order_code))} />)}
+          </ul>
+        </section>
+      )}
       {rows && rows.length > 0 && (
         <p className="text-sm text-slate-700 tabular-nums">
           {month
