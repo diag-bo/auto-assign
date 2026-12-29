@@ -13,7 +13,7 @@ import { createHmac } from "node:crypto";
 import { ACCOUNTS, api, inspect } from "./vercel-accounts.mjs";
 
 // GitHub secrets that belong to the workflows, not the app.
-const NOT_APP = (k) => /^(VERCEL_TOKEN_|SHEET_WEBAPP_)/.test(k) || k === "GOONG_API_KEY_2" || k === "github_token";
+const NOT_APP = (k) => /^(VERCEL_TOKEN_|VERCEL_HOOK_|SHEET_WEBAPP_)/.test(k) || k === "GOONG_API_KEY_2" || k === "github_token";
 // Account settings that are not the app's: Vercel's own, and retired per-account switches.
 const NOT_SYNCED = (k) => k.startsWith("VERCEL_") || k === "STANDBY" || k === "DEPLOY_ID";
 const DRY = process.env.DRY_RUN === "true";

@@ -32,6 +32,9 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   off a paused account at once. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.
   Run it by hand with `to` = A/B/C/D for an emergency move. Tokens: GitHub secrets
   `VERCEL_TOKEN_A/B/C/D`. Off until the repo variable `VERCEL_ROTATE` is `on`.
+- **`.github/workflows/vercel-build-b.yml`** asks account B to build after every push to
+  `master`, through a deploy hook (secret `VERCEL_HOOK_B`): B is linked to the repo but
+  never built a push by itself (2026-12-21 to 12-29). A red run means B is on old code.
 - **The engine follows the domain.** A cron ping that arrives on diag-logistics runs
   the engine; each account also gets a backup ping on its OWN address, which idles
   while the domain is being pinged and takes over when it is not (`primaryAlive`).
@@ -43,7 +46,7 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   overwrites it, and until then that account differs. Why: on 2026-11-09 D, rotated in
   that morning, carried a valid but wrong Labcenter receptionist login (the
   delivery-admin account) and every AO lookup 403'd. Workflow-only secrets
-  (`VERCEL_TOKEN_*`, `SHEET_WEBAPP_*`, `GOONG_API_KEY_2`) are excluded by name in the
+  (`VERCEL_TOKEN_*`, `VERCEL_HOOK_*`, `SHEET_WEBAPP_*`, `GOONG_API_KEY_2`) are excluded by name in the
   script. GitHub holds EVERY app setting; one it doesn't hold yet is left as each
   account has it, listed, and turns the dry run red. Every run also asks each serving account
   what it is RUNNING (`/api/env-fingerprint`: HMAC fingerprints keyed with

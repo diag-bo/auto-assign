@@ -1,0 +1,28 @@
+# Tells Vercel account B to build after every push to master. B is linked to this repo
+# but pushes never start a build there (none of 48 between 2026-12-21 and 12-29, while
+# A, C and D built them all), so it would take its turn on old code.
+#
+# SECRET: VERCEL_HOOK_B, the deploy hook "master-push" for branch master (B's project →
+# Settings → Git → Deploy Hooks). Anyone holding the link can start builds.
+# Delete this file if B starts building pushes by itself, or it builds each one twice.
+name: Build account B
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build-b:
+    if: github.repository == 'diag-bo/auto-assign' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          HOOK: ${{ secrets.VERCEL_HOOK_B }}
+        run: |
+          [ -n "$HOOK" ] || { echo "::error::secret VERCEL_HOOK_B is missing"; exit 1; }
+          curl -fsS -o /dev/null --max-time 30 --retry 2 -X POST "$HOOK"
+          echo "B asked to build master"
