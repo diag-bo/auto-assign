@@ -207,10 +207,12 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const style = STATUS_STYLE[r.status];
-  const move = async (to: GrabStatus, body: Record<string, string | boolean> = {}) => {
+  const look = r.job_todo === "look"; // stays on the list until a person says it is dealt with
+  const move = (to: GrabStatus, body: Record<string, string | boolean> = {}) => save({ ...body, from: r.status, to });
+  const save = async (body: Record<string, string | boolean>) => {
     setBusy(true);
     try {
-      onChanged(await send("PATCH", { ...body, id: r.id, from: r.status, to }));
+      onChanged(await send("PATCH", { ...body, id: r.id }));
       setEditing(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -229,7 +231,7 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
     try { await navigator.clipboard.writeText(lines.join("\n")); toast.success("Đã sao chép"); } catch { toast.error("Không sao chép được"); }
   };
   return (
-    <li className={`flex flex-col gap-2 rounded-lg border bg-white p-3 text-sm ${style.card}`}>
+    <li className={`flex flex-col gap-2 rounded-lg border bg-white p-3 text-sm ${look ? "border-red-400" : style.card}`}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
         <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${style.badge}`}><style.icon aria-hidden className="size-3.5" /> {GRAB_STATUS_LABEL[r.status]}</span>
         <span className="tabular-nums">#{r.id} · {when(r.created_at)}</span>
@@ -251,12 +253,15 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         </p>
       )}
       {r.status_note && <p className="break-words text-xs text-slate-800">Lý do: {r.status_note}{r.cancel_fee_vnd ? ` · Phí hủy ${formatVnd(r.cancel_fee_vnd)}` : ""}</p>}
-      {r.job_note && <p className={`break-words text-xs ${r.job_todo === "look" ? "font-semibold text-red-800" : "text-slate-800"}`}>{r.job_note}</p>}
+      {r.job_note && (look
+        ? <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{r.job_note}</span></p>
+        : <p className="break-words text-xs text-slate-800">{r.job_note}</p>)}
       {!r.job_note && (r.job_todo === "complete" || r.job_todo === "rebook") && <p className="text-xs text-slate-800">{r.job_todo === "complete" ? "Đang chờ hoàn thành job trên Cartrack…" : "Đang chờ kiểm tra job để đặt lại…"}</p>}
       {r.updated_by && <p className="text-xs text-slate-600">Cập nhật: {r.updated_by} · {when(r.updated_at)}</p>}
 
       {editing ? <StatusForm r={r} to={editing} busy={busy} onSubmit={(b) => void move(editing, b)} onClose={() => setEditing(null)} /> : (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
+          {look && <button type="button" disabled={busy} onClick={() => void save({ handled: true })} className={primary}><CheckCircle2 aria-hidden className="size-4" /> Đã xử lý</button>}
           {r.status === "waiting" && <>
             <button type="button" onClick={() => setEditing("booked")} className={primary}><Bike aria-hidden className="size-4" /> Nhập đơn đã đặt</button>
             <button type="button" onClick={() => setEditing("failed")} className={btn}>Không đặt được</button>
@@ -365,6 +370,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
     return () => { current = false; };
   }, [month, wanted]);
 
+  const looks = (rows ?? []).filter((r) => r.job_todo === "look").length;
   const show = (m: string | null) => { if (m === month) return; setRows(null); setMonth(m); };
   const refresh = useCallback(() => setReload((n) => n + 1), []);
   const openForm = (start: Start | null) => setForm((f) => ({ start, key: (f?.key ?? 0) + 1 }));
@@ -377,7 +383,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
     const t = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 15_000);
     return () => clearInterval(t);
   }, [working, refresh]);
-  const changed = (r: GrabRequest) => setRows((prev) => (prev ?? []).map((x) => (x.id === r.id ? r : x)).filter((x) => month || GRAB_OPEN.includes(x.status)));
+  const changed = (r: GrabRequest) => setRows((prev) => (prev ?? []).map((x) => (x.id === r.id ? r : x)).filter((x) => month || x.job_todo || GRAB_OPEN.includes(x.status)));
 
   const count = (s: GrabStatus) => (rows ?? []).filter((r) => r.status === s).length;
   const cost = (rows ?? []).reduce((sum, r) => sum + costOf(r), 0);
@@ -415,7 +421,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
         <p className="text-sm text-slate-700 tabular-nums">
           {month
             ? <><span className="font-semibold text-slate-900">{formatVnd(cost)}</span> · {count("booked") + count("done")} chuyến{count("cancelled") > 0 && ` · ${count("cancelled")} đã hủy`}</>
-            : <>{count("waiting")} chờ đặt{count("placing") > 0 && ` · ${count("placing")} đang đặt`} · {count("booked")} đang giao{count("failed") > 0 && ` · ${count("failed")} không đặt được`}</>}
+            : <>{count("waiting")} chờ đặt{count("placing") > 0 && ` · ${count("placing")} đang đặt`} · {count("booked")} đang giao{count("failed") > 0 && ` · ${count("failed")} không đặt được`}{looks > 0 && <span className="font-semibold text-red-800"> · {looks} cần kiểm tra</span>}</>}
         </p>
       )}
       {error && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800">{error}</p>}

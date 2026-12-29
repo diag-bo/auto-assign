@@ -2,7 +2,8 @@
  * What happens on Cartrack once the office phone has read in Grab how an order ended
  * (grab_phone_report, 20261229180000_grab_phone_follow.sql). The user's rule, 2026-12-29:
  *   delivered → the job is completed, the same handoff as "Gửi xe công nghệ";
- *   cancelled → if the job still needs doing, Grab is booked again.
+ *   cancelled → if the job still needs doing, Grab is booked again. A job somebody completed
+ *   when the courier took the samples is not booked again, but a person must look for them.
  * Rides the engine's cron ping (never a schedule of its own): one small Supabase read,
  * and Cartrack only when there is something to settle.
  *
@@ -39,6 +40,7 @@ export async function settleOne(r: GrabRequest, deps: SettleDeps, now = new Date
   const job = await deps.check(jobId, "prod");
   if (!job.ok) {
     if (job.status >= 500) return { note: `Chưa đọc được job trên Cartrack, sẽ thử lại (${job.error}).` };
+    if (r.job_todo === "rebook" && job.done) return { todo: "look", note: "Grab đã hủy nhưng job đã hoàn thành: cần kiểm tra mẫu." };
     if (r.job_todo === "rebook") return { todo: null, note: `Không đặt lại: ${job.error}` };
     return job.done ? { todo: null, note: "Job đã hoàn thành trên Cartrack." } : { todo: "look", note: `Grab đã giao nhưng không hoàn thành được job: ${job.error}` };
   }

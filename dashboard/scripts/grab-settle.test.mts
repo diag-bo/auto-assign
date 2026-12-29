@@ -36,10 +36,14 @@ assert.equal(again.todo, null);
 const [, made] = again.did[0] as [string, Record<string, unknown>];
 assert.deepEqual([made.job_id, made.attempt, made.rebook_of, made.queued_at, made.pickup_phone, made.note], [111, 2, 7, "2026-12-29T09:00:00.000Z", "0900000001", "Hàng dễ vỡ"]);
 for (const k of ["id", "order_code", "fare_vnd", "driver_name", "status"]) assert.ok(!(k in made), `${k} belongs to the cancelled order`);
-for (const why of [refused(404, "Job not found"), refused(409, "Chuyến đã huỷ/thất bại"), refused(409, "Chuyến đã hoàn thành rồi", true), refused(409, "tài xế đã hoàn thành lấy mẫu")]) {
+for (const why of [refused(404, "Job not found"), refused(409, "Chuyến đã huỷ/thất bại"), refused(409, "tài xế đã hoàn thành lấy mẫu")]) {
   const no = await run(row({ job_todo: "rebook" }), why);
   assert.deepEqual([no.todo, no.did], [null, []], "no job left to do: nothing is bought");
 }
+// Completed by hand when the courier took the samples, then Grab cancelled (seen as a gap 2026-12-29).
+const stranded = await run(row({ job_todo: "rebook" }), refused(409, "Chuyến đã hoàn thành rồi", true));
+assert.deepEqual([stranded.todo, stranded.did], ["look", []], "a person looks for the samples, nothing is bought");
+assert.match(stranded.note, /cần kiểm tra mẫu/);
 for (const todo of ["rebook", "complete"] as const) {
   const later = await run(row({ job_todo: todo }), refused(502, "HTTP 503"));
   assert.deepEqual([later.todo, later.did], [undefined, []], "Cartrack silent: try again, buy nothing");

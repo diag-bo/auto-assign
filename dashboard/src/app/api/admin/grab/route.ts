@@ -6,13 +6,14 @@
  * While the office phone's helper is on, a new "waiting" request is a real, paid order
  * within a minute (grab_phone_claim in 20261228140000_grab_phone.sql).
  *
- *   GET    → every open request, oldest first, and the phone's state. Also, for 12 hours, one
- *            Grab ended whose Cartrack job is not settled or needs a person (job_todo).
+ *   GET    → every open request, oldest first, and the phone's state. Also one Grab ended
+ *            whose Cartrack job is not settled (for 12 hours) or needs a person (until handled).
  *          ?month=YYYY-MM → that month's requests in any status, newest first.
  *          ?job=ID → { prefill }: a new request filled in from that Cartrack job.
  *   POST   { pickup_*, dropoff_*, note, job_id? } → a new "waiting" request.
  *   PATCH  { id, from, to, … } → the next status. Lands only while the row is still in
  *          `from`; otherwise 409, someone else moved it first.
+ *          { id, handled: true } → a person has dealt with what the red note says.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { adminName } from "@/lib/admin-session";
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
   if (month != null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return err("month phải có dạng YYYY-MM", 400);
   try {
     const recent = new Date(Date.now() - 12 * 60 * 60_000).toISOString();
-    let query = `select=*&or=(status.in.(${GRAB_OPEN.join(",")}),and(job_todo.not.is.null,updated_at.gt.${recent}))`, order = "id.asc";
+    let query = `select=*&or=(status.in.(${GRAB_OPEN.join(",")}),job_todo.eq.look,and(job_todo.not.is.null,updated_at.gt.${recent}))`, order = "id.asc";
     if (month) {
       const [y, m] = month.split("-").map(Number);
       const next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7);
@@ -125,6 +126,15 @@ export async function PATCH(req: NextRequest) {
   const who = adminName(req);
   if (!who) return err("Chưa đăng nhập Dashboard điều phối", 401);
   const body = await req.json().catch(() => null);
+  if (body?.handled === true) {
+    if (!Number.isSafeInteger(body.id) || body.id <= 0) return err("Thiếu yêu cầu.", 400);
+    try {
+      const [request] = await sbPatch<GrabRequest>("grab_requests", `id=eq.${body.id}&job_todo=eq.look`, { job_todo: null, updated_by: who, updated_at: new Date().toISOString() });
+      return request ? NextResponse.json({ request }) : err("Yêu cầu này vừa được người khác xử lý — đã tải lại danh sách.", 409);
+    } catch (e) {
+      return dbError(e, "Không lưu được");
+    }
+  }
   const parsed = parseChange(body);
   if (!parsed.ok) return err(parsed.error, 400);
   const { id, from, values } = parsed.value;
