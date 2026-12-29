@@ -42,6 +42,15 @@ driver() { # who Grab sent; asked for a few minutes, the order stands without it
   done
 }
 
+# An order this program was in the middle of when it was stopped: nobody knows how far it got.
+unfinished() {
+  local id; id=$(cat "$WORK/ordering" 2>/dev/null); [ -n "$id" ] || return 0
+  declare -gA O=([id]=$id); log "order $id was interrupted"; report failed "" "" "" "" "$UNCLEAR" && rm -f "$WORK/ordering"
+}
+start_watch() { # on the phone itself, not in Termux, so it cannot be frozen with it
+  adb -s "127.0.0.1:$PORT" push "$HERE/watch.sh" /data/local/tmp/grab-watch.sh >/dev/null 2>&1 &&
+    on "setsid sh /data/local/tmp/grab-watch.sh $PORT </dev/null >/dev/null 2>&1 &" || log "no watcher"
+}
 leave() { if ringing; then log "a driver is calling"; else on "input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"; fi; rm -f "$WORK"/{x,rows,s,near,found,ys}; }
 
 adb connect "127.0.0.1:$PORT" >/dev/null 2>&1; on true || { echo "Không nối được với điện thoại ở port $PORT."; exit 1; }
@@ -55,9 +64,12 @@ fi
 if [ "$2" = look ]; then find_ending "$3" "$4"; echo "${ENDING:-not known} $PAID"; leave; exit; fi
 
 [ -n "$TOKEN" ] || { echo "Thiếu file cấu hình ~/.grab/config"; exit 1; }
+# "again": watch.sh has just closed Termux. A frozen piece that is already marked to die still holds the lock.
+[ "$2" = again ] && rm -f "$WORK/lock"
 exec 9>"$WORK/lock"; flock -n 9 || { echo "Đang chạy rồi."; exit 1; }
 command -v termux-wake-lock >/dev/null && termux-wake-lock
 echo "Đang chờ đơn. Để nguyên cửa sổ này."; log "started"
+start_watch; unfinished
 state=; now_is() { [ "$state" = "$1" ] || log "now: $1"; state=$1; } # written once per change
 while :; do
   sleep 20
@@ -73,8 +85,8 @@ while :; do
     leave; continue
   fi
   [ "${answer%%$'\n'*}" = state=order ] || continue
-  take "$answer"; BOOK=yes; log "order ${O[id]}"
-  if place_order; then log "order ${O[id]} booked"; report booked "$CODE" "$FARE"; driver
-  else report failed "" "" "" "" "$WHY"; fi
+  take "$answer"; BOOK=yes; log "order ${O[id]}"; echo "${O[id]}" > "$WORK/ordering"
+  if place_order; then log "order ${O[id]} booked"; report booked "$CODE" "$FARE" && rm -f "$WORK/ordering"; driver
+  else report failed "" "" "" "" "$WHY" && rm -f "$WORK/ordering"; fi
   leave
 done

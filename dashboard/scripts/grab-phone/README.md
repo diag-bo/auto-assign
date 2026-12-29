@@ -28,8 +28,10 @@ Then in Termux:
 
     bash ~/grab-phone/helper.sh 5555
 
+The helper starts `watch.sh` on the phone, outside Termux. If the phone's battery saver freezes a piece of Termux, which it can do in the middle of an order with both settings above on, the watcher closes Termux and starts the helper again within about a minute of the screen going off. It never orders again: the interrupted request says "Không rõ đã đặt hay chưa" and a person checks the app. Its record is `/data/local/tmp/grab-watch.log`.
+
 `~/.grab/config` (never in this repository) holds `URL`, `KEY` (publishable) and `TOKEN`, plus `DONE="x y"`: where the keyboard's "Done" key is on this phone's screen. `bash helper.sh PORT try FILE` walks through one order without tapping Book. `bash helper.sh PORT look CODE RECIPIENT` reads in Grab how one order ended.
 
 Before booking, the phone takes the first discount Grab lists for the order (`offer` in `forms.sh`), never gift codes or GrabCoins. After booking, it looks each order up in Grab's history every 5 minutes for 12 hours (`follow.sh`) and reports delivered or cancelled; what that does to the Cartrack job is `src/lib/grab-settle.ts`.
 
-Tests, no phone needed: `bash match.test.sh`, `bash lib.test.sh`.
+Tests, no phone needed: `bash match.test.sh`, `bash lib.test.sh`, `bash watch.test.sh`.
