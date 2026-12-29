@@ -117,7 +117,7 @@ assert.equal(await batchBackupOpen("D006", dead), false, "not a batch PSC");
 // The list. Every PSC on it must have a route the engine can book, and no hub may be on it.
 for (const c of BATCH_TRIP_PSCS) assert.equal(typeof routeFor(c.slice(1), PSC_ROUTES), "object", c);
 for (const hub of ["D004", "D007", "D009"]) assert.equal(isBatchTripPsc(`BRA - ${hub}`), false, `${hub}: many trips carry no batch of their own`);
-assert.equal(isBatchTripPsc("BRA - D048"), true);
+assert.deepEqual([...BATCH_TRIP_PSCS], ["D015", "D048"]);
 assert.equal(isBatchTripPsc("BRA - D015"), true);
 assert.equal(isBatchTripPsc("BRA - D006"), false);
 console.log("batch-trips: ok");

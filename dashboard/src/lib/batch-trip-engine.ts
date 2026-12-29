@@ -1,6 +1,6 @@
 /**
  * The engine books PSC trips from Labcenter batches, for the PSCs in BATCH_TRIP_PSCS
- * (D015 first, user 2026-12-16; five more 2026-12-29). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
+ * (D015, user 2026-12-16; D048, 2026-12-29). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
  * they make in Labcenter is the request.
  *
  * Each assign cycle, whatever the PSC's closing time (user, 2026-12-29): ONE Labcenter call (today's and yesterday's

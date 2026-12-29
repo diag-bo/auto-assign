@@ -26,10 +26,11 @@ import { vnMinutesSinceMidnight } from "./time";
 /** PSCs whose trips the ENGINE books from their Labcenter batches (lib/batch-trip-engine.ts).
  *  Their /qr page has no "Đề Nghị Giao Mẫu" button and /api/psc-assign refuses a page
  *  booking for them, except while the engine cannot book (lib/batch-backup.ts).
- *  Pilot: D015 (user, 2026-12-16). First group: D002, D010, D040, D041, D048 (user, 2026-12-29).
+ *  Pilot: D015 (user, 2026-12-16). D048 added 2026-12-29 (user); D002, D010, D040 and
+ *  D041 were on it for part of that day and taken off again (user: "just D015 and D048 for now").
  *  Do NOT add the hubs D004, D007, D009: 25–52% of their trips carry no batch of their own
  *  (measured 22–28/12), so the engine would never book those. */
-export const BATCH_TRIP_PSCS: ReadonlySet<string> = new Set(["D002", "D010", "D015", "D040", "D041", "D048"]);
+export const BATCH_TRIP_PSCS: ReadonlySet<string> = new Set(["D015", "D048"]);
 export const isBatchTripPsc = (pscPickup: string) => BATCH_TRIP_PSCS.has(`D${/D(\d{3})/.exec(pscPickup)?.[1] ?? ""}`);
 
 /** One assign cycle: the engine sees a new batch at the next cycle after it appears. */

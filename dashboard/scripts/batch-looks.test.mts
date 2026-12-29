@@ -107,9 +107,9 @@ r = await ping({ start: "16:40", jobs: [trip(false, route, "17:30:00+07")], tran
 assert.deepEqual([r.looks, r.books], [[0], 0]);
 
 // Two PSCs in one look → both booked under one lock; one that fails does not lose the other.
-r = await ping({ start: "15:00", jobs: [], alone: false, transferredAfterSec: 20, codes: [CODE, "B002261223090000"] });
-assert.deepEqual([r.booked.sort(), r.claims, r.releases], [["D002", "D015"], 1, 1]);
-r = await ping({ start: "15:30", jobs: [], alone: false, transferredAfterSec: 20, codes: [CODE, "B002261223090000"], failFor: "D002" });
+r = await ping({ start: "15:00", jobs: [], alone: false, transferredAfterSec: 20, codes: [CODE, "B048261223090000"] });
+assert.deepEqual([r.booked.sort(), r.claims, r.releases], [["D015", "D048"], 1, 1]);
+r = await ping({ start: "15:30", jobs: [], alone: false, transferredAfterSec: 20, codes: [CODE, "B048261223090000"], failFor: "D048" });
 assert.deepEqual([r.booked, r.releases], [["D015"], 1]);
 
 // No booking hours: long after closing (D015: 19:00) and before opening, a batch still gets its trip.
