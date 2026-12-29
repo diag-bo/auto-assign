@@ -39,7 +39,52 @@ d')" '"a b c d"'
 curl() { cat > "$WORK/body"; printf '"state=order\\nid=7\\npickup_name=A B"'; }
 is "answer decoded" "$(call grab_phone_claim '{}' | sed -n 2,3p | tr '\n' '|')" "id=7|pickup_name=A B|"
 # Booking: a dry run never taps Book, and a tapped Book that shows no code is "unclear", never a retry.
-. ./order.sh; sleep() { SECONDS=$((SECONDS + 20)); }; log() { :; }
+. ./order.sh; . ./forms.sh
+is "note for a PSC" "$(place_note D001 'Diag Laboratories, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10')" "Đến Diag Laboratories D001, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10"
+is "note for a client" "$(place_note 'PK Kiểu Mẫu' '12 Đường Số 1, Phường 2')" "Đến PK Kiểu Mẫu, 12 Đường Số 1, Phường 2"
+n=$(place_note D001 "$(printf 'Duong rat dai, %.0s' $(seq 12))"); is "note fits the box" "$([ ${#n} -le 120 ] && echo yes)" yes
+# Which place is taken, with pretend answers from Grab: the point decides.
+pick() ( log() { :; }; tap() { :; }; sleep() { :; }; read_screen() { :; }; touch_at() { :; }
+  search() { printf '%s\n' 254 344 > "$WORK/ys"; case $2 in 10.*) printf 'Diag\t414-420 Cao Thang, P.Hoa Hung, TP.Ho Chi Minh, 70000, Vietnam\n' ;; 11.*) printf 'Next door\t509 Cach Mang Thang 8, P.Thu Dau Mot, TP.Ho Chi Minh, 75000, Vietnam\n' ;; 12.*) ;; D014) printf 'D014\t495 Cach Mang Thang 8, P.Thu Dau Mot, TP.Ho Chi Minh, 75000, Vietnam\n' ;; esac > "$WORK/$3"; }
+  choose 2 "$@"; echo "$?|$PICKED" )
+is "own address at the point" "$(pick D001 '414 - 420 Cao Thắng' 10.7,106.6)" "0|Diag"
+is "else the nearest at the point" "$(pick D014 '495 Cách Mạng Tháng 8, Phú Cường' 11.0,106.6)" "0|Next door"
+is "no point: by address or code" "$(pick D014 '495 Cách Mạng Tháng 8, Thủ Dầu Một' '')" "0|D014"
+is "nothing found: no order" "$(pick 'PK Kiểu Mẫu' '1 Đường Lạ, Phường 2' 12.0,106.6)" "1|"
+is "distances fit the screen" "$(DPI=480; px 95) $(px 95)" "162 95"
+# "dumpsys window" also prints an old crash record that names Grab: only the live screen counts.
+( on() { bash -c "$1"; }; dumpsys() { [ "$2" = displays ] && echo "mCurrentFocus=com.android.settings/x" || echo "mCurrentFocus=com.grabtaxi.passenger/x"; }
+  input() { echo "$*" >> "$WORK/astray"; }; export -f dumpsys input; touch_at 1 2 )
+is "no tap while another app is in front" "$(cat "$WORK/astray" 2>/dev/null)" ""
+page() { printf '<?xml version="1.0"?><hierarchy rotation="0">'; "$@"; printf '</hierarchy>'; }
+# Grab asks whether the place is right: yes only if it shows the place just chosen.
+similar() { ask() { node "Hmm, this looks similar to ‘422 Cao Thắng’ which you saved. Is the location below the right one?" "" TextView "" "[10,10][90,90]"; node "$1" "" TextView "" "[10,100][90,120]"; node Yes "" TextView "" "[700,2200][800,2240]"; }
+  page ask "$1" > "$WORK/screen.xml"
+  ( log() { :; }; sleep() { :; }; tap() { [ "$1" = id ] || { echo "tapped $2"; page node "Delivery Details" "" TextView "" "[10,10][90,90]" > "$WORK/screen.xml"; }; }; touch_at() { :; }; search() { printf 'Diag\t414-420 Cao Thang, P.Hoa Hung, TP.Ho Chi Minh, 70000, Vietnam\n' > "$WORK/$3"; echo 254 > "$WORK/ys"; }
+    choose 2 D001 '414 - 420 Cao Thắng' 10.7,106.6; echo "$?" ); }
+is "similar place, the right one" "$(similar Diag | tr '\n' '|')" "tapped Yes|0|"
+is "similar place, another one" "$(similar Elsewhere | tr '\n' '|')" "1|"
+# Mistyped text is typed again, and never searched with.
+typed() ( log() { :; }; sleep() { :; }; read_screen() { :; }; result_rows() { echo row; }; : > "$WORK/tries"; type_over() { echo x >> "$WORK/tries"; }
+  box_text() { [ "$(wc -l < "$WORK/tries")" -ge "$right" ] && echo 10.8,106 || echo 1.08,106; }; right=$1; search 1 10.8,106 near; echo "$?|$(wc -l < "$WORK/tries" | tr -d ' ')|$(cat "$WORK/near")" )
+is "typed right the second time" "$(typed 2)" "0|2|row"
+is "never typed right" "$(typed 9)" "1|3|"
+# Grab opens on the dearer "Priority": no order unless the page itself says Standard.
+service() { line() { node "Drop off by 15:01 • $1" "g:id/service_desc" TextView "" "[10,900][90,920]"; }; page line "$1" > "$WORK/screen.xml"; ( log() { :; }; sleep() { SECONDS=$((SECONDS + 5)); }; read_screen; service_standard; echo "$?" ); }
+is "Standard is confirmed" "$(service Standard)" 0
+is "another service is refused" "$(service 1-Hour)" 1
+# The accented note goes to the clipboard as base64 and never into a command. When the box reads back
+# anything but the note, plain letters are typed instead.
+note() { form2() { node Sender "" TextView "" "[10,500][90,520]"; node "Note to driver" "" TextView "" "[10,900][90,920]"; node "$1" "" EditText "" "[10,940][90,960]"; }; page form2 "$1" > "$WORK/screen.xml"
+  TITLE=Sender; TTY=$WORK/tty; : > "$WORK/tty"; : > "$WORK/sent"; ( sleep() { :; }; log() { :; }; read_screen; COPIED=no; copy 'Đến 12 Đường $(id)' && COPIED=yes; write_note 'Đến 12 Đường $(id)'; echo "$?|$(grep -c 'KEYCODE_PASTE' "$WORK/sent")|$(grep -c 'input text' "$WORK/sent")|$(grep -cE 'Đường|\$\(id' "$WORK/sent")|$(sed 's/.*;c;//' "$WORK/tty" | tr -d '\a' | base64 -d)" ); }
+is "note pasted with accents" "$(note 'Đến 12 Đường $(id)')" '0|1|0|0|Đến 12 Đường $(id)'
+is "note not pasted: typed plainly" "$(note 'something else')" '1|1|3|0|Đến 12 Đường $(id)'
+# The note's box must not be behind "Confirm" when it is tapped.
+form() { node Sender "" TextView "" "[10,500][90,520]"; node "Note to driver" "" TextView "" "[10,$1][90,$(($1 + 20))]"; node "" "" EditText "" "[10,$(($1 + 40))][90,$(($1 + 60))]"; node Confirm "" TextView "" "[10,1400][90,1420]"; }
+behind() { page form "$1" > "$WORK/screen.xml"; read_screen; TITLE=Sender; ( sleep() { :; }; clear_of_confirm 'Note to driver'; echo $? ); }
+is "note box in the open" "$(behind 900)" 0
+is "note box behind Confirm" "$(behind 1350)" 1
+sleep() { SECONDS=$((SECONDS + 20)); }; log() { :; }
 review() { { printf '<?xml version="1.0"?><hierarchy rotation="0">'; node "Payment details" "" TextView "" "[28,655][268,699]"
   node "Chi Tu • 0900000001" "" TextView "" "[91,350][567,380]"; node "D014 • ${2:-0900000002}" "" TextView "" "[91,570][567,600]"; node "$1" "" TextView "" "[105,720][228,754]"; node "Bill to company" "" TextView "" "[105,761][299,801]"
   node "19.000₫" "g:id/express_revamp_displayed_fare" TextView "" "[333,1264][514,1320]"; node "Book delivery" "" TextView "" "[262,1376][459,1411]"; printf '</hierarchy>'; } > "$WORK/screen.xml"; read_screen; }

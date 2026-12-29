@@ -2,10 +2,10 @@
 # The office phone's Grab helper. Runs in Termux ON the phone (setup: README.md here).
 #   bash helper.sh PORT            wait for requests from the dashboard and order them
 #   bash helper.sh PORT try FILE   walk through one order from a file, never tap Book
-# PORT is the number on the phone's "Wireless debugging" page. ~/.grab/config holds URL, KEY
+# PORT is the fixed adb port, 5555 (README.md). ~/.grab/config holds URL, KEY,
 # and TOKEN; the dashboard's switch decides whether it is given anything to order.
 PORT=$1; HERE=$(cd "$(dirname "$0")" && pwd)
-case "$PORT" in ''|*[!0-9]*) echo "Thiếu số port của Wireless debugging. Ví dụ: bash helper.sh 40705"; exit 1 ;; esac
+case "$PORT" in ''|*[!0-9]*) echo "Thiếu số port. Ví dụ: bash helper.sh 5555"; exit 1 ;; esac
 . "$HERE/lib.sh"; . "$HERE/order.sh"; . "$HERE/forms.sh"
 
 take() { # take TEXT: the order's fields into O[...]
@@ -19,7 +19,7 @@ place_order() {
   open_express || return 1
   open_search || return 1
   choose 1 "${O[pickup_name]}" "${O[pickup_address]}" "${O[pickup_gps]}" || return 1; FROM=$PICKED
-  read_screen; choose 2 "${O[dropoff_name]}" "${O[dropoff_address]}" "${O[dropoff_gps]}" || return 1; TO=$PICKED
+  choose 2 "${O[dropoff_name]}" "${O[dropoff_address]}" "${O[dropoff_gps]}" || return 1; TO=$PICKED
   delivery_details || return 1
   check_review || return 1
   book
@@ -37,19 +37,21 @@ driver() { # who Grab sent; asked for a few minutes, the order stands without it
   for i in $(seq 12); do
     read_screen && name=$(by_id deliveries_driver_name "$WORK/rows" | tail -1) && plate=$(by_id deliveries_driver_info_card_number_plate "$WORK/rows" | tail -1)
     [ -n "$name" ] && { report booked "$CODE" "$FARE" "$name" "${plate%% *}"; return; }
-    on "input swipe 360 700 360 1200 400"; sleep 15
+    on "input swipe $(px 360) $(px 700) $(px 360) $(px 1200) 400"; sleep 15
   done
 }
 
 leave() { on "input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP"; rm -f "$WORK"/{x,rows,s,near,found,ys}; }
 
 adb connect "127.0.0.1:$PORT" >/dev/null 2>&1; on true || { echo "Không nối được với điện thoại ở port $PORT."; exit 1; }
+[ -r "$WORK/config" ] && . "$WORK/config"
+DPI=$(on "wm density" | grep -oE '[0-9]+' | tail -1)
 
 if [ "$2" = try ]; then
   BOOK=no; take "$(cat "$3")"; place_order; echo "$WHY"; leave; exit
 fi
 
-. "$WORK/config" || { echo "Thiếu file cấu hình ~/.grab/config"; exit 1; }
+[ -n "$TOKEN" ] || { echo "Thiếu file cấu hình ~/.grab/config"; exit 1; }
 exec 9>"$WORK/lock"; flock -n 9 || { echo "Đang chạy rồi."; exit 1; }
 command -v termux-wake-lock >/dev/null && termux-wake-lock
 echo "Đang chờ đơn. Để nguyên cửa sổ này."; log "started"

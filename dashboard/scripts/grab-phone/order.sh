@@ -3,6 +3,7 @@
 # Once Book has been tapped there is no second try: the answer is a code or "unclear".
 PAYMENT='LOG 2000k'
 UNCLEAR='Không rõ đã đặt hay chưa: kiểm tra app Grab trước khi đặt lại.'
+DETAILS='Delivery Details|How.d you like it delivered\?'
 stop() { WHY=$1; log "stopped: $(printf %s "$1" | plain)"; return 1; }
 
 open_express() { # closed first, so nothing is left in the form from the last order or a person
@@ -20,40 +21,66 @@ open_express() { # closed first, so nothing is left in the form from the last or
 # The search page has two boxes, 1 = pickup and 2 = drop-off. A tap on the home page may open
 # it on either one, so the box is always chosen by its own id and what was typed is read back.
 open_search() {
-  local y; y=$(find text 'Need last-minute delivery\?' | cut -d' ' -f2)
-  [ -n "$y" ] && touch_at 340 $((y + 210))
-  wait_for 15 id poi_first_search_space || stop "Không mở được trang tìm địa chỉ của Grab."
+  local i y
+  for i in 1 2; do # a touch on the screen can scroll the page away: once more from the start
+    [ $i = 1 ] || open_express || return 1
+    y=$(find text 'Need last-minute delivery\?' | cut -d' ' -f2)
+    [ -n "$y" ] && touch_at $(px 340) $((y + $(px 210)))
+    wait_for 12 id poi_first_search_space && return 0
+  done
+  stop "Không mở được trang tìm địa chỉ của Grab."
 }
 box_text() { awk -F'\t' -v n="$1" '$4 == "EditText" && ++i == n { print $5 }' "$WORK/s"; }
 
 search() { # search BOX TEXT FILE -> results in $WORK/FILE, where to tap them in $WORK/ys
-  local t old; t=$(clean "$2"); old=$(box_text "$1")
+  local t old i; t=$(clean "$2")
   : > "$WORK/$3"; [ -n "$t" ] || return 1
-  type_over ${#old} "$t"; sleep 2
-  read_screen || return 1
-  [ "$(box_text "$1")" = "$t" ] || { log "typed text is not in box $1"; return 1; }
-  result_rows > "$WORK/$3"
+  for i in 1 2 3; do
+    old=$(box_text "$1"); type_over ${#old} "$t"; sleep 2
+    read_screen && [ "$(box_text "$1")" = "$t" ] && { result_rows > "$WORK/$3"; return 0; }
+  done
+  log "typed text is not in box $1"; return 1
 }
+
+right_one() { awk -v name="$(clean "$name")" -v address="$(clean "$address")" -v has_gps=$has_gps -f "$HERE/match.awk" "$WORK/near" "$WORK/found"; }
 
 # choose BOX NAME ADDRESS GPS: pick the one right place, or stop.
 choose() {
   local box=$1 name=$2 address=$3 gps=$4 row y has_gps=0 q side='nơi lấy' id=poi_first_search_space
   [ "$box" = 2 ] && side='nơi giao' id=poi_second_search_space
-  tap id $id && sleep 1 && read_screen || { stop "Grab không hiện ô tìm địa chỉ ($side)."; return 1; }
+  tap id $id && read_screen || { stop "Grab không hiện ô tìm địa chỉ ($side)."; return 1; }
   : > "$WORK/near"
   if [ -n "$gps" ]; then search $box "$gps" near && [ -s "$WORK/near" ] && has_gps=1; fi
   row="NO Grab khong tra ket qua"
-  # Our PSCs are saved in Grab under their code; everywhere else by house number and street.
+  # The GPS point decides (user, 2026-12-28): our own address if Grab lists it there, else the
+  # first place it lists, which can be next door (D014: 509, not 495). place_note tells the
+  # driver which building it really is.
+  if [ $has_gps = 1 ]; then
+    cp "$WORK/near" "$WORK/found"; row=$(right_one)
+    case "$row" in NO*|'') row=1; log "$name: nearest place at the point, not the exact address" ;; esac
+  fi
+  # No point, or Grab lists nothing there: house number and street, then a PSC code (saved in
+  # Grab for a few of them), then the full address.
   while IFS= read -r q; do
+    case "$row" in NO*) ;; *) break ;; esac
     [ -n "$q" ] || continue
     search $box "$q" found || continue
-    row=$(awk -v name="$name" -v address="$(clean "$address")" -v has_gps=$has_gps -f "$HERE/match.awk" "$WORK/near" "$WORK/found")
-    case "$row" in NO*) ;; *) break ;; esac
-  done <<<"$(case "$name" in D[0-9][0-9][0-9]) echo "$name" ;; esac
-    awk -v query=1 -v address="$(clean "$address")" -f "$HERE/match.awk" "$WORK/near"; echo "$address")"
+    row=$(right_one)
+  done <<<"$(awk -v query=1 -v address="$(clean "$address")" -f "$HERE/match.awk" "$WORK/near"
+    case "$name" in D[0-9][0-9][0-9]) echo "$name" ;; esac; echo "$address")"
   case "$row" in NO*|'') stop "Grab không có đúng địa chỉ $side: ${row#NO }. Đặt tay hoặc sửa địa chỉ."; return 1 ;; esac
   y=$(sed -n "${row}p" "$WORK/ys"); PICKED=$(sed -n "${row}p" "$WORK/found" | cut -f1)
-  touch_at 340 "$y"; sleep 3
+  touch_at $(px 340) "$y"
+  for q in 1 2 3 4 5; do # until the place is in its box, or the details page has opened
+    read_screen
+    # "This looks similar to a place you saved. Is the location below the right one?" Yes, if the
+    # place below is the one just chosen.
+    if has text 'Hmm, this looks similar to .*'; then
+      shows "$(clean "$PICKED")" && tap text Yes || { stop "Grab hỏi lại địa chỉ $side, không chắc là đúng. Đặt tay."; return 1; }
+    elif [ "$box" = 1 ]; then [ "$(box_text 1)" = "$(clean "$PICKED")" ] && break
+    else has text "$DETAILS" && break; fi
+  done
+  return 0 # delivery_details compares both places again
 }
 
 # A new order starts on the account holder's own card: switch to Work -> LOG 2000k. Whether it
@@ -73,7 +100,7 @@ check_review() {
     { stop "Trang xem lại của Grab không đúng người gửi hoặc người nhận. Chưa đặt."; return 1; }
   for i in 1 2 3; do
     has text 'Payment details' && has text 'Bill to company|Personal' && break
-    on "input swipe 360 1000 360 500 500; sleep 1"; read_screen
+    on "input swipe $(px 360) $(px 1000) $(px 360) $(px 500) 500"; read_screen
   done
   company_pays
   has text "$PAYMENT" && has text 'Bill to company' || { stop "Grab không để thanh toán $PAYMENT. Chưa đặt."; return 1; }
@@ -92,7 +119,7 @@ book() { # the only place that spends money
     CODE=$(by_id order_id | grep -E '^IN-' | tail -1)
     [ -n "$CODE" ] && return 0
     # The code sits below the map on the tracking page.
-    has text 'Order ID|Finding.*|Pick-up.*|Driver.*|Estimated pick-up time' && on "input swipe 360 1100 360 500 400"
+    has text 'Order ID|Finding.*|Pick-up.*|Driver.*|Estimated pick-up time' && on "input swipe $(px 360) $(px 1100) $(px 360) $(px 500) 400"
   done
   stop "$UNCLEAR"
 }

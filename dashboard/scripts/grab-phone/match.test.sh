@@ -6,6 +6,12 @@ rows() { printf '%s\n' "$@" | sed 's/ | /\t/' | sed -f ascii.sed; }
 check() { # what, wanted, name, address, has_gps
   got=$(awk -v name="$3" -v address="$(printf %s "$4" | sed -f ascii.sed)" -v has_gps="$5" -f match.awk "$T/near" "$T/found")
   case "$got" in $2) ;; *) echo "FAIL $1: wanted $2, got $got"; bad=1 ;; esac; }
+# The places around the point are tried first (near = found): the exact address there is taken,
+# a neighbour never is.
+rows '414-420 Cao Thang St. | 414-420 Cao Thắng, P.Hòa Hưng, TP.Hồ Chí Minh, 70000, Vietnam' > "$T/near"; cp "$T/near" "$T/found"
+check "exact address at the point" 1 D001 '414 - 420 Cao Thắng, Phường 12, Quận 10, Thành phố Hồ Chí Minh' 1
+rows '509 CMT8 | 509 Cách Mạng Tháng 8, P.Thủ Dầu Một, TP.Hồ Chí Minh, 75000, Vietnam' '487 CMT8 | 487 Cách Mạng Tháng 8, P.Thủ Dầu Một, TP.Hồ Chí Minh, 75000, Vietnam' > "$T/near"; cp "$T/near" "$T/found"
+check "only neighbours at the point" 'NO*' D014 '495 Cách Mạng Tháng 8, Phú Cường, Thủ Dầu Một' 1
 LHP='175A đường Lê Hồng Phong, Khu phố 5, phường Phú Lợi, Bình Dương'
 rows 'Genovet Veterinary JSC | 175 Lê Hồng Phong, P.Phú Lợi, TP.Hồ Chí Minh, 75000, Vietnam' 'Thẩm Mỹ Ô Tô V7 Đường Lê Hồng Phong | Lê Hồng Phong, P.Phú Lợi, TP.Hồ Chí Minh, 75000, Vietnam' > "$T/near"
 rows '175A Le Hong Phong St. | 175A Lê Hồng Phong, P.Chợ Quán, TP.Hồ Chí Minh, 70000, Vietnam' 'Genovet Veterinary JSC | 175 Lê Hồng Phong, P.Phú Lợi, TP.Hồ Chí Minh, 75000, Vietnam' 'MASTER LOCK | 175A Lê Hồng Phong, P. Phú Hoà, TP. Thủ Dầu Một, P.Phú Lợi, TP.Hồ Chí Minh, 75000, Vietnam' > "$T/found"
