@@ -1753,7 +1753,7 @@ export default function QrPage() {
         <div>
         {/* Batch-trip PSCs: no request button — the engine books the trip from the batch they
             transfer in Labcenter (lib/batch-trip-engine.ts). The button returns while it
-            cannot, or outside its hours (lib/batch-backup.ts). */}
+            cannot, nights included (lib/batch-backup.ts). */}
         {!route.no_request && batchTrips && (
           <div className="bg-white rounded-2xl shadow-sm p-4 mb-5 flex items-start gap-3">
             <Boxes aria-hidden className="w-6 h-6 shrink-0 text-blue-700" />

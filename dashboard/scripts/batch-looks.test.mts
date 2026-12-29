@@ -13,7 +13,7 @@ const route = PSC_ROUTES.find((r) => r.psc_pickup === "BRA - D015")!;
 const others = [...BATCH_TRIP_PSCS].filter((c) => c !== "D015").map((c) => PSC_ROUTES.find((r) => r.psc_pickup === `BRA - ${c}`)!);
 const CODE = "B015261223090000";
 // Each case gets its own hour, clear of the 5-minute retry pause kept in module memory.
-const at = (hhmm: string) => Date.parse(`2026-12-23T${hhmm}:00+07:00`);
+const at = (hhmm: string, day = 23) => Date.parse(`2026-12-${day}T${hhmm}:00+07:00`);
 const trip = (done: boolean, r = route, window?: string): Job => ({
   job_id: 9, job_status_id: 4, item_tracking_numbers: [],
   stops: [
@@ -25,10 +25,10 @@ const trip = (done: boolean, r = route, window?: string): Job => ({
 const busy = others.map((r) => trip(false, r));
 
 async function ping(o: {
-  start: string; jobs: Job[]; transferredAfterSec?: number; cycleSec?: number; allowed?: boolean;
+  start: string; day?: number; jobs: Job[]; transferredAfterSec?: number; cycleSec?: number; allowed?: boolean;
   driverless?: boolean; stale?: boolean; labcenterDown?: boolean; codes?: string[]; failFor?: string; alone?: boolean;
 }) {
-  const startedAt = at(o.start);
+  const startedAt = at(o.start, o.day);
   let now = startedAt;
   const looks: number[] = [];
   const jobs = o.alone === false ? o.jobs : [...busy, ...o.jobs];
@@ -112,12 +112,12 @@ assert.deepEqual([r.booked.sort(), r.claims, r.releases], [["D002", "D015"], 1, 
 r = await ping({ start: "15:30", jobs: [], alone: false, transferredAfterSec: 20, codes: [CODE, "B002261223090000"], failFor: "D002" });
 assert.deepEqual([r.booked, r.releases], [["D015"], 1]);
 
-// Closing time + 30 min (D015: 19:30) falls inside the ping → the looks stop there; after it, no booking.
-r = await ping({ start: "19:29", jobs: [] });
-assert.deepEqual(r.looks, [0, 40]);
+// No booking hours: long after closing (D015: 19:00) and before opening, a batch still gets its trip.
 r = await ping({ start: "20:00", jobs: [], transferredAfterSec: -30 });
-assert.deepEqual([r.looks, r.books], [[0], 0], "only D002, open until 21:00, is still looked at");
-r = await ping({ start: "21:31", jobs: [], transferredAfterSec: -30 });
-assert.deepEqual([r.looks, r.alive], [[], 0]);
+assert.deepEqual([r.booked, r.alive], [["D015"], 1]);
+r = await ping({ start: "21:50", jobs: [], transferredAfterSec: 20 });
+assert.deepEqual([r.looks[1], r.booked], [40, ["D015"]]);
+r = await ping({ start: "05:03", day: 24, jobs: [], transferredAfterSec: -30 });
+assert.deepEqual(r.booked, ["D015"]);
 
 console.log("batch-looks: ok");

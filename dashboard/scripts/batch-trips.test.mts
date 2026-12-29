@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
-import { batchBackupOpen, batchHoursOpen } from "../src/lib/batch-backup";
+import { batchBackupOpen } from "../src/lib/batch-backup";
 import { BATCH_TRIP_PSCS, batchesOfDay, batchTripDecision, isBatchTripPsc, replayDay, routeFor, summarize, type RouteRef } from "../src/lib/batch-trips";
 import type { Job } from "../src/lib/types";
 
@@ -108,15 +108,11 @@ assert.equal(batchesOfDay([old(`${D}T00:30:00.000Z`, "arrived")], D).length, 0);
 assert.equal(batchesOfDay(nb, D).length, 1);
 
 // ── Backup button ──
-const t = (hhmm: string) => new Date(`${D}T${hhmm}:00+07:00`);
 const alive = async () => 1, dead = async () => null, broken = async () => { throw new Error("no answer"); };
-assert.equal(await batchBackupOpen("D015", t("10:00"), alive), false, "engine books: no button");
-assert.equal(await batchBackupOpen("D015", t("10:00"), dead), true, "engine silent: button");
-assert.equal(await batchBackupOpen("D015", t("10:00"), broken), true, "cannot tell: button");
-assert.equal(await batchBackupOpen("D015", t("20:00"), alive), true, "engine no longer books for it: button");
-assert.equal(await batchBackupOpen("D006", t("10:00"), dead), false, "not a batch PSC");
-assert.deepEqual(["05:29", "05:30", "19:29", "19:30"].map((x) => batchHoursOpen("D010", t(x))), [false, true, true, false]);
-assert.deepEqual(["21:29", "21:30"].map((x) => batchHoursOpen("D002", t(x))), [true, false]);
+assert.equal(await batchBackupOpen("D015", alive), false, "engine books: no button");
+assert.equal(await batchBackupOpen("D015", dead), true, "engine silent: button");
+assert.equal(await batchBackupOpen("D015", broken), true, "cannot tell: button");
+assert.equal(await batchBackupOpen("D006", dead), false, "not a batch PSC");
 
 // The list. Every PSC on it must have a route the engine can book, and no hub may be on it.
 for (const c of BATCH_TRIP_PSCS) assert.equal(typeof routeFor(c.slice(1), PSC_ROUTES), "object", c);

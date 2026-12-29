@@ -3,7 +3,7 @@
  * (D015 first, user 2026-12-16; five more 2026-12-29). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
  * they make in Labcenter is the request.
  *
- * Each assign cycle, inside the PSC's hours: ONE Labcenter call (today's and yesterday's
+ * Each assign cycle, whatever the PSC's closing time (user, 2026-12-29): ONE Labcenter call (today's and yesterday's
  * batches of those PSCs only), then a decision per route off the jobs the cycle already holds — no
  * Cartrack read of its own. A booking goes through the /api/psc-assign handler itself,
  * called in-process (no extra function invocation, no self-call hop), so it gets the
@@ -26,7 +26,7 @@
 import { NextRequest } from "next/server";
 import type { Job } from "./types";
 import { receptionistFetch } from "./labcenter";
-import { batchHoursOpen, markBatchLooksAlive } from "./batch-backup";
+import { markBatchLooksAlive } from "./batch-backup";
 import { PSC_ROUTES } from "./psc-routes-data";
 import { BATCH_TRIP_PSCS, batchesOfDay, batchTripDecision, openTripOf, routeFor, type LisBatchRow, type RouteRef } from "./batch-trips";
 import { pushRunLog } from "./smart-log-kv";
@@ -98,18 +98,15 @@ export interface BatchTripDeps {
 const routeKey = (r: RouteRef) => `${r.pickup}|${r.dropoff}`;
 const triedLately = (r: RouteRef, now: Date) => now.getTime() - (lastTry.get(routeKey(r)) ?? 0) < RETRY_MS;
 
-/** The pilot PSCs inside their booking hours. */
-const openPscs = (now: Date) => [...BATCH_TRIP_PSCS].filter((code) => batchHoursOpen(code, now));
-
 /** Called by the assign cycle with every job of today it holds (unassigned, assigned, done). */
 export async function maybeBookBatchTrips(jobs: Job[], now = new Date(), deps: BatchTripDeps = LIVE): Promise<void> {
   lastJobs = { jobs, at: now.getTime() };
-  if (await look(openPscs(now), jobs, now, deps)) await deps.alive();
+  if (await look([...BATCH_TRIP_PSCS], jobs, now, deps)) await deps.alive();
 }
 
 /**
- * The later looks of a cron ping. Waits only while a booking is possible at all: inside the
- * hours, and with a pilot route that has no trip waiting and was not tried just now — so a
+ * The later looks of a cron ping. Waits only while a booking is possible at all: with a
+ * batch-trip route that has no trip waiting and was not tried just now — so a
  * ping with nothing to gain ends as early as it always did.
  *
  * Runs WITHOUT the cycle lock, so the wait can never make another ping skip its cycle.
@@ -135,7 +132,7 @@ export async function moreBatchLooks(opts: {
     const jobs = lastJobs && lastJobs.at >= opts.startedAt ? lastJobs.jobs : null;
     if (!jobs) return;
     const at = new Date(clock() + wait);
-    const pscs = openPscs(at).filter((code) => {
+    const pscs = [...BATCH_TRIP_PSCS].filter((code) => {
       const route = routeFor(code.slice(1), PSC_ROUTES);
       return typeof route !== "string" && !openTripOf(route, jobs, at) && !triedLately(route, at);
     });
