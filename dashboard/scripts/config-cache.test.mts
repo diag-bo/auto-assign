@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { Redis } from "@upstash/redis";
-import { CONFIG_CACHE_WRITE_SCRIPT, invalidateConfigCache, loadConfig, unpackConfigBlob } from "../src/lib/config";
+import { CONFIG_CACHE_WRITE_SCRIPT, invalidateConfigCache, loadConfig } from "../src/lib/config";
+import { unpackBlob } from "../src/lib/redis-blob";
 import { vnDate } from "../src/lib/time";
 
 const { lua, lauxlib, lualib, to_luastring, to_jsstring } = createRequire(import.meta.url)("fengari");
@@ -93,7 +94,7 @@ try {
     await reset(payload(stale));
     assert.equal((await loadConfig())?.mappings[0].customer_id, "D001");
     assert.equal(dbReads, 1, "Mismatched metadata or an empty cache requires a full read");
-    const saved = unpackConfigBlob<{ version: number; gen: string; day: string; mappings: unknown[] }>(store.get(KEY))!;
+    const saved = unpackBlob<{ version: number; gen: string; day: string; mappings: unknown[] }>(store.get(KEY))!;
     assert.equal(saved.gen, "current");
     assert.equal(saved.day, vnDate());
     assert.equal(saved.version, 17);

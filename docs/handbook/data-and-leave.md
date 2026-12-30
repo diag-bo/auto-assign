@@ -21,7 +21,7 @@ app's Google service account can no longer open the workbook anyway.
 | PSC tỉnh 3PL list | `master_tpl_entries` |
 | Nhận Việc / Mở geofence logs, and who pressed Giao ngay, Hẹn giờ, Đổi điểm giao, Hoàn thành job or changed the safe-note list ("Thao tác admin Log") | `master_action_logs` (`action-log.ts`, `admin-action.ts`) |
 
-Config and leave keep a Redis L2 copy (`config:parsed`; leave `leave:master:v1:entries`),
+Config and leave keep a Redis L2 copy (`config:parsed`; leave `leave:master:v2:entries`, both gzipped by `lib/redis-blob.ts`),
 so a cold instance reads Redis first, not Supabase. Records are matched by id +
 revision, never by row number: config rules, to-dos, gaps and overlaps all carry
 `rule_id` + `revision`, and every config route takes an `expected_row` snapshot

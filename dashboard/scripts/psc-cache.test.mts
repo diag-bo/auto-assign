@@ -20,7 +20,7 @@ function command([name, key, ...args]: string[]): unknown {
     case "GET": redisGets.push(key); return store.get(key) ?? null;
     case "MGET": return [key, ...args].map((k) => store.get(k) ?? null);
     case "SET": store.set(key, args[0]); events.push(`set ${key}`); return "OK";
-    case "DEL": events.push(`del ${key}`); return store.delete(key) ? 1 : 0;
+    case "DEL": return [key, ...args].filter((k) => { events.push(`del ${k}`); return store.delete(k); }).length;
     case "LRANGE": case "HGETALL": return [];
     case "HMGET": return args.map(() => null);
     default: throw new Error(`Unexpected Redis command: ${name}`);
@@ -65,7 +65,7 @@ assert.ok(pscDriversTags(Array.from({ length: 300 }, (_, i) => `d${i}`)).length 
 await invalidateLeaveCache([D]);
 assert.deepEqual(purged, [[`psc-driver-${D}`]]);
 assert.equal(events.at(-1), "purge", "purged last, once Redis is clear");
-assert.ok(events.includes("del leave:master:v1:entries") && events.includes("set leave:gen"));
+assert.ok(events.includes("del leave:master:v2:entries") && events.includes("set leave:gen"));
 await dropPscDrivers([]);
 assert.equal(purged.length, 1, "no driver, no purge");
 await invalidateConfigCache();
@@ -97,7 +97,7 @@ assert.ok(redisGets.filter((k) => k === "config:gen").length <= 2, `rules stamp 
 assert.ok(!db.includes("master_leave_read"), "unchanged leave is not read again");
 
 // Another server changes leave: the poll's stamp moves, and the re-read agrees with it.
-store.set("leave:gen", "moved"); store.delete("leave:master:v1:entries");
+store.set("leave:gen", "moved"); store.delete("leave:master:v2:entries");
 assert.notEqual((await getStatusBundle(10, false)).leaveGen, body.gen);
 db.length = 0;
 body = await ask();

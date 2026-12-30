@@ -1,6 +1,7 @@
 import type { DriverDuty } from "./driver-duty";
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
+import { packBlob, unpackBlob } from "./redis-blob";
 import { LEAVE_GEN_KEY } from "./config-gen";
 import { dropPscDrivers } from "./psc-cache";
 import { masterLeaveGrid } from "./master-leave";
@@ -86,7 +87,7 @@ export function holdsRouteOn(
 let cache: { entries: LeaveEntry[]; invalid: InvalidLeaveRow[]; fetchedAt: number; loadedAt?: number; gen?: string | null } | null = null;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 // When L1 passes CACHE_TTL_MS it asks this stamp (a few bytes) whether the leave
-// changed, and only re-reads the ~316 KB L2 blob if it did. Re-reading the blob every
+// changed, and only re-reads the L2 blob if it did. Re-reading the blob every
 // 5 minutes on every warm instance was the largest steady Redis bandwidth cost left
 // (2026-10-12, 10 GB cap). invalidateLeaveCache moves the stamp. L1_MAX_AGE_MS is the
 // backstop for a write path that forgets to invalidate — the 5-minute re-read used to
@@ -95,7 +96,13 @@ const L1_MAX_AGE_MS = 60 * 60 * 1000;
 // Versioned, not decoration: this blob holds a PARSE. Bump it whenever the shape
 // or the meaning of what is stored changes, or every warm server keeps serving a
 // blob built by the old code.
-const REDIS_KEY = "leave:master:v1:entries";
+// v2 (2026-12-30) is gzipped: plain, the list had grown to 566 KB and was about 40% of
+// Redis bandwidth. It needed a new key because code from before it would take the packed
+// text for a list and find no leave in it. v1 is still dropped on every change, so a rollback
+// can't find old leave there.
+const REDIS_KEY = "leave:master:v2:entries";
+const OLD_REDIS_KEY = "leave:master:v1:entries";
+type LeaveBlob = { gen: string | null; entries: LeaveEntry[]; invalid: InvalidLeaveRow[] };
 
 /**
  * 4 hours, up from 5 minutes — a BACKSTOP, not the freshness mechanism.
@@ -150,7 +157,7 @@ export async function invalidateLeaveCache(driverIds?: readonly string[]): Promi
   if (redis) {
     try {
       const p = redis.pipeline();
-      p.del(REDIS_KEY);
+      p.del(REDIS_KEY, OLD_REDIS_KEY);
       p.set(LEAVE_GEN_KEY, String(Date.now()));
       await p.exec();
     } catch { /* best-effort; the TTL is the backstop */ }
@@ -670,13 +677,12 @@ async function loadLeaveSheet(
     const redis = getRedis();
     if (redis) {
       try {
-        // Values written before the invalid-row split are a bare array; read
-        // them as "entries, nothing discarded" rather than throwing the cache
-        // away on the deploy that changes the shape.
-        const hit = await redis.get<LeaveEntry[] | { entries: LeaveEntry[]; invalid: InvalidLeaveRow[] }>(key);
-        if (hit) {
-          const shaped = Array.isArray(hit) ? { entries: hit, invalid: [] } : hit;
-          cache = { ...shaped, invalid: shaped.invalid ?? [], fetchedAt: Date.now(), loadedAt: Date.now(), gen };
+        const hit = unpackBlob<LeaveBlob>(await redis.get(key));
+        // A blob read under another stamp is from before the last change: read Supabase.
+        // A stamp missing on either side can't be compared, so the blob is used.
+        const current = !hit?.gen || gen === null || hit.gen === gen;
+        if (hit && current && Array.isArray(hit.entries) && hit.entries.length) {
+          cache = { entries: hit.entries, invalid: hit.invalid ?? [], fetchedAt: Date.now(), loadedAt: Date.now(), gen };
           return { entries: cache.entries, invalid: cache.invalid, trusted: true };
         }
       } catch { /* fall through to the Supabase read */ }
@@ -759,7 +765,7 @@ async function loadLeaveSheet(
     if (entries.length) {
       const redis = getRedis();
       if (redis) {
-        try { await redis.set(key, { entries, invalid }, { ex: REDIS_TTL_S }); } catch { /* cache write is best-effort */ }
+        try { await redis.set(key, packBlob({ gen, entries, invalid } satisfies LeaveBlob), { ex: REDIS_TTL_S }); } catch { /* cache write is best-effort */ }
       }
     }
     return { entries, invalid, trusted: true };
