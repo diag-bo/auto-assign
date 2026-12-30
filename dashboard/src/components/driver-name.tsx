@@ -2,6 +2,7 @@
 
 import {
   splitDriverName, employmentOf, EMPLOYMENT_LABEL, EMPLOYMENT_TITLE,
+  type Employment,
 } from "@/lib/driver-label";
 
 /**
@@ -44,19 +45,24 @@ export function DriverName({
       {/* The whole label, code and all, one hover away — so dropping it from the
           row costs nothing on the rare occasion the code is what is wanted. */}
       <span className={className} title={tooltip ? full : undefined}>{name}</span>
-      {employment && (
-        <span
-          className={
-            "shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-semibold leading-relaxed " +
-            (employment === "part-time"
-              ? "border-indigo-200 bg-indigo-100 text-indigo-700"
-              : "border-slate-200 bg-slate-100 text-slate-600")
-          }
-          title={tooltip ? EMPLOYMENT_TITLE[employment] : undefined}
-        >
-          {EMPLOYMENT_LABEL[employment]}
-        </span>
-      )}
+      {employment && <EmploymentChip employment={employment} tooltip={tooltip} />}
     </>
+  );
+}
+
+/** FT / PT. On its own where one row stands for both of a person's accounts. */
+export function EmploymentChip({ employment, tooltip = true }: { employment: Employment; tooltip?: boolean }) {
+  return (
+    <span
+      className={
+        "shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-semibold leading-relaxed " +
+        (employment === "part-time"
+          ? "border-indigo-200 bg-indigo-100 text-indigo-700"
+          : "border-slate-200 bg-slate-100 text-slate-600")
+      }
+      title={tooltip ? EMPLOYMENT_TITLE[employment] : undefined}
+    >
+      {EMPLOYMENT_LABEL[employment]}
+    </span>
   );
 }

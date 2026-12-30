@@ -1,4 +1,5 @@
 import { sharedRedis } from "./redis";
+import { LEAVE_GEN_KEY } from "./config-gen";
 import { vnDate, vnMinutesSinceMidnight, vnTimestamp } from "./time";
 import { isNoteReleaseHour } from "./job-filters";
 import type { LogEntry, PickupWarning, FailedJob, SheetAlarm, UnfinishedConfigRow, CoverageGap, BranchRule, ShiftOverlap } from "./types";
@@ -1313,6 +1314,8 @@ export interface StatusBundle {
   branchRules: Record<string, BranchRule[]>;
   /** Batches delivered to D001 that Labcenter has not received. */
   batchArrivals: StuckBatch[];
+  /** Moves whenever leave changes: the dashboard re-reads its leave rows only then. */
+  leaveGen: string | null;
 }
 
 /** One pipeline request to Upstash — and, since held/failed/warnings moved into a
@@ -1321,10 +1324,11 @@ export interface StatusBundle {
  *  2026-12-12), so each command here is still ~12k a month. */
 export async function getStatusBundle(logLimit = 100, withConfigLists = true): Promise<StatusBundle> {
   const redis = getRedis();
-  if (!redis) return { state: null, lastChecked: null, deployments: [], logs: [], held: [], warnings: [], warningsAt: null, failed: [], sheetAlarms: [], unfinished: [], gaps: [], overlaps: [], parsedAt: "", branchRules: {}, batchArrivals: [] };
+  if (!redis) return { state: null, lastChecked: null, deployments: [], logs: [], held: [], warnings: [], warningsAt: null, failed: [], sheetAlarms: [], unfinished: [], gaps: [], overlaps: [], parsedAt: "", branchRules: {}, batchArrivals: [], leaveGen: null };
 
   const pipe = redis.pipeline();
-  pipe.get(ARM_KEY);
+  // MGET is one command however many keys, so the leave stamp rides along free.
+  pipe.mget(ARM_KEY, LEAVE_GEN_KEY);
   pipe.lrange(RUN_LOG_KEY, 0, logLimit - 1);
   // The config lists (coverage_gaps + config_branch_rules ≈ 115 KB of the hash's
   // ~125 KB) are only needed when the caller has no parsed config of its own — the
@@ -1334,7 +1338,8 @@ export async function getStatusBundle(logLimit = 100, withConfigLists = true): P
   if (withConfigLists) pipe.hgetall(CYCLE_SNAPSHOT_KEY);
   else pipe.hmget(CYCLE_SNAPSHOT_KEY, F_HELD, F_FAILED, F_WARNINGS, F_WARNINGS_TS, F_SHEET_ALARMS, F_PARSED_AT, F_BATCH_ARRIVALS);
   pipe.hgetall(DEPLOY_HEARTBEAT_KEY);
-  const [rawState, rawLogs, rawSnapshot, rawDeployments] = await pipe.exec();
+  const [rawKeys, rawLogs, rawSnapshot, rawDeployments] = await pipe.exec();
+  const [rawState, rawLeaveGen] = (rawKeys ?? []) as unknown[];
 
   const state = parseMaybe<ArmState>(rawState as string | ArmState | null);
   const validState = state && Date.now() < state.armedUntil ? state : null;
@@ -1385,6 +1390,8 @@ export async function getStatusBundle(logLimit = 100, withConfigLists = true): P
     parsedAt,
     branchRules,
     batchArrivals,
+    // "0" before the first change ever, as leave-config reads it.
+    leaveGen: rawKeys ? String(rawLeaveGen ?? "0") : null,
   };
 }
 

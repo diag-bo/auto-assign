@@ -280,7 +280,7 @@ export async function POST(req: NextRequest) {
     await appendMasterLeave(rows);
     // The append changed the sheet — drop the cache we just refreshed so the
     // next read (dashboard panel / next submission) sees this new row.
-    await invalidateLeaveCache();
+    await invalidateLeaveCache([driver_id]);
 
     // Relay the same template the driver sees to the admin Zalo group.
     await notifyAdminGroup(typeof notify_message === "string" ? notify_message : "");

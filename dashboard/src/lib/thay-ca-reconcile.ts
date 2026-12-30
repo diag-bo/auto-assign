@@ -53,7 +53,7 @@ export async function reconcileThayCa(): Promise<{ created: number; updated: num
       deleted: total.deleted + result.deleted,
     };
     if (result.created === 0 && result.updated === 0 && result.deleted === 0) break;
-    await invalidateLeaveCache();
+    await invalidateLeaveCache(result.drivers);
   }
   return total;
 }
@@ -69,8 +69,11 @@ async function syncThayCaRows(
   created: number;
   updated: number;
   deleted: number;
+  /** Whose rows were touched. */
+  drivers: string[];
 }> {
   const rows = await masterLeaveRecords();
+  const drivers: string[] = [];
   const existing = rows.filter((row) => unwrapLeaveSplitNote(row.values.note).startsWith(THAY_CA_NOTE_PREFIX));
   const desiredByKey = new Map(desired.map((row) => [row.recordKey, row]));
   const used = new Set<string>();
@@ -103,7 +106,7 @@ async function syncThayCaRows(
       row.values.leave_to_hr !== next.leave_to_hr,
       row.values.note !== next.note,
     ].some(Boolean);
-    if (changed) { updated++; updates.push(updateMasterLeave(row.row, next,row.revision)); }
+    if (changed) { updated++; drivers.push(row.values.driver_id, wanted.driver_id); updates.push(updateMasterLeave(row.row, next,row.revision)); }
   }
   await Promise.all(updates);
 
@@ -128,6 +131,7 @@ async function syncThayCaRows(
     );
     if (row.values["Loại Nghỉ"] === nextType && row.values.note === nextNote) continue;
     updated++;
+    drivers.push(row.values.driver_id);
     swapUpdates.push(updateMasterLeave(row.row, {
       submitted_at: row.values["Ngày Nộp Đơn"] || new Date().toISOString(),
       driver_name: row.values.driver,
@@ -147,7 +151,7 @@ async function syncThayCaRows(
       try { key = String(parseThayCaNote(unwrapLeaveSplitNote(row.values.note))?.recordKey ?? ""); } catch { /* malformed */ }
       return !key || !used.has(key) || !desiredByKey.has(key);
     })
-    .map((row) => row.row);
+    .map((row) => { drivers.push(row.values.driver_id); return row.row; });
   await deleteMasterLeaves(obsolete,new Map(rows.map(r=>[r.row,r.revision??0])));
 
   const missing = desired.filter((row) => !used.has(row.recordKey)).map((row): LeaveCells => ({
@@ -156,5 +160,6 @@ async function syncThayCaRows(
     leave_from_hr: row.leave_from_hr, leave_to_hr: row.leave_to_hr, note: row.note,
   }));
   if (missing.length) await appendMasterLeave(missing);
-  return { created: missing.length, updated, deleted: obsolete.length };
+  drivers.push(...desired.filter((row) => !used.has(row.recordKey)).map((row) => row.driver_id));
+  return { created: missing.length, updated, deleted: obsolete.length, drivers };
 }

@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { driverDuty, pscCode, rulePsc, rulePscs, type ClientPsc } from "../src/lib/driver-duty";
+import { combineDuty, combineShifts, routeHours } from "../src/lib/duty-label";
 import type { Mapping } from "../src/lib/types";
 
 const A = "11111111-1111-1111-1111-111111111111";
@@ -98,5 +99,35 @@ assert.deepEqual(run[A].pscs.map((p) => [p.code, p.fixed, p.rules]), [
 ]);
 // Pickup and drop-off at the same PSC count once.
 assert.deepEqual(rulePscs({ ...rule("p1", null, null, A), dropoff_id: "p1" }, runs), ["D001"]);
+
+// Route hours for the hover: touching pieces join, a real gap stays, the split is spelled out.
+const long = routeHours(driverDuty([A], [
+  rule("c1", "05:00", "07:15", A), rule("c3", "07:15", "15:00", "", [A, B]),
+], pscOf)[A]);
+assert.deepEqual(long, { day: "05:00–15:00", split: "cố định 05:00–07:15; nhóm smart 07:15–15:00" });
+assert.deepEqual(routeHours(driverDuty([A], [
+  rule("c1", "05:00", "09:00", A), rule("c3", "17:00", "20:00", A),
+], pscOf)[A]), { day: "05:00–09:00, 17:00–20:00", split: null });
+assert.equal(routeHours(d[B]).day, "Cả ngày");
+// An older cached response without segments still reads.
+assert.equal(routeHours({ hours: ["08:00–12:00"], smartOnly: true, pscs: [] }).day, "08:00–12:00");
+
+// A person off on both accounts: always both times, touching or not (user, 2026-12-30).
+assert.equal(combineShifts("06:00–19:00", "19:00–19:30"), "FT 06:00–19:00 · PT 19:00–19:30");
+assert.equal(combineShifts("06:00–15:00", "17:00–21:00"), "FT 06:00–15:00 · PT 17:00–21:00");
+assert.equal(combineShifts("06:00–15:00", null), "FT 06:00–15:00 · PT không ca");
+assert.equal(combineShifts(null, null), null);
+assert.equal(combineShifts(undefined, undefined), undefined);
+// Their PSCs are listed once; fixed at either account counts as fixed.
+const both = combineDuty(
+  { hours: ["06:00–19:00"], smartOnly: false, pscs: [{ code: "D016", fixed: true, hours: ["06:00–19:00"], rules: 3 }, { code: "D007", fixed: false, hours: ["06:00–19:00"], rules: 1 }] },
+  { hours: ["18:45–21:45"], smartOnly: false, pscs: [{ code: "D007", fixed: true, hours: ["18:45–21:45"], rules: 1 }] },
+)!;
+assert.deepEqual(both.pscs, [
+  { code: "D016", fixed: true, hours: ["06:00–19:00"], rules: 3 },
+  { code: "D007", fixed: true, hours: ["06:00–21:45"], rules: 2 },
+]);
+assert.equal(routeHours(both).day, "06:00–21:45");
+assert.equal(combineDuty(undefined, undefined), undefined);
 
 console.log("driver-duty: ok");

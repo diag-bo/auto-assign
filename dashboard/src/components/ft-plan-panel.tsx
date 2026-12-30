@@ -14,7 +14,7 @@ import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, clearedCodes, editWeekDay, FINDING_TEXT, fmtDay, groupByWeek, dmy, hasMisaCode, isMisaShift, leadDay, MISA_SHIFTS, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, clearedCodes, editWeekDay, findingText, fmtDay, groupByWeek, dmy, hasMisaCode, isMisaShift, leadDay, MISA_SHIFTS, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
 import { employmentOf } from "@/lib/driver-label";
@@ -158,7 +158,7 @@ export function FtPlanPanel() {
   // "Ghi luôn vào MISA": the saved change, for just the people it touches, straight to MISA.
   const [writeMisa, setWriteMisa] = useState(true);
   const [sync, setSync] = useState<Sync | null>(null);
-  // "Ghi lên MISA" on one person of the Lệch ca list: that person, from a date, any month.
+  // "Ghi lên MISA" on one person of the plan-vs-MISA list: that person, from a date, any month.
   const [fix, setFix] = useState<{ code: string; name: string; from: string; misa: string } | null>(null);
   const syncRef = useRef<HTMLElement>(null);
 
@@ -350,7 +350,7 @@ export function FtPlanPanel() {
         </div>
       ))}
       {!sync.busy && sync.result?.some((r) => r.imported && !r.skipped) && (
-        <p className="mt-1 text-xs text-slate-600">Danh sách “Lệch ca MISA” chỉ đổi sau lần đồng bộ MISA tới (05:00, hoặc nút đồng bộ → MISA) rồi Kiểm tra lại.</p>
+        <p className="mt-1 text-xs text-slate-600">Danh sách “Ca trong MISA khác Lịch ca năm” chỉ đổi sau lần đồng bộ MISA tới (05:00, hoặc nút đồng bộ → MISA) rồi Kiểm tra lại.</p>
       )}
       {!sync.busy && syncStopped && (syncCanSkip || syncStopped.skipped) && syncResumeFrom && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -394,7 +394,7 @@ export function FtPlanPanel() {
             <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
               {push.busy && !push.applied ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
             </button>
-            <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong Lệch ca MISA.</span>
+            <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong khung “Ca trong MISA khác Lịch ca năm”.</span>
             <span className="text-sm text-slate-600">
               {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Chưa có ngày lễ nào trong Ngày lễ cho các tháng này"}
             </span>
@@ -445,7 +445,7 @@ export function FtPlanPanel() {
                     )}
                     {!!r.findings?.length && (
                       <ul className="mt-1 list-disc pl-5">{r.findings.slice(0, 30).map((f, i) => (
-                        <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {FINDING_TEXT[f.kind]}{f.plan || f.misa ? ` (lịch ${f.plan || "—"}, MISA ${f.misa || "—"})` : ""}</li>
+                        <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {findingText(f)}</li>
                       ))}</ul>
                     )}
                   </div>
@@ -477,12 +477,12 @@ export function FtPlanPanel() {
             <div className="flex flex-wrap items-center gap-2">
               <button className="flex items-center gap-1 text-sm font-semibold text-slate-900" onClick={() => setShowCheck((v) => !v)} aria-expanded={showCheck}>
                 {showCheck ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                {data.check ? (findings.length ? `Lệch ca MISA: ${findings.length} mục, ${byPerson.length} tài xế` : "Khớp với MISA") : "Chưa kiểm tra với MISA"}
+                {data.check ? (findings.length ? `Ca trong MISA khác Lịch ca năm: ${findings.length} chỗ, ${byPerson.length} tài xế` : "Khớp với MISA") : "Chưa kiểm tra với MISA"}
               </button>
-              {data.check && <span className="text-sm text-slate-800">kỳ {dmy(data.check.range_from)}–{dmy(data.check.range_to)} · kiểm lúc {new Date(data.check.checked_at).toLocaleString("vi-VN")}</span>}
+              {data.check && <span className="text-sm text-slate-800">từ {dmy(data.check.range_from)} đến {dmy(data.check.range_to)} · kiểm tra lúc {new Date(data.check.checked_at).toLocaleString("vi-VN")}</span>}
               <button className={`${btn} ml-auto`} disabled={busy} onClick={() => { setShowCheck(true); void reload(true); }}><RefreshCw className="h-4 w-4" />Kiểm tra lại</button>
             </div>
-            <p className="mt-1 text-xs text-slate-800">So với ca MISA đã đồng bộ (2 kỳ lương). Sau khi nhập file vào MISA, chạy đồng bộ MISA rồi bấm Kiểm tra lại. Ngày lễ và nghỉ phép không tính là lệch.</p>
+            <p className="mt-1 text-xs text-slate-800">Lịch ca năm đúng: bấm “Ghi lên MISA”. MISA đúng: sửa Lịch ca năm bên dưới. Sửa trong MISA xong thì đồng bộ MISA rồi bấm “Kiểm tra lại”. Không tính ngày lễ và nghỉ phép.</p>
             {showCheck && byPerson.length > 0 && (
               <ul className="mt-2 divide-y divide-amber-200 text-sm">
                 {byPerson.map((fs) => (
@@ -513,7 +513,7 @@ export function FtPlanPanel() {
                     )}
                     <ul className="ml-4 list-disc text-slate-700">
                       {fs.slice(0, 8).map((f, i) => (
-                        <li key={i}>{f.date ? `${dmy(f.date)}: ` : ""}{FINDING_TEXT[f.kind]}{f.date ? ` — lịch năm ${f.plan}, MISA ${f.misa}` : ""}
+                        <li key={i}>{f.date ? `${WEEKDAY_SHORT[new Date(`${f.date}T00:00:00Z`).getUTCDay()]} ${dmy(f.date)}: ` : ""}{findingText(f)}
                           {f.kind === "no_code" && f.misa && <> · <b>MISA có nhiều người cùng tên ({f.misa})</b>: ghi đúng mã vào tên Cartrack</>}</li>
                       ))}
                       {fs.length > 8 && <li>… và {fs.length - 8} ngày nữa</li>}

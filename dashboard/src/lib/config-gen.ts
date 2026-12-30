@@ -18,6 +18,10 @@ import { sharedRedis } from "./redis";
  */
 const GEN_KEY = "config:gen";
 
+/** The same stamp for leave (lib/leave-config moves it). Here so the status poll can
+ *  read it without importing the leave parser. */
+export const LEAVE_GEN_KEY = "leave:gen";
+
 function getRedis(): Redis | null {
   const url   = process.env.KV_REST_API_URL   ?? process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;

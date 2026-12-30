@@ -199,11 +199,13 @@ ever named, which is how a warning stops being read.
   so "quynh" found nothing and whatever was left in the box got written to the
   sheet, where the xlookup then failed to resolve it.
 
-  Both post-write refreshes pass `fresh=1` (`loadLeaveStatus(true)`). Not for
-  the server cache — the write path already cleared that — but because
-  `loadLeaveStatus` skips any non-fresh reload inside a 5-minute window, which
-  would leave the panel showing the row that was just deleted and invite a
-  second click onto a row nobody meant to remove.
+  Every write ends in `loadLeaveStatus(true)`: ONE request for today, tomorrow and
+  the open week. `true` because a plain reload is skipped while the leave stamp has
+  not moved, which would leave the panel showing the row that was just deleted and
+  invite a second click onto a row nobody meant to remove. Changes made elsewhere
+  arrive through the status poll's `leaveGen`. A new writer of leave must call
+  `invalidateLeaveCache(driverIds)`: it moves that stamp and drops the driver list
+  of the branches those drivers work at (`lib/psc-cache.ts`).
 - **A day off is filed against the PART-TIME TWIN too.** About a dozen people
   hold both a `DC…` and a `PT…` account and switch to the second for a trip
   running past their shift; MISA only ever names the account it charges. A full

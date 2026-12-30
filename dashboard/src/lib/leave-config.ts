@@ -1,6 +1,8 @@
 import type { DriverDuty } from "./driver-duty";
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
+import { LEAVE_GEN_KEY } from "./config-gen";
+import { dropPscDrivers } from "./psc-cache";
 import { masterLeaveGrid } from "./master-leave";
 import { addDays, timeToMins, vnDate, vnMinutesSinceMidnight } from "./time";
 import { unwrapLeaveSplitNote } from "./leave-split";
@@ -89,7 +91,6 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 // (2026-10-12, 10 GB cap). invalidateLeaveCache moves the stamp. L1_MAX_AGE_MS is the
 // backstop for a write path that forgets to invalidate — the 5-minute re-read used to
 // cover that, and the 4h L2 TTL alone would be a long time to serve stale leave.
-const LEAVE_GEN_KEY = "leave:gen";
 const L1_MAX_AGE_MS = 60 * 60 * 1000;
 // Versioned, not decoration: this blob holds a PARSE. Bump it whenever the shape
 // or the meaning of what is stored changes, or every warm server keeps serving a
@@ -139,17 +140,28 @@ function getRedis(): Redis | null {
  *  returns its response, so a fire-and-forget DELETE may never reach Redis at all. With the
  *  TTL now measured in hours rather than minutes, a lost delete is the difference between
  *  leave appearing at once and leave appearing after lunch — so it is worth the ~10ms to
- *  know it landed. */
-export async function invalidateLeaveCache(): Promise<void> {
+ *  know it landed.
+ *
+ *  `driverIds` = whose leave changed: only the branches they work at drop their driver
+ *  list (lib/psc-cache). Left out, every branch does. */
+export async function invalidateLeaveCache(driverIds?: readonly string[]): Promise<void> {
   cache = null;
   const redis = getRedis();
-  if (!redis) return;
-  try {
-    const p = redis.pipeline();
-    p.del(REDIS_KEY);
-    p.set(LEAVE_GEN_KEY, String(Date.now()));
-    await p.exec();
-  } catch { /* best-effort; the TTL is the backstop */ }
+  if (redis) {
+    try {
+      const p = redis.pipeline();
+      p.del(REDIS_KEY);
+      p.set(LEAVE_GEN_KEY, String(Date.now()));
+      await p.exec();
+    } catch { /* best-effort; the TTL is the backstop */ }
+  }
+  await dropPscDrivers(driverIds);
+}
+
+/** The stamp the leave in memory was read under, so the dashboard can tell from its
+ *  status poll whether anything changed since. Null when unknown. */
+export function leaveStamp(): string | null {
+  return cache?.gen ?? null;
 }
 
 /** Current leave stamp; "0" before the first invalidation ever, null when Redis is
@@ -192,6 +204,9 @@ export interface LeaveOnDate {
   /** Hours + PSCs the config gives this driver on the date (leave panel only,
    *  added by /api/leave-status — lib/driver-duty.ts). */
   duty?: DriverDuty;
+  /** Bảng ca's shift that day, "06:30–15:30"; null = Bảng ca has none, absent =
+   *  not read (leave panel only — lib/leave-shift.ts). */
+  shift?: string | null;
 }
 
 /**

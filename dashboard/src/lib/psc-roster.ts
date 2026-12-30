@@ -17,7 +17,8 @@
 import type { Mapping } from "./types";
 import type { LeaveEntry } from "./leave-config";
 import { leaveEntriesOnDate } from "./leave-config";
-import { dutySegments, formatBlocks, type DutySegment } from "./driver-duty";
+import { dutySegments, type DutySegment } from "./driver-duty";
+import { formatBlocks } from "./duty-label";
 import { driverDisplayName, staffCode } from "./display-names";
 import { employmentOf } from "./driver-label";
 import { proxyKind } from "./proxy-drivers";

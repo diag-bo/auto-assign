@@ -138,3 +138,14 @@ Already done — do not redo:
 - Posted roster pictures now live in Cartrack, not on our site: Zalo re-fetched the
   picture on every driver view, 31 calls (8 fresh drawings) on the morning of
   2026-11-13 once the 1-day copy expired. Driver views now cost nothing (2026-11-13).
+- Leave follows changes, not a clock (2026-12-30). The status poll carries the leave
+  stamp (`leaveGen`, in the same MGET as the switch, so no extra Redis command) and the
+  dashboard re-reads /api/leave-status only when it moved, or after 30 min on returning to
+  the tab (was 5 min). A dashboard left open now shows a newly filed leave within one
+  poll; before, not until someone switched tabs and back. A write re-reads once, week
+  grid included (`picked`), where it was two or three requests. The route reads its
+  sources side by side and the rules once per tab, not per date.
+- /qr's driver list keeps its 2 h CDN copy, but a leave or route change drops it at once
+  (`lib/psc-cache.ts`, cache tags, free on Hobby): a leave only for the branches that
+  driver works at, a rule or Sunday roster for all. The cost is one rebuild per dropped
+  branch, when that branch next opens the page (2026-12-30).

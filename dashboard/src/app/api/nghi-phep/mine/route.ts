@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       await dropResignCovers(accountId, entries.find((e) => e.leave_id === leave.items[0].leave_id)!.leave_from)
         .catch((e) => console.error("[nghi-phep/mine] resign covers", e));
     }
-    await invalidateLeaveCache();
+    await invalidateLeaveCache(w.ids);
     // The substitute's own "Thay ca" rows were derived from this leave.
     if (leave.subs.length) {
       await reconcileThayCa().catch((e) => console.error("[nghi-phep/mine] thay ca reconcile", e));

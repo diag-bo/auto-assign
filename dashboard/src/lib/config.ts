@@ -13,6 +13,7 @@ import { vnDate, vnIsSunday, vnTimestamp } from "./time";
 import { mergeSundayOverlaps } from "./sunday-roster";
 import { looksAutoCreated, scopedDropoffName } from "./unmapped-row";
 import { GEN_KEY, readConfigGen } from "./config-gen";
+import { dropPscDrivers } from "./psc-cache";
 import { masterRuleRows, inactiveMasterClientIds } from "./master-store";
 import { activeLocationRules } from "./location-status";
 import { sbSelectAll } from "./supabase-rest";
@@ -107,16 +108,19 @@ const DRIVERS_TTL_MS = 5 * 60 * 1000;
 /** Clears this instance AND bumps the shared stamp, so every other warm instance drops its
  *  copy on its next load. Best-effort on the Redis write: a failure degrades to the old
  *  behaviour (this instance only), never to an error. */
-export async function invalidateConfigCache(): Promise<void> {
+/** `rulesChanged: false` = re-read for another reason; the branches keep their driver lists. */
+export async function invalidateConfigCache({ rulesChanged = true } = {}): Promise<void> {
   invalidateDayConfigCache();
   cachedConfig = null;
   cachedDay = "";
   cachedGen = null;
   const redis = getRedis();
-  if (!redis) return;
-  try {
-    await redis.set(GEN_KEY, String(Date.now()));
-  } catch { /* best-effort */ }
+  if (redis) {
+    try {
+      await redis.set(GEN_KEY, String(Date.now()));
+    } catch { /* best-effort */ }
+  }
+  if (rulesChanged) await dropPscDrivers();
 }
 
 export function invalidateDriversCache(): void {

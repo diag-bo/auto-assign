@@ -3836,7 +3836,7 @@ export async function autoAssignCycle(
     let published = config;
     if ((await Promise.all(gapWrites)).some(Boolean)) {
       try {
-        await invalidateConfigCache();
+        await invalidateConfigCache({ rulesChanged: false });
         published = (await loadConfig()) ?? config;
       } catch (e) {
         log(`Config refresh after new coverage gap failed: ${e}`, "WARN");

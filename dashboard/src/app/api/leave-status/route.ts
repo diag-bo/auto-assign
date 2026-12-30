@@ -5,6 +5,7 @@ import {
   leaveEntriesOnDate,
   invalidLeaveRowsOnDate,
   invalidateLeaveCache,
+  leaveStamp,
   spanningLeaveRows,
   holdsRouteOn,
   loadLeaveEntriesStrict,
@@ -12,7 +13,9 @@ import {
   type LeaveOnDate,
 } from "@/lib/leave-config";
 import { driverDuty, loadClientPsc, rulePscs } from "@/lib/driver-duty";
-import { mappingsForDate } from "@/lib/day-config";
+import { configTabForDate, mappingsForDate } from "@/lib/day-config";
+import { loadLeaveShifts } from "@/lib/leave-shift";
+import { dayKey } from "@/lib/pay-days";
 import { dropResignCovers, endResignationOn, ensureResignCover } from "@/lib/resignation-write";
 import { LeaveWriteError, type LeaveSubWrite } from "@/lib/leave-rows";
 import { deleteMasterLeave, editMasterLeaveSubs, splitMasterLeave } from "@/lib/master-leave";
@@ -28,19 +31,19 @@ export const preferredRegion = "sin1";
 
 /** GET — drivers on leave today and tomorrow (Saigon dates), from the Leave
  *  Status sheet. Powers the dashboard "Cần xử lý" leave-status panel.
- *  `?fresh=1` busts the 5-min sheet cache first (dashboard settings sync button).
+ *  Always asks the shared stamp first (one tiny read), so an edit made through another
+ *  server shows at once; `gen` in the answer is that stamp.
  *
  *  `?date=YYYY-MM-DD[&days=N]` adds those days under `picked`, for the panel's
  *  week view. It costs nothing: `loadLeaveEntries` already returns the whole
  *  sheet — every row, every date — and today and tomorrow are just two filters
  *  over it. A week is seven more filters over the SAME cached parse, so no sheet
- *  read, no upstream call, and deliberately no `fresh` of its own: a week the
- *  supervisor is paging through is not a reason to re-download the tab. That is
- *  why the panel asks for a whole week in one request rather than seven. */
+ *  read, no upstream call. That is why the panel asks for a whole week in one request
+ *  rather than seven, and why the dashboard re-reads everything with ONE request
+ *  after a write while a week is open. */
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
-    const fresh = !!url.searchParams.get("fresh");
     const asked = (url.searchParams.get("date") ?? "").trim();
     // Refused rather than coerced. A malformed date silently answered with
     // today's rows would read as "nobody is off then", which is the one wrong
@@ -55,34 +58,52 @@ export async function GET(req: NextRequest) {
     // of them. A fortnight covers the week view and its neighbours.
     const askedDays = Number(url.searchParams.get("days") ?? "1");
     const days = Number.isFinite(askedDays) ? Math.min(Math.max(Math.trunc(askedDays), 1), 14) : 1;
-    // fresh=1 revalidates rather than forcing: every write already bumped the
-    // shared stamp, so this only has to look past this instance's L1 window.
-    const entries = await loadLeaveEntries(fresh ? "revalidate" : false);
-    // Shares the same cached parse as the call above — no second sheet read.
-    const dropped = await loadInvalidLeaveRows();
-    const suppressed = await loadLeaveSuppressions();
     const today = vnDate();
     const tomorrow = addDays(today, 1);
     const dates = [today, tomorrow, ...(picked ? Array.from({ length: days }, (_, i) => addDays(picked, i)) : [])];
     // A resigned driver is listed on every date the rules still give them work
     // (holdsRouteOn). An unreadable config lists nobody extra rather than
     // everyone who ever resigned.
-    const rulesByDate = new Map(await Promise.all(dates.map(async (d) => [d, await mappingsForDate(d)] as const)));
+    //
+    // Read side by side, and the rules once per tab (weekday / Sunday), not per date:
+    // each ask costs a Redis read even when the rules are already in memory.
+    const byTab = new Map<string, ReturnType<typeof mappingsForDate>>();
+    const rulesFor = (d: string) => {
+      const tab = configTabForDate(d);
+      const p = byTab.get(tab) ?? mappingsForDate(d);
+      byTab.set(tab, p);
+      return p;
+    };
+    const [entries, suppressed, clientPsc, rulesByDate] = await Promise.all([
+      loadLeaveEntries("revalidate"),
+      loadLeaveSuppressions(),
+      loadClientPsc(),
+      Promise.all(dates.map(async (d) => [d, await rulesFor(d)] as const)).then((r) => new Map(r)),
+    ]);
+    const gen = leaveStamp();
+    // Shares the same cached parse as the entries — no second read.
+    const dropped = await loadInvalidLeaveRows();
     const holds = new Map(dates.map((d) => {
       const rules = rulesByDate.get(d);
       return [d, (id: string) => !!rules && holdsRouteOn(id, rules)] as const;
     }));
     // Each listed driver's hours + PSCs that day (lib/driver-duty.ts): off the
     // rules just read, plus one per-instance-per-day client → default drop-off PSC map.
-    const clientPsc = await loadClientPsc();
+    // And their shift from Bảng ca: only these drivers, only these dates.
+    const listed = new Map(dates.map((d) => [d, leaveEntriesOnDate(d, entries, holds.get(d))] as const));
+    const shifts = await loadLeaveShifts([...listed.values()].flat().map((e) => e.driver_id), dates);
     const onDate = (date: string): LeaveOnDate[] => {
-      const list = leaveEntriesOnDate(date, entries, holds.get(date));
+      const list = listed.get(date) ?? [];
       const rules = rulesByDate.get(date);
-      if (!rules || list.length === 0) return list;
-      const duty = driverDuty(list.map((e) => e.driver_id), rules, (m) => rulePscs(m, clientPsc));
-      return list.map((e) => (duty[e.driver_id] ? { ...e, duty: duty[e.driver_id] } : e));
+      const duty = rules && list.length ? driverDuty(list.map((e) => e.driver_id), rules, (m) => rulePscs(m, clientPsc)) : {};
+      return list.map((e) => ({
+        ...e,
+        ...(duty[e.driver_id] ? { duty: duty[e.driver_id] } : {}),
+        ...(shifts ? { shift: shifts.get(dayKey(e.driver_id, date)) ?? null } : {}),
+      }));
     };
     return NextResponse.json({
+      gen,
       today: onDate(today),
       tomorrow: onDate(tomorrow),
       // Rows the loader could not attach to a driver, so the panel can ask for a
@@ -220,7 +241,7 @@ export async function POST(req: NextRequest) {
       const resigned = resignationOn(driver_id, cover_date, (await loadLeaveEntriesStrict()).entries);
       if (!resigned) return bad("Tài xế không còn nghỉ việc ngày này — Refresh");
       await ensureResignCover(driver_id, resigned.driver_name, cover_date);
-      await invalidateLeaveCache();
+      await invalidateLeaveCache([driver_id]);
       // The date's own row, whatever it carried: what the editor shows is that
       // date's cover, so saving replaces it (an empty list clears it).
       identity = { driver_id, leave_from: cover_date, timeLabel: null, loai_nghi: "Nghỉ nguyên buổi" };
@@ -244,7 +265,7 @@ export async function POST(req: NextRequest) {
         ? await editMasterLeaveSubs(identity, clean, true)
         : await editMasterLeaveSubs(identity, clean, false);
     }
-    await invalidateLeaveCache();
+    await invalidateLeaveCache([driver_id]);
 
     // Being named as a substitute means working that day, so a sub who had
     // resigned is back: their resignation ends the day before.
@@ -256,7 +277,7 @@ export async function POST(req: NextRequest) {
       const name = await endResignationOn(subId, workDate);
       if (name) ended.push(name);
     }
-    if (ended.length) await invalidateLeaveCache();
+    if (ended.length) await invalidateLeaveCache(clean.map((s) => idByName.get(s.name)!));
     const endedNote = ended.length
       ? `Đã kết thúc nghỉ việc của ${ended.join(", ")} từ ${workDate.slice(8, 10)}/${workDate.slice(5, 7)}.`
       : null;
@@ -327,7 +348,7 @@ export async function DELETE(req: NextRequest) {
     });
     // A resignation's per-date covers mean nothing without it.
     if (deleted.loai_nghi === "Nghỉ việc") await dropResignCovers(driver_id, deleted.leave_from);
-    await invalidateLeaveCache();
+    await invalidateLeaveCache([driver_id]);
 
     // The row is gone; now make it STAY gone. Without this line the MISA sync
     // re-derives the same day at 04:45 and writes it straight back, which is the

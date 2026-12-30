@@ -43,6 +43,8 @@ const bundle: StatusBundle = {
   overlaps: [{ customer_id: "C1", kind: "fixed", pickup_name: "BRA - D015", drivers: ["An", "Bình"], window: "15:00–16:00" }],
   parsedAt: "2026-09-01 05:30:00",
   branchRules: { C1: [{ rule_id: 900, revision: 1, driver: "An", start: "05:45", end: "07:30" }] },
+  batchArrivals: [],
+  leaveGen: "1",
 };
 
 const out = statusPayload(bundle, null) as Record<string, unknown>;

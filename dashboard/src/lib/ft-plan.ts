@@ -279,11 +279,19 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
   return out.filter(showPlanAlert).sort((a, b) => a.full_name.localeCompare(b.full_name, "vi") || (a.date ?? "").localeCompare(b.date ?? ""));
 }
 
-export const FINDING_TEXT: Record<FtFinding["kind"], string> = {
-  missing: "MISA thiếu ca", extra: "MISA có ca, lịch năm nghỉ", hours: "Khác giờ",
-  not_in_plan: "Có ca trong MISA, chưa có trong lịch năm", not_in_misa: "Không có ca trong MISA",
-  no_code: "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau tự gán mã theo tên (hoặc ghi mã vào tên Cartrack)",
-};
+/** One difference as a sentence that names both sides ("Lịch ca năm" is ours). The
+ *  old "MISA có ca, lịch năm nghỉ — lịch năm Nghỉ, MISA 13:32–15:30" said it twice
+ *  and still read as a riddle (user, 2026-12-30). */
+export function findingText(f: Pick<FtFinding, "kind" | "plan" | "misa">): string {
+  switch (f.kind) {
+    case "missing": return `Lịch ca năm có ca ${f.plan}, nhưng MISA không có ca`;
+    case "extra": return `Lịch ca năm là ngày nghỉ, nhưng MISA có ca ${f.misa}`;
+    case "hours": return `Lịch ca năm ${f.plan}, nhưng MISA ${f.misa}`;
+    case "not_in_plan": return "MISA có ca, nhưng Lịch ca năm chưa có người này";
+    case "not_in_misa": return "Lịch ca năm có ca, nhưng MISA không có ca nào của người này";
+    case "no_code": return "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau tự gán mã theo tên (hoặc ghi mã vào tên Cartrack)";
+  }
+}
 
 /** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a
  *  plan on any of those days, ordered by staff code; holidays blank. A person in

@@ -15,7 +15,7 @@ import { type HeldJob } from "./note-review-panel";
 import { JobAdminPanel, type JobAdminRequest } from "./job-admin-panel";
 import { FailedJobsPanel, type ScheduleErrorRow } from "./failed-jobs-panel";
 import type { StuckBatch } from "@/lib/batch-arrival";
-import { LeaveStatusPanel } from "./leave-status-panel";
+import { DAYS_IN_WEEK, LeaveStatusPanel, type LeaveWeek } from "./leave-status-panel";
 import { ConfigTodoPanel } from "./config-todo-panel";
 import { SheetAlarmBanner } from "./sheet-alarm-banner";
 import { IssueReporter } from "./issue-reporter";
@@ -126,9 +126,11 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const [warnings, setWarnings] = useState<PickupWarning[]>([]);
   const [warningsAt, setWarningsAt] = useState<string | null>(null);
   const [batchArrivals, setBatchArrivals] = useState<StuckBatch[]>([]);
-  /** Counts explicit leave refreshes, so the leave panel's week grid — which
-   *  owns a fetch of its own — re-reads after a source sync completes. */
-  const [leaveRefreshKey, setLeaveRefreshKey] = useState(0);
+  /** The week open in the leave panel: which one, and its days from the last reload.
+   *  One request reads both days AND that week; it used to be two or three a write. */
+  const leaveWeekRef = useRef<string | null>(null);
+  const [leaveWeek, setLeaveWeek] = useState<LeaveWeek | null>(null);
+  const onLeaveWeekShown = useCallback((from: string | null) => { leaveWeekRef.current = from; }, []);
   const [leavePanelOpen, setLeavePanelOpen] = useState(false);
   const [configRefreshKey, setConfigRefreshKey] = useState(0);
   const [syncingSource, setSyncingSource] = useState<"cartrack" | "labcenter" | null>(null);
@@ -223,10 +225,13 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const FAILED_DISMISS_MS = 4 * 60_000;
   const dismissedFailedRef = useRef<Map<number, number>>(new Map());
 
-  // Mirrors REDIS_TTL_S in lib/leave-config: below this the leave endpoint answers from
-  // its own Redis copy, so an automatic reload cannot return anything new. Raising it
-  // there means raising it here.
-  const LEAVE_CACHE_MS = 5 * 60_000;
+  // The status poll says when leave changed (`leaveGen`), so coming back to the tab only
+  // re-reads after this long, for what the stamp does not cover (routes, Bảng ca).
+  // Without a stamp (Redis down) it is the old 5 minutes.
+  const LEAVE_CACHE_MS = 30 * 60_000;
+  const LEAVE_NO_STAMP_MS = 5 * 60_000;
+  /** The stamp the leave on screen was read under; null = unknown. */
+  const leaveGenRef = useRef<string | null>(null);
   const lastLeaveAtRef = useRef(0);
   const lastLeaveDayRef = useRef("");
   const syncStatus = useCallback(async () => {
@@ -276,7 +281,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         for (const [id, exp] of dismissed) if (exp <= now) dismissed.delete(id);
         setFailed((data.failed as FailedJob[]).filter((j) => !dismissed.has(j.job_id)));
       }
-      return data as PollStatus & { now?: number };
+      return data as PollStatus & { now?: number; leaveGen?: string | null };
     } catch {
       /* transient network error — keep last known state */
       return null;
@@ -299,37 +304,34 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
     }
   }, []);
 
-  // Leave status (today + tomorrow) for the Cần xử lý tab. Backed by a 5-min
-  // sheet cache server-side, so loading on mount + manual refresh is enough —
-  // no need to poll it on the 90s status cadence.
-  // `fresh` (used by Đồng bộ cài đặt) busts the server-side 5-min sheet cache so a
-  // supervisor's edit shows at once. On failure we flag an error but keep the
+  // Leave status (today + tomorrow) for the Cần xử lý tab. Read on mount, after a write
+  // here, and when the status poll's stamp says someone else changed leave.
+  // `fresh` skips the guard below, so an edit shows at once. On failure we flag an error but keep the
   // last-known lists — the panel shows an error line only when it has nothing,
   // so a transient blip never renders as a false "nobody's on leave".
   // Callers that have just WRITTEN to the leave sheet (a substitute filled, a row
-  // deleted) must pass fresh=true. Not for the server cache — the write path
-  // already cleared that — but because the skip-guard below would otherwise
+  // deleted) must pass fresh=true: the skip-guard below would otherwise
   // swallow the reload entirely and leave the panel showing the row that was
   // just removed. A supervisor then clicks Xoá a second time, and the second
   // click either takes a duplicate they meant to keep or fails as "not found".
   const loadLeaveStatus = useCallback(async (fresh = false) => {
-    // Skip an automatic reload the server could only answer from cache. This fires on
-    // every visibility resume, and loadLeaveEntries holds a 5-minute Redis copy — so
-    // inside that window the response is identical by construction, and 255 calls in 12h
-    // bought 30s of CPU re-parsing an unchanged value. Two things still always go through:
-    // `fresh` (the settings sync button, which busts the server cache), and a change of VN date,
+    // Skip an automatic reload that could not show anything new. This fires on every
+    // visibility resume: 255 calls in 12h bought 30s of CPU re-parsing an unchanged value.
+    // Two things still always go through: `fresh`, and a change of VN date,
     // so a tab left open past midnight still drops yesterday's roster from "Hôm nay".
     const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
-    if (!fresh && today === lastLeaveDayRef.current && Date.now() - lastLeaveAtRef.current < LEAVE_CACHE_MS) return true;
+    if (!fresh && today === lastLeaveDayRef.current && Date.now() - lastLeaveAtRef.current < (leaveGenRef.current ? LEAVE_CACHE_MS : LEAVE_NO_STAMP_MS)) return true;
     lastLeaveAtRef.current = Date.now();
     lastLeaveDayRef.current = today;
     try {
-      const res = await fetch(`/api/leave-status${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+      const week = leaveWeekRef.current;
+      const res = await fetch(`/api/leave-status${week ? `?date=${week}&days=${DAYS_IN_WEEK}` : ""}`, { cache: "no-store" });
       if (!res.ok) {
         setLeave((prev) => ({ ...prev, error: true }));
         return false;
       }
       const data = await res.json();
+      leaveGenRef.current = typeof data.gen === "string" ? data.gen : null;
       setLeave({
         today: Array.isArray(data.today) ? data.today : [],
         tomorrow: Array.isArray(data.tomorrow) ? data.tomorrow : [],
@@ -339,13 +341,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
         suppressedUnreadable: !!data.suppressed_unreadable,
         error: false,
       });
-      // Tell the leave panel's week grid to re-read as well. It owns a separate
-      // fetch that nothing else re-issues, so before this a refresh re-read
-      // today and tomorrow and left the rest of the week on screen unchanged —
-      // which is what a row added straight into the workbook looked like:
-      // absent, however many times Đồng bộ cài đặt was pressed. Bumped only on an
-      // explicit refresh, so the ordinary poll does not force a sheet read.
-      if (fresh) setLeaveRefreshKey((k) => k + 1);
+      if (Array.isArray(data.picked?.days)) setLeaveWeek({ from: String(data.picked.from), days: data.picked.days });
       return true;
     } catch {
       setLeave((prev) => ({ ...prev, error: true }));
@@ -547,6 +543,9 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       const mine = ++gen;
       timer = null;
       const data = await syncStatus();
+      // Someone else changed leave since the rows on screen were read (a driver filed,
+      // another admin named a substitute): read it now, not on the next visit to the tab.
+      if (data?.leaveGen && leaveGenRef.current && data.leaveGen !== leaveGenRef.current) void loadLeaveStatus(true);
       if (mine !== gen || document.hidden) return;
       // Server time: the heartbeat stamps are the server's, a phone's clock may not be.
       const now = typeof data?.now === "number" ? data.now : Date.now();
@@ -1027,7 +1026,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
           )}
           {shiftCheckCount > 0 && (
             <button onClick={() => setRightTab("ftplan")} className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-relaxed text-amber-900 shrink-0 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-blue-600">
-              <span className="font-semibold">Lệch ca MISA: {shiftCheckCount} mục</span> — ca trong MISA khác Lịch ca năm. Mở Lịch ca năm để xem.
+              <span className="font-semibold">Ca trong MISA khác Lịch ca năm: {shiftCheckCount} chỗ.</span> Bấm để xem và sửa.
             </button>
           )}
           <RemovedCartrackClients refreshKey={configRefreshKey} onDeleted={async()=>{await syncSettings();setConfigRefreshKey(key=>key+1);}} />
@@ -1131,7 +1130,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
                       error={leave.error}
                       drivers={drivers}
                       onRefresh={async () => { await loadLeaveStatus(true); }}
-                      refreshKey={leaveRefreshKey}
+                      week={leaveWeek}
+                      onWeekShown={onLeaveWeekShown}
                       open={leavePanelOpen}
                       onOpenChange={setLeavePanelOpen}
                     />

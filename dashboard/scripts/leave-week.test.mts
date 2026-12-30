@@ -26,7 +26,7 @@
  *   npx tsx scripts/leave-week.test.mts
  */
 
-import { weekStartOf, mergePeople } from "../src/components/leave-status-panel";
+import { weekStartOf, mergePeople, uncoveredItems, onEachAccount } from "../src/components/leave-status-panel";
 
 let failures = 0;
 const eq = (label: string, got: unknown, want: unknown) => {
@@ -149,6 +149,30 @@ console.log("what the line says");
   ]);
   eq("lines come out ordered by the person, in vi", cells.map((c) => c.name).join(", "),
     "Đặng An, Trần Ánh");
+}
+
+console.log("one line for FT and PT in Cần xử lý");
+{
+  const ft = "F - P - DC100011 Nguyễn Văn Minh", pt = "P - P - PT100011 Nguyễn Văn Minh";
+  const lines = (...g: ReturnType<typeof group>[]) => uncoveredItems(g).map((i) => i.parts.map((p) => p.driver_id).join("+")).join(" | ");
+  eq("both open → one line, full-time first", lines(group("pt", pt), group("ft", ft)), "ft+pt");
+  eq("FT covered → only PT is left", lines(group("ft", ft, { subs: [someone] }), group("pt", pt)), "pt");
+  eq("and it keeps the line's key", uncoveredItems([group("ft", ft, { subs: [someone] }), group("pt", pt)])[0].key,
+    uncoveredItems([group("ft", ft), group("pt", pt)])[0].key);
+  eq("a resignation without routes never joins", lines(group("ft", ft, { loai_nghi: "Nghỉ việc" }), group("pt", pt)), "pt");
+  eq("a Thay ca stays its own line", lines(group("ft", ft), group("pt", pt, { loai_nghi: "Thay ca" })), "ft | pt");
+  eq("two full-time namesakes stay two lines", lines(group("a", "F - C - DC100001 Nguyễn Văn Hùng"), group("b", "F - P - DC100002 Nguyễn Văn Hùng")), "a | b");
+
+  const [{ parts }] = uncoveredItems([group("ft", ft), group("pt", pt)]);
+  const run = async (failOn: string | null) => {
+    const seen: string[] = []; let half = "";
+    const ok = await onEachAccount(parts, async (p, more) => { seen.push(`${p.driver_id}${more ? "…" : ""}`); return p.driver_id !== failOn; },
+      (done, open) => { half = `${done.driver_id} done, ${open.driver_id} open`; });
+    return `${ok} ${seen.join(",")} ${half}`.trim();
+  };
+  eq("both records written, only the second reports", await run(null), "true ft…,pt");
+  eq("first fails → the second is not touched", await run("ft"), "false ft…");
+  eq("second fails → says which is done", await run("pt"), "false ft…,pt ft done, pt open");
 }
 
 console.log(failures === 0 ? "\nAll leave-week checks passed" : `\n${failures} check(s) failed`);

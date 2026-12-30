@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave-config";
 import type { LeaveSuppression } from "@/lib/leave-suppression";
 import type { DriverDuty } from "@/lib/driver-duty";
+import { combineDuty, combineShifts, routeHours } from "@/lib/duty-label";
 import type { ConfigDriver } from "@/lib/types";
 import { addDays, vnDate } from "@/lib/time";
 import {
@@ -16,7 +17,7 @@ import {
   type Employment,
 } from "@/lib/driver-label";
 import { normalizeDriverName } from "@/lib/driver-match";
-import { DriverName } from "./driver-name";
+import { DriverName, EmploymentChip } from "./driver-name";
 import { DriverCombobox } from "./driver-combobox";
 import { THAY_CA_LABEL } from "@/lib/thay-ca";
 import { HoverPanel } from "./hover-panel";
@@ -75,6 +76,8 @@ interface DriverGroup {
   rows: LeaveRowView[];
   /** Hours + PSCs the config gives them that day, when the route sent it. */
   duty?: DriverDuty;
+  /** Bảng ca's shift that day; null = none, undefined = not read. */
+  shift?: string | null;
 }
 
 function groupByDriver(drivers: LeaveOnDate[]): DriverGroup[] {
@@ -90,6 +93,7 @@ function groupByDriver(drivers: LeaveOnDate[]): DriverGroup[] {
         leave_from: d.leave_from,
         rows: [row],
         duty: d.duty,
+        shift: d.shift,
       });
     } else {
       g.duty ??= d.duty;
@@ -969,6 +973,11 @@ function makeFillSubs(onRefresh: RefreshFn): FillSubsFn {
         toast.error(data.error ?? `HTTP ${res.status}`);
         return false;
       }
+      if (options.more) {
+        if (data.warning) toast.warning(String(data.warning));
+        if (data.thayCaWarning) toast.error(String(data.thayCaWarning));
+        return true;
+      }
       // The write LANDED either way — a warning here is about what happens
       // next, not about whether it saved, and a bare warning read as a failure.
       const saved = data.split
@@ -996,6 +1005,8 @@ export type FillSubsFn = (
     split?: boolean;
     /** Snapshot shown by the editor; the API rejects a stale overwrite. */
     expectedSubs?: { name: string; from: string | null; to: string | null }[];
+    /** First of the two accounts of one row: the second write reports and refreshes. */
+    more?: boolean;
   },
 ) => Promise<boolean>;
 
@@ -1012,7 +1023,7 @@ export type LeaveRowIdentity = {
   cover_date?: string;
 };
 
-export type DeleteRowFn = (identity: LeaveRowIdentity) => Promise<boolean>;
+export type DeleteRowFn = (identity: LeaveRowIdentity, options?: { more?: boolean }) => Promise<boolean>;
 
 /** "2026-09-04" → "04/09"; a range collapses to one date when both ends match. */
 function rangeLabel(from: string, to: string | null): string {
@@ -1022,7 +1033,7 @@ function rangeLabel(from: string, to: string | null): string {
 /** Delete one leave row from the sheet. Shared by the "Cần xử lý" list and the
  *  reference panel, exactly as makeFillSubs is, so both go through one path. */
 function makeDeleteRow(onRefresh: RefreshFn): DeleteRowFn {
-  return async (identity) => {
+  return async (identity, options = {}) => {
     try {
       const res = await fetch("/api/leave-status", {
         method: "DELETE",
@@ -1033,6 +1044,11 @@ function makeDeleteRow(onRefresh: RefreshFn): DeleteRowFn {
       if (!res.ok || !data.ok) {
         toast.error(data.error ?? `HTTP ${res.status}`);
         return false;
+      }
+      if (options.more) {
+        if (data.warning) toast.warning(String(data.warning));
+        if (data.thayCaWarning) toast.error(String(data.thayCaWarning));
+        return true;
       }
       const d = data.deleted ?? {};
       // Name the dates that actually went. A hand-typed row can span several
@@ -1052,6 +1068,24 @@ function makeDeleteRow(onRefresh: RefreshFn): DeleteRowFn {
 }
 
 /**
+ * Runs one action on each account behind a row, in order, stopping at the first
+ * failure. They are separate records with no shared transaction, so a stop half way
+ * says exactly which account is done — and re-reads, so the row left is the open one.
+ */
+export async function onEachAccount(
+  parts: UncoveredRow[],
+  run: (part: UncoveredRow, more: boolean) => Promise<boolean>,
+  halfDone: (done: UncoveredRow, open: UncoveredRow) => void | Promise<void>,
+): Promise<boolean> {
+  for (const [i, part] of parts.entries()) {
+    if (await run(part, i < parts.length - 1)) continue;
+    if (i > 0) await halfDone(parts[i - 1], part);
+    return false;
+  }
+  return true;
+}
+
+/**
  * Two-click delete for one leave row.
  *
  * Armed state rather than a window.confirm: this sits inside a list that
@@ -1062,9 +1096,12 @@ function makeDeleteRow(onRefresh: RefreshFn): DeleteRowFn {
 function DeleteRowButton({
   identity,
   onDelete,
+  choices,
 }: {
   identity: LeaveRowIdentity;
   onDelete: DeleteRowFn;
+  /** A row standing for two records: which of them to remove, said on the button. */
+  choices?: { label: string; run: () => Promise<boolean> }[];
 }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1082,13 +1119,15 @@ function DeleteRowButton({
   }
   return (
     <span className="inline-flex items-center gap-1">
-      <span className="text-[11px] font-semibold text-red-700">Xoá dòng này?</span>
+      <span className="text-[11px] font-semibold text-red-700">{choices ? "Xoá ngày nghỉ của:" : "Xoá dòng này?"}</span>
+      {(choices ?? [{ label: "Xoá", run: () => onDelete(identity) }]).map((choice) => (
       <button
+        key={choice.label}
         type="button"
         disabled={busy}
         onClick={async () => {
           setBusy(true);
-          await onDelete(identity);
+          await choice.run();
           // Unconditional: on success the row is gone (or, for a duplicate
           // pair, the record row is untouched on purpose — see
           // replaceLeaveSubs's doc comment) and this button either unmounts
@@ -1100,8 +1139,9 @@ function DeleteRowButton({
         }}
         className="rounded border border-red-500 bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-60"
       >
-        {busy ? "Đang xoá…" : "Xoá"}
+        {busy ? "Đang xoá…" : choice.label}
       </button>
+      ))}
       <button
         type="button"
         disabled={busy}
@@ -1127,7 +1167,9 @@ function SubEditor({
   drivers,
   initial,
   allowSplit = true,
+  hours = true,
   onSave,
+  onSaved,
   onCancel,
 }: {
   row: LeaveRowView;
@@ -1138,6 +1180,11 @@ function SubEditor({
    *  the original "+ Thêm" case, which starts from one empty block. */
   initial?: SubBlock[];
   allowSplit?: boolean;
+  /** False = no time fields: one name for two records whose leave hours differ,
+   *  each keeping its own. */
+  hours?: boolean;
+  /** After a save, instead of closing. */
+  onSaved?: () => void;
   onSave: (
     subs: { name: string; from: string | null; to: string | null }[],
     split: boolean,
@@ -1184,7 +1231,7 @@ function SubEditor({
       isSplit,
     );
     setBusy(false);
-    if (ok) onCancel();
+    if (ok) (onSaved ?? onCancel)();
   };
 
   return (
@@ -1204,9 +1251,11 @@ function SubEditor({
             ariaLabel="Chọn người thay"
             className="flex min-w-[140px] flex-1 flex-wrap items-center gap-1 rounded border border-slate-300 bg-white px-1 py-0.5 focus-within:ring-2 focus-within:ring-indigo-400/50"
           />
+          {hours && <>
           <TimeSelect label="Từ giờ" value={b.from} onChange={(v) => patch(i, { from: v })} />
           <span className="text-slate-400 text-[11px]">→</span>
           <TimeSelect label="Đến giờ" value={b.to} after={b.from || undefined} onChange={(v) => patch(i, { to: v })} />
+          </>}
           {blocks.length > 1 && (
             <button
               type="button"
@@ -1343,37 +1392,26 @@ function makeRestoreRow(onRefresh: RefreshFn): DeleteRowFn {
 const DUTY_PSC_SHOWN = 4;
 
 /**
- * The driver's day as the config has it: working hours (clock) and the PSCs
- * their rules sit under (pin). Solid chip = they are the fixed driver there,
- * dashed = one of a smart pool. Per-PSC hours ride in the chip only when the
- * fixed PSCs keep different hours; otherwise they are on hover. Hours follow
- * the same language: plain = fixed rule, dashed = only as one of a smart pool.
+ * ONE time, the driver's shift on Bảng ca (clock), and the PSCs their config rules
+ * sit under (pin). Route hours differ from the shift, so they stay on hover; they
+ * take the shift's place, labelled "tuyến", only when Bảng ca has none that day.
+ * Solid chip = they are the fixed driver there, dashed = one of a smart pool.
  */
-function DutyLine({ duty }: { duty?: DriverDuty }) {
-  if (!duty || (duty.hours.length === 0 && duty.pscs.length === 0)) return null;
-  const fixed = duty.pscs.filter((p) => p.fixed);
-  const shown = duty.pscs.slice(0, DUTY_PSC_SHOWN);
-  const rest = duty.pscs.slice(DUTY_PSC_SHOWN);
-  const overall = duty.hours.join(", ");
-  // Older cached responses carry no segments: fall back to the fixed-first hours.
-  const segments = duty.segments ?? duty.hours.map((text) => ({ text, fixed: !duty.smartOnly }));
-  const inlineHours = fixed.length > 1 && fixed.length <= 3 && fixed.some((p) => p.hours.join(", ") !== overall);
+function DutyLine({ duty, shift }: { duty?: DriverDuty; shift?: string | null }) {
+  const pscs = duty?.pscs ?? [];
+  const shown = pscs.slice(0, DUTY_PSC_SHOWN);
+  const rest = pscs.slice(DUTY_PSC_SHOWN);
+  const route = duty ? routeHours(duty) : null;
+  if (!shift && !route?.day && pscs.length === 0) return null;
+  const routeText = route?.day ? `Giờ tuyến trong config: ${route.day}${route.split ? ` (${route.split})` : ""}` : "";
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
-      {segments.length > 0 && (
-        <span className="inline-flex flex-wrap items-center gap-1">
+      {(shift || shift === null || route?.day) && (
+        <span className="inline-flex items-center gap-1" title={[shift ? "Ca theo Bảng ca" : shift === null ? "Bảng ca không có ca ngày này" : "", routeText].filter(Boolean).join(" · ")}>
           <Clock className="size-3 text-slate-400" aria-hidden="true" />
-          {segments.map((g) => (
-            <span
-              key={g.text}
-              title={g.fixed ? "Giờ làm theo config (tuyến cố định)" : "Giờ làm theo config (trong nhóm smart)"}
-              className={g.fixed
-                ? "font-mono"
-                : "rounded border border-dashed border-slate-300 px-1 font-mono text-slate-500"}
-            >
-              {g.text}
-            </span>
-          ))}
+          {shift
+            ? <span className="font-mono">{shift}</span>
+            : <span className="text-slate-500">{[shift === null ? "Không ca" : "", route?.day ? `tuyến ${route.day}` : ""].filter(Boolean).join(" · ")}</span>}
         </span>
       )}
       {shown.length > 0 && (
@@ -1388,7 +1426,6 @@ function DutyLine({ duty }: { duty?: DriverDuty }) {
                 : "border border-dashed border-slate-300 text-slate-500"}`}
             >
               {p.code}
-              {inlineHours && p.fixed && <span className="ml-1 font-mono font-normal text-slate-500">{p.hours.join(", ")}</span>}
             </span>
           ))}
           {rest.length > 0 && (
@@ -1429,7 +1466,7 @@ function DriverCard({
         </span>
         {resigned && <span className="text-[11px] text-slate-500">từ {ddmm(g.leave_from)}</span>}
       </div>
-      <DutyLine duty={g.duty} />
+      <DutyLine duty={g.duty} shift={g.shift} />
       {/* Coverage rows: window → sub (sub shown by name only; the full sheet
           label is in the title attr). Wraps on mobile — nothing truncates. */}
       {g.rows.map((r, i) => (
@@ -1542,15 +1579,6 @@ function DriverCard({
   );
 }
 
-/** Uncovered = a window with no substitute — the actionable count surfaced in
- *  the collapsed header. A resignation counts only on a date the config still
- *  gives that driver work (cover_date). Same rule as uncoveredWindows. */
-function uncoveredCount(groups: DriverGroup[]): number {
-  return groups.filter(
-    (g) => g.rows.some((r) => r.subs.length === 0 && (g.loai_nghi !== "Nghỉ việc" || !!r.cover_date)),
-  ).length;
-}
-
 /** One uncovered window, flattened out of the day groups so the section can list
  *  the thing that actually needs doing (a window with nobody covering it) rather
  *  than a driver who might be half-covered. */
@@ -1560,6 +1588,42 @@ interface UncoveredRow {
   loai_nghi: string;
   row: LeaveRowView;
   duty?: DriverDuty;
+  shift?: string | null;
+}
+
+/** One line of the list: a window, or a person's FT and PT windows as one. */
+export interface UncoveredItem {
+  key: string;
+  /** The record(s) behind the line, full-time first. */
+  parts: UncoveredRow[];
+}
+
+/**
+ * The uncovered windows, with a person off on BOTH accounts as one line (user,
+ * 2026-12-30). Only a real FT/PT pair (`mergePeople`), one open window each, both a
+ * day off of the same kind: a resignation ends one contract and a Thay ca is work
+ * elsewhere, so neither says anything about the other account.
+ */
+export function uncoveredItems(groups: DriverGroup[]): UncoveredItem[] {
+  const out: UncoveredItem[] = [];
+  const single = (r: UncoveredRow) => r.row.loai_nghi ?? r.loai_nghi;
+  for (const cell of mergePeople(groups)) {
+    const rows = uncoveredWindows(cell.groups);
+    const pair = rows.length === 2 && rows[0].driver_id !== rows[1].driver_id
+      && rows.every((r) => ![THAY_CA_LABEL, "Nghỉ việc"].includes(single(r)))
+      && typeLabel(single(rows[0])) === typeLabel(single(rows[1]))
+      && !rows[0].row.timeLabel === !rows[1].row.timeLabel;
+    if (pair) {
+      const ft = rows.findIndex((r) => employmentOf(r.driver_name) === "full-time");
+      out.push({ key: cell.key, parts: [rows[ft], rows[1 - ft]] });
+    } else {
+      // The person's own key while they have one line, so covering one account of a
+      // pair leaves the other's half-typed substitute on screen.
+      for (const r of rows) out.push({
+        key: rows.length === 1 ? cell.key : `${r.driver_id}-${r.row.leave_from}-${r.row.timeLabel ?? "full"}`, parts: [r] });
+    }
+  }
+  return out;
 }
 
 function uncoveredWindows(groups: DriverGroup[]): UncoveredRow[] {
@@ -1568,10 +1632,10 @@ function uncoveredWindows(groups: DriverGroup[]): UncoveredRow[] {
     for (const row of g.rows) {
       // A resignation needs a substitute only on a date the config still gives
       // that driver work — each such date, until their routes are moved to
-      // someone else. Same rule as uncoveredCount.
+      // someone else.
       if (g.loai_nghi === "Nghỉ việc" && !row.cover_date) continue;
       if (row.subs.length === 0) {
-        out.push({ driver_id: g.driver_id, driver_name: g.driver_name, loai_nghi: g.loai_nghi, row, duty: g.duty });
+        out.push({ driver_id: g.driver_id, driver_name: g.driver_name, loai_nghi: g.loai_nghi, row, duty: g.duty, shift: g.shift });
       }
     }
   }
@@ -1586,25 +1650,66 @@ function uncoveredWindows(groups: DriverGroup[]): UncoveredRow[] {
 }
 
 
+const rowIdentity = (p: UncoveredRow): LeaveRowIdentity => ({
+  driver_id: p.driver_id, leave_from: p.row.leave_from, timeLabel: p.row.timeLabel, loai_nghi: p.row.loai_nghi ?? p.loai_nghi,
+  leave_id: p.row.leave_id, revision: p.row.revision,
+});
+
+const accountLabel = (p: UncoveredRow) => (employmentOf(p.driver_name) === "part-time" ? "PT" : "FT");
+
 function UncoveredRowItem({
-  item,
+  parts,
   drivers,
   onFill,
   onDelete,
+  onRefresh,
 }: {
-  item: UncoveredRow;
+  parts: UncoveredRow[];
   drivers: ConfigDriver[];
   onFill: FillSubsFn;
   onDelete: DeleteRowFn;
+  onRefresh: RefreshFn;
 }) {
   const [editing, setEditing] = useState(false);
+  /** A pair's FT and PT get different people. */
+  const [apart, setApart] = useState(false);
+  const [first, second] = parts;
+  // Leave hours, not shift hours: they differ on a half day filed for both.
+  const sameHours = !second || first.row.timeLabel === second.row.timeLabel;
+  const leaveHours = second && !sameHours
+    ? combineShifts(first.row.timeLabel, second.row.timeLabel)
+    : first.row.timeLabel;
+  const close = () => { setEditing(false); setApart(false); };
+
+  const fill = (p: UncoveredRow, subs: Parameters<FillSubsFn>[1], split: boolean, more = false) =>
+    onFill({ ...rowIdentity(p), cover_date: p.row.cover_date }, subs, { split, expectedSubs: [], more });
+
+  const fillBoth = async (subs: Parameters<FillSubsFn>[1], split: boolean) => {
+    // Checked before the first write: the server would refuse only the second.
+    const own = drivers.find((d) => parts.some((p) => p.driver_id === d.driver_id) && subs.some((sub) => sub.name === d.name));
+    if (own) {
+      toast.error("Người thay trùng với tài xế đang nghỉ");
+      return false;
+    }
+    return onEachAccount(parts, (p, more) => fill(p, subs, split, more), async (done, open) => {
+      toast.error(`Đã lưu người thay cho ${accountLabel(done)}, chưa lưu được cho ${accountLabel(open)}. Thêm lại cho ${accountLabel(open)}.`);
+      await onRefresh();
+    });
+  };
+
+  const deleteBoth = () => onEachAccount(parts, (p, more) => onDelete(rowIdentity(p), { more }), async (done, open) => {
+    toast.error(`Đã xoá ngày nghỉ của ${accountLabel(done)}, chưa xoá được của ${accountLabel(open)}.`);
+    await onRefresh();
+  });
+
   return (
     <div className="px-2 py-1.5 hover:bg-slate-50">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-        <DriverName tooltip={false} full={item.driver_name || item.driver_id} className="text-sm font-medium text-slate-800" />
-        <span className="text-[11px] font-semibold text-amber-700">{typeLabel(item.loai_nghi)}</span>
-        {item.row.timeLabel && (
-          <span className="font-mono text-[11px] text-slate-500">{item.row.timeLabel}</span>
+        <DriverName tooltip={false} full={first.driver_name || first.driver_id} className="text-sm font-medium text-slate-800" />
+        {second && <EmploymentChip employment="part-time" tooltip={false} />}
+        <span className="text-[11px] font-semibold text-amber-700">{typeLabel(first.loai_nghi)}</span>
+        {leaveHours && (
+          <span className="font-mono text-[11px] text-slate-500">{leaveHours}</span>
         )}
         {!editing && (
           <span className="ml-auto flex shrink-0 items-center gap-1">
@@ -1625,35 +1730,52 @@ function UncoveredRowItem({
               Thêm người thay
             </Button>
             <DeleteRowButton
-              identity={{
-                driver_id: item.driver_id,
-                leave_id: item.row.leave_id, revision: item.row.revision,
-                leave_from: item.row.leave_from,
-                timeLabel: item.row.timeLabel,
-                loai_nghi: item.row.loai_nghi ?? item.loai_nghi,
-              }}
+              identity={rowIdentity(first)}
               onDelete={onDelete}
+              choices={second && [
+                { label: "Cả FT và PT", run: deleteBoth },
+                ...parts.map((p) => ({ label: `Chỉ ${accountLabel(p)}`, run: () => onDelete(rowIdentity(p)) })),
+              ]}
             />
           </span>
         )}
       </div>
-      <DutyLine duty={item.duty} />
-      {editing && (
+      <DutyLine
+        duty={second ? combineDuty(first.duty, second.duty) : first.duty}
+        shift={second ? combineShifts(first.shift, second.shift) : first.shift}
+      />
+      {editing && second && (
+        <label className="mt-1 flex w-fit items-center gap-1.5 text-[11px] text-slate-700">
+          <input type="checkbox" checked={apart} onChange={(e) => setApart(e.target.checked)} />
+          Người thay khác nhau cho FT và PT
+        </label>
+      )}
+      {editing && second && !apart && (
         <SubEditor
-          row={item.row}
-          driverId={item.driver_id}
+          row={first.row}
+          driverId={first.driver_id}
           drivers={drivers}
-          allowSplit={(item.row.loai_nghi ?? item.loai_nghi) !== "Nghỉ việc"}
-          onSave={(subs, split) =>
-            onFill(
-              { driver_id: item.driver_id, leave_from: item.row.leave_from, timeLabel: item.row.timeLabel, loai_nghi: item.row.loai_nghi ?? item.loai_nghi, leave_id: item.row.leave_id, revision: item.row.revision, cover_date: item.row.cover_date },
-              subs,
-              { split, expectedSubs: [] },
-            )
-          }
-          onCancel={() => setEditing(false)}
+          allowSplit={sameHours}
+          hours={sameHours}
+          onSave={fillBoth}
+          onCancel={close}
         />
       )}
+      {editing && (!second || apart) && parts.map((p) => (
+        <div key={p.driver_id}>
+          {apart && <p className="mt-1 text-[11px] font-semibold text-slate-700">{accountLabel(p)}{p.shift ? ` · ca ${p.shift}` : ""}</p>}
+          <SubEditor
+            row={p.row}
+            driverId={p.driver_id}
+            drivers={drivers}
+            allowSplit={(p.row.loai_nghi ?? p.loai_nghi) !== "Nghỉ việc"}
+            onSave={(subs, split) => fill(p, subs, split)}
+            // The saved account leaves the list; the other one stays open.
+            onSaved={second ? () => {} : undefined}
+            onCancel={close}
+          />
+        </div>
+      ))}
     </div>
   );
 }
@@ -1695,7 +1817,7 @@ export function UncoveredLeaveSection({
     setLastMinimized(minimized);
     setShown(!minimized);
   }
-  const items = uncoveredWindows(groupByDriver(entries));
+  const items = uncoveredItems(groupByDriver(entries));
   const fillSubs = makeFillSubs(onRefresh);
   const deleteRow = makeDeleteRow(onRefresh);
   if (items.length === 0) return null;
@@ -1719,11 +1841,12 @@ export function UncoveredLeaveSection({
       <div hidden={!shown} className="divide-y divide-slate-100 overflow-hidden rounded-md border border-slate-200">
         {items.map((item) => (
           <UncoveredRowItem
-            key={`${item.driver_id}-${item.row.leave_from}-${item.row.timeLabel ?? "full"}`}
-            item={item}
+            key={item.key}
+            parts={item.parts}
             drivers={drivers}
             onFill={fillSubs}
             onDelete={deleteRow}
+            onRefresh={onRefresh}
           />
         ))}
       </div>
@@ -1731,10 +1854,10 @@ export function UncoveredLeaveSection({
   );
 }
 
-/** Uncovered leave windows across the days the "Cần xử lý" list shows, so the
+/** Uncovered leave lines across the days the "Cần xử lý" list shows, so the
  *  tab badge counts exactly what the list renders. */
 export function uncoveredLeaveCount(...days: LeaveOnDate[][]): number {
-  return days.reduce((n, d) => n + uncoveredWindows(groupByDriver(d)).length, 0);
+  return days.reduce((n, d) => n + uncoveredItems(groupByDriver(d)).length, 0);
 }
 
 /**
@@ -1777,13 +1900,16 @@ export function weekStartOf(date: string): string {
   return addDays(date, -((d.getUTCDay() + 6) % 7));
 }
 
-const DAYS_IN_WEEK = 7;
+export const DAYS_IN_WEEK = 7;
 
-interface DayLeave {
+export interface DayLeave {
   date: string;
   entries: LeaveOnDate[];
   invalid: InvalidLeaveRow[];
 }
+
+/** Seven days of leave from `from`, as the dashboard's reload brings them. */
+export interface LeaveWeek { from: string; days: DayLeave[] }
 
 /**
  * A week of leave at a time, paged with the arrows.
@@ -1982,8 +2108,8 @@ function WeekSection({
   drivers,
   onFill,
   onDelete,
-  registerReload,
-  refreshKey,
+  reloaded,
+  onShown,
 }: {
   /** Saigon's today: the first day on the initial seven-day view, and the day
    * marked as current. */
@@ -1991,16 +2117,10 @@ function WeekSection({
   drivers: ConfigDriver[];
   onFill: FillSubsFn;
   onDelete: DeleteRowFn;
-  /** Hands the parent a way to re-read the shown week after a write, so a
-   *  substitute filled in here does not leave the row still reading uncovered. */
-  registerReload: (fn: RefreshFn | null) => void;
-  /** Bumped by every explicit refresh upstream ("Làm mới"). The grid has its
-   *  OWN fetch, which nothing else re-issues — so without this, pressing
-   *  refresh re-read today and tomorrow and left this week exactly as it was,
-   *  however many times it was pressed. A row typed straight into the workbook
-   *  was then invisible here until the page was reloaded or the week paged away
-   *  and back. */
-  refreshKey: number;
+  /** The week the dashboard's own reload brought along — see LeaveWeek. */
+  reloaded: LeaveWeek | null;
+  /** Tells the dashboard which week to bring along; null once it closes. */
+  onShown: (weekStart: string | null) => void;
 }) {
   const [weekStart, setWeekStart] = useState(() => today);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -2047,20 +2167,19 @@ function WeekSection({
     days: DayLeave[];
   }>({ loading: true, error: null, shown: null, days: [] });
 
-  // `fresh` busts the SERVER's parse, not the browser's. Paging weeks does not
-  // need it — every day is a filter over one cached read — but an explicit
-  // refresh does: a row typed into the workbook by hand invalidates nothing, so
-  // without it the answer can come from a copy taken before that edit and the
-  // refresh reports the sheet as it was.
-  const load = useCallback(async (from: string, fresh = false) => {
+  // Only the newest answer lands: a slow read of the old week must not undo a reload.
+  const asked = useRef(0);
+  const load = useCallback(async (from: string) => {
+    const mine = ++asked.current;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const res = await fetch(
-        `/api/leave-status?date=${encodeURIComponent(from)}&days=${DAYS_IN_WEEK}${fresh ? "&fresh=1" : ""}`,
+        `/api/leave-status?date=${encodeURIComponent(from)}&days=${DAYS_IN_WEEK}`,
         { cache: "no-store" },
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.picked) throw new Error(data.error || `Lỗi ${res.status}`);
+      if (mine !== asked.current) return;
       setState({
         loading: false,
         error: null,
@@ -2068,6 +2187,7 @@ function WeekSection({
         days: Array.isArray(data.picked.days) ? (data.picked.days as DayLeave[]) : [],
       });
     } catch (e) {
+      if (mine !== asked.current) return;
       setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) }));
     }
   }, []);
@@ -2076,21 +2196,19 @@ function WeekSection({
   // A different week cannot keep the old week's selection open.
   useEffect(() => { setPicked(null); }, [weekStart]);
 
-  // An upstream refresh re-reads THIS week too, and forces the sheet. Skipped on
-  // mount, where the effect above has just loaded it.
-  const mounted = useRef(false);
+  // After a write or a refresh the dashboard reads everything in ONE request, this week
+  // included, and hands it down here. Another week's answer is ignored: paging there
+  // already loads it. Not on mount, where the effect above is loading a newer one.
+  useEffect(() => { onShown(weekStart); }, [onShown, weekStart]);
+  useEffect(() => () => onShown(null), [onShown]);
+  const seen = useRef(reloaded);
   useEffect(() => {
-    if (!mounted.current) { mounted.current = true; return; }
-    void load(weekStart, true);
-    // weekStart is deliberately absent: a week CHANGE is already loaded above,
-    // and listing it here would fire a second, forced read on every arrow press.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey, load]);
-
-  useEffect(() => {
-    registerReload(state.shown ? () => load(state.shown!) : null);
-    return () => registerReload(null);
-  }, [registerReload, load, state.shown]);
+    if (!reloaded || reloaded === seen.current) return;
+    seen.current = reloaded;
+    if (reloaded.from !== weekStart) return;
+    asked.current++;
+    setState({ loading: false, error: null, shown: reloaded.from, days: reloaded.days });
+  }, [reloaded, weekStart]);
 
   const weekEnd = addDays(weekStart, DAYS_IN_WEEK - 1);
 
@@ -2359,7 +2477,8 @@ export function LeaveStatusPanel({
   error = false,
   drivers,
   onRefresh,
-  refreshKey = 0,
+  week,
+  onWeekShown,
   open,
   onOpenChange,
 }: {
@@ -2386,16 +2505,15 @@ export function LeaveStatusPanel({
   error?: boolean;
   drivers: ConfigDriver[];
   onRefresh: RefreshFn;
-  /** Bumped by the dashboard on every explicit refresh, so the week grid
-   *  below re-reads too — see WeekSection's own note. */
-  refreshKey?: number;
+  /** The open week, when `onRefresh` read it along with today and tomorrow. */
+  week: LeaveWeek | null;
+  onWeekShown: (weekStart: string | null) => void;
 }) {
   const [addOpen, setAddOpen] = useState(false);
   const [suppressionOpen, setSuppressionOpen] = useState(false);
   const noData = today.length === 0 && tomorrow.length === 0;
-  const todayGroups = groupByDriver(today);
-  const tomorrowGroups = groupByDriver(tomorrow);
-  const totalUncovered = uncoveredCount(todayGroups) + uncoveredCount(tomorrowGroups);
+  // The list above counts the same way: one person off on FT and PT is one.
+  const totalUncovered = uncoveredLeaveCount(today, tomorrow);
   // Kept apart everywhere below: red means the engine still cannot see this
   // leave, blue means it can and the sheet is merely out of date.
   // Sorted like every other driver list in the panel, and for the same reason —
@@ -2407,29 +2525,10 @@ export function LeaveStatusPanel({
 
   const restoreRow = makeRestoreRow(onRefresh);
 
-  /**
-   * A write inside the other-day section has to refresh THAT day too.
-   *
-   * `onRefresh` re-reads the panel's own two days and nothing else, so filling
-   * in next Tuesday's substitute through it left the row still reading
-   * "uncovered" — the one state this panel exists to clear, still on screen
-   * after the thing that clears it. The section hands up a reloader for the day
-   * it is currently showing; a ref rather than state because it changes on every
-   * day change and nothing renders from it.
-   */
-  const otherDayReload = useRef<(() => void) | null>(null);
-  const registerOtherDayReload = useCallback((fn: (() => void) | null) => {
-    otherDayReload.current = fn;
-  }, []);
-  // Both, and not done until BOTH are — the write's caller keeps its button
-  // busy on this promise, so releasing it while the week grid is still
-  // re-reading is the same lie the un-awaited refresh told.
-  const refreshBoth = useCallback(
-    async () => { await Promise.all([onRefresh(), otherDayReload.current?.()]); },
-    [onRefresh],
-  );
-  const otherDayFill = makeFillSubs(refreshBoth);
-  const otherDayDelete = makeDeleteRow(refreshBoth);
+  // `onRefresh` re-reads the open week too (one request), so a write anywhere in the
+  // panel needs only this.
+  const otherDayFill = makeFillSubs(onRefresh);
+  const otherDayDelete = makeDeleteRow(onRefresh);
 
   if (error && noData) {
     return (
@@ -2587,14 +2686,14 @@ export function LeaveStatusPanel({
             {/* Above the week, because it is the one thing here that CREATES a
                 row rather than repairing one — and after the alarms, which say
                 whether the sheet can be trusted at all right now. */}
-            <AddLeaveForm drivers={drivers} onSaved={refreshBoth} open={addOpen} setOpen={setAddOpen} />
+            <AddLeaveForm drivers={drivers} onSaved={onRefresh} open={addOpen} setOpen={setAddOpen} />
             <WeekSection
               today={vnDate()}
               drivers={drivers}
               onFill={otherDayFill}
               onDelete={otherDayDelete}
-              registerReload={registerOtherDayReload}
-              refreshKey={refreshKey}
+              reloaded={week}
+              onShown={onWeekShown}
             />
             {/* LAST, below the week. This is a reference list, not a task: every
                 line on it is already handled — a day someone deliberately

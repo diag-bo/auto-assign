@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/ft-plan.test.mts
  */
 import assert from "node:assert/strict";
-import { clearedCodes, comparePlan, editWeekDay, groupByWeek, hasMisaCode, isMisaShift, matchMisaCodes, MISA_SHIFTS, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
+import { clearedCodes, comparePlan, editWeekDay, findingText, groupByWeek, hasMisaCode, isMisaShift, matchMisaCodes, MISA_SHIFTS, misaCode, misaExportRows, misaWorkbook, monthBounds, planOn, plannedDay, weekError, weekLabel, type FtDay, type FtPlan, type MisaDay } from "../src/lib/ft-plan";
 
 const w = (s: string, e: string): FtDay => ({ start: s, end: e });
 const monSat = (s: string, e: string): FtDay[] => [null, w(s, e), w(s, e), w(s, e), w(s, e), w(s, e), w(s, e)];
@@ -157,5 +157,10 @@ assert.equal(rows[2].start_time, null);
   assert.equal(cell("G6"), "06001500"); // Mon 01/02
   assert.equal(cell("M6"), "");         // Sun 07/02
 }
+
+// A difference reads as one sentence naming both sides.
+assert.equal(findingText({ kind: "extra", plan: "Nghỉ", misa: "13:32–15:30" }), "Lịch ca năm là ngày nghỉ, nhưng MISA có ca 13:32–15:30");
+assert.equal(findingText({ kind: "missing", plan: "06:00–15:00", misa: "Nghỉ" }), "Lịch ca năm có ca 06:00–15:00, nhưng MISA không có ca");
+assert.equal(findingText({ kind: "hours", plan: "06:00–15:00", misa: "08:00–17:00" }), "Lịch ca năm 06:00–15:00, nhưng MISA 08:00–17:00");
 
 console.log("ft-plan: all assertions passed");

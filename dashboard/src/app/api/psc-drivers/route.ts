@@ -4,6 +4,7 @@ import { mappingsForDate } from "@/lib/day-config";
 import { pscCode } from "@/lib/driver-duty";
 import { loadLeaveEntries } from "@/lib/leave-config";
 import { pscRoster } from "@/lib/psc-roster";
+import { pscDriversTags } from "@/lib/psc-cache";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { addDays, vnDate, vnMinutesSinceMidnight } from "@/lib/time";
 
@@ -24,7 +25,8 @@ export const preferredRegion = "sin1";
  * changes, "make it longer" than the 30 min first offered), so every PC of a branch shares one call.
  * The clock is NOT in that answer's meaning: the page re-reads who is on shift / off
  * right now on its own clock (psc-roster-clock.ts), so a cached copy never shows a
- * stale dot. The page puts the day in the URL (`&d=`), so a new day is a new cache entry.
+ * stale dot. A leave or route change drops the copy at once (lib/psc-cache), so the 2 h
+ * is only the backstop. The page puts the day in the URL (`&d=`), so a new day is a new cache entry.
  */
 const CDN_KEEP_S = 2 * 60 * 60;
 export async function GET(req: NextRequest) {
@@ -38,12 +40,15 @@ export async function GET(req: NextRequest) {
   try {
     const [config, leave, drivers] = await Promise.all([
       tomorrow ? Promise.resolve(null) : loadConfig({ requireCurrentDay: true }).catch(() => null),
-      loadLeaveEntries().catch(() => null),
+      // "revalidate": this answer is kept for hours, so never build it on this
+      // instance's own copy, which may be 5 minutes behind the change that dropped it.
+      loadLeaveEntries("revalidate").catch(() => null),
       loadDrivers().catch(() => []),
     ]);
     const rules = config?.mappings ?? (await mappingsForDate(date).catch(() => null));
     if (!rules) return NextResponse.json({ error: "Chưa đọc được config, thử lại sau." }, { status: 503 });
-    if (!leave) return NextResponse.json({ error: "Chưa đọc được lịch nghỉ, thử lại sau." }, { status: 503 });
+    // Empty is a failed read, never "nobody is off" (leave-config): do not keep it 2 h.
+    if (!leave?.length) return NextResponse.json({ error: "Chưa đọc được lịch nghỉ, thử lại sau." }, { status: 503 });
 
     const people = pscRoster({
       rules, leave,
@@ -57,6 +62,7 @@ export async function GET(req: NextRequest) {
       headers: {
         // Vercel's cache only; the browser keeps nothing (the page has its own 5-min floor).
         "Vercel-CDN-Cache-Control": `max-age=${CDN_KEEP_S}`,
+        "Vercel-Cache-Tag": pscDriversTags(people.flatMap((p) => p.accounts.map((a) => a.driver_id))).join(","),
         "Cache-Control": "public, max-age=0, must-revalidate",
       },
     });

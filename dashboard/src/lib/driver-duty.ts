@@ -25,6 +25,7 @@
  * reads "at a PSC" the same way.
  */
 import type { Mapping } from "./types";
+import { DAY, formatBlocks, mergeBlocks as merge, type Block } from "./duty-label";
 import { sbSelectAll } from "./supabase-rest";
 import { vnDate } from "./time";
 
@@ -61,9 +62,6 @@ export interface DutySegment {
   fixed: boolean;
 }
 
-const DAY = 24 * 60;
-type Block = [number, number];
-
 function mins(t: { hours: number; minutes: number } | null): number | null {
   return t ? t.hours * 60 + t.minutes : null;
 }
@@ -76,21 +74,6 @@ function ruleBlocks(m: Mapping): Block[] {
   if (s === e) return [];
   if (s > e) return [[s, DAY], [0, e]];
   return [[s, e]];
-}
-
-function merge(blocks: Block[]): Block[] {
-  const sorted = [...blocks].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const out: Block[] = [];
-  for (const b of sorted) {
-    const last = out[out.length - 1];
-    if (last && b[0] <= last[1]) last[1] = Math.max(last[1], b[1]);
-    else out.push([b[0], b[1]]);
-  }
-  return out;
-}
-
-function hhmm(m: number): string {
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 
 /** `from` with every block of `cut` taken out. Both merged first. */
@@ -117,10 +100,6 @@ export function dutySegments(fixed: Block[], smart: Block[]): DutySegment[] {
     ...subtract(smart, fixed).map((b) => ({ b, fixed: false })),
   ].sort((x, y) => x.b[0] - y.b[0]);
   return pieces.map(({ b, fixed: f }) => ({ text: formatBlocks([b])[0], fixed: f }));
-}
-
-export function formatBlocks(blocks: Block[]): string[] {
-  return merge(blocks).map(([s, e]) => (s === 0 && e === DAY ? "Cả ngày" : `${hhmm(s)}–${hhmm(e)}`));
 }
 
 /** "BRA - D026" → "D026". Anything else is not a PSC name. */

@@ -43,7 +43,7 @@ export async function DELETE(req: NextRequest) {
     let warning = null;
     if (result.loai_nghi === THAY_CA_LABEL) {
       try {
-        await invalidateLeaveCache();
+        await invalidateLeaveCache([driver_id]);
         thayCa = await reconcileThayCa();
       } catch (error) {
         console.error("[leave-status] Thay ca reconciliation after restore failed", error);
