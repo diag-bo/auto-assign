@@ -1,6 +1,6 @@
 import { visiblePlanCheck } from "@/lib/ft-plan-alerts";
 /**
- * Lịch ca năm (Master Setup): full-time drivers' planned weekly shifts.
+ * Ca làm từ Fleet (Master Setup): full-time drivers' planned weekly shifts.
  *
  *   GET                 plans, active FT drivers, holidays, the last MISA check
  *   GET ?compare=1      also compares plan vs MISA now (Supabase only, no MISA call)

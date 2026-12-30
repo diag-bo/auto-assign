@@ -1,4 +1,4 @@
-/** Lịch ca năm: Supabase reads/writes. SERVER ONLY. Rules live in ft-plan.ts. */
+/** Ca làm từ Fleet: Supabase reads/writes. SERVER ONLY. Rules live in ft-plan.ts. */
 import { sbInsert, sbPatch, sbRpc, sbSelectAll, sbUpsert } from "./supabase-rest";
 import { loadHolidays } from "./holidays";
 import { shiftDrivers } from "./driver-shifts";
@@ -98,7 +98,7 @@ export async function writePlan(input: WriteInput, by: string) {
     const driverId = typeof input.driver_id === "string" && UUID.test(input.driver_id) ? input.driver_id : null;
     const driver = (await shiftDrivers()).find((d) => d.active && (driverId ? d.driver_id === driverId : d.employee_code === code));
     if (!driver || driver.employee_code !== code || employmentOf(driver.name) !== "full-time")
-      throw new Error("Chỉ lập lịch năm cho tài xế FT đang hoạt động");
+      throw new Error("Chỉ lập Ca làm từ Fleet cho tài xế FT đang hoạt động");
     // Unit / position / labour type ride along from the person's latest version, or
     // the handoff source's (a new driver takes over the outgoing one's columns).
     const plans = await loadPlans();
@@ -116,7 +116,7 @@ export async function writePlan(input: WriteInput, by: string) {
   try { return await sbRpc<{ id: number | null }>("ft_plan_write", { data }); }
   catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new Error(/stale/.test(msg) ? "Lịch ca vừa được sửa ở nơi khác — tải lại rồi làm lại" : msg);
+    throw new Error(/stale/.test(msg) ? "Ca làm từ Fleet vừa được sửa ở nơi khác — tải lại rồi làm lại" : msg);
   }
 }
 

@@ -1,6 +1,6 @@
 import { showPlanAlert } from "./ft-plan-alerts";
 /**
- * Lịch ca năm — the full-time drivers' planned weekly shift (Supabase
+ * Ca làm từ Fleet (called "Lịch ca năm" until 2026-12-30) — the full-time drivers' planned weekly shift (Supabase
  * `ft_shift_plans`). Pure rules only, shared by the API, the screen and
  * scripts/ft-plan.test.mts; reads and writes live in ft-plan-store.ts.
  *
@@ -277,20 +277,6 @@ export function comparePlan(plans: FtPlan[], misa: MisaDay[], holidays: Set<stri
   for (const [code, name] of misaPeople)
     if (!byPerson.has(code) && ftCodes.has(code)) out.push({ employee_code: code, full_name: name, kind: "not_in_plan", date: null, plan: "", misa: "" });
   return out.filter(showPlanAlert).sort((a, b) => a.full_name.localeCompare(b.full_name, "vi") || (a.date ?? "").localeCompare(b.date ?? ""));
-}
-
-/** One difference as a sentence that names both sides ("Lịch ca năm" is ours). The
- *  old "MISA có ca, lịch năm nghỉ — lịch năm Nghỉ, MISA 13:32–15:30" said it twice
- *  and still read as a riddle (user, 2026-12-30). */
-export function findingText(f: Pick<FtFinding, "kind" | "plan" | "misa">): string {
-  switch (f.kind) {
-    case "missing": return `Lịch ca năm có ca ${f.plan}, nhưng MISA không có ca`;
-    case "extra": return `Lịch ca năm là ngày nghỉ, nhưng MISA có ca ${f.misa}`;
-    case "hours": return `Lịch ca năm ${f.plan}, nhưng MISA ${f.misa}`;
-    case "not_in_plan": return "MISA có ca, nhưng Lịch ca năm chưa có người này";
-    case "not_in_misa": return "Lịch ca năm có ca, nhưng MISA không có ca nào của người này";
-    case "no_code": return "Chưa có mã nhân viên MISA (DC…) — chưa gửi được MISA. Khi HR tạo người này trong MISA, lần đồng bộ MISA sau tự gán mã theo tên (hoặc ghi mã vào tên Cartrack)";
-  }
 }
 
 /** The rows of MISA's "Bảng phân ca tổng hợp" for [from, to]: one per person with a

@@ -20,7 +20,7 @@ export async function GET() {
     sbSelectAll<Finding & { client_code: string; name: string; created_at: string }>(
       "master_sync_issues", "select=client_code,customer_id,name,kind,detail,created_at", "client_code.asc,customer_id.asc,id.asc"),
     sbSelectAll<Finding>("master_sync_issue_ignores", "select=customer_id,kind,detail", "customer_id.asc,kind.asc,detail.asc"),
-    // Lịch ca năm vs MISA, saved by the last MISA sync. One row; a failed read hides it.
+    // Ca làm từ Fleet vs MISA, saved by the last MISA sync. One row; a failed read hides it.
     sbSelectAll<{ checked_at: string; range_from: string; range_to: string; findings: { employee_code: string }[] }>(
       "ft_plan_check", "select=checked_at,range_from,range_to,findings", "id.asc").catch(() => []),
   ]);

@@ -1,5 +1,5 @@
 /**
- * Lịch ca năm → "Đẩy lên MISA": the plan through MISA's own "Bảng phân ca tổng
+ * Ca làm từ Fleet → "Đẩy lên MISA": the plan through MISA's own "Bảng phân ca tổng
  * hợp" import, one file per month, a run of months in one call (≤6; user,
  * 2026-12-09: "push March and April in 1 go" — one press for the run).
  *
@@ -29,7 +29,7 @@
  *
  *   POST {only: [codes], from_date, apply}
  *                                              JUST these people (a Giao ca, Đổi ca, Ngừng
- *                                              saved in Lịch ca năm), from from_date (never
+ *                                              saved in Ca làm từ Fleet), from from_date (never
  *                                              before today; with past: true, never before
  *                                              the open pay period — openRange) through the last month ever
  *                                              pushed — so a Giao ca clears the replaced
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
   let first: string, last: string;
   if (only) {
     if (!only.length || typeof body?.from_date !== "string" || !DATE.test(body.from_date)) return fail("Thiếu tài xế hoặc ngày áp dụng", 400);
-    // Past days only when asked ("Ghi lên MISA" in Lệch ca), and only inside the pay
+    // Past days only when asked ("Ghi lên MISA" in the "Ca trong MISA khác Ca làm từ Fleet" box), and only inside the pay
     // period payroll can still touch; an editor save never rewrites a day gone by.
     const floor = body?.past === true ? openRange(vnDate()).from : vnDate();
     start = body.from_date < floor ? floor : body.from_date;
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
   const months = [first];
   while (months[months.length - 1] < last) months.push(nextMonth(months[months.length - 1]));
   if (months.length > MAX_MONTHS) return fail(`Tối đa ${MAX_MONTHS} tháng một lần`, 400);
-  if (!only && monthBounds(first).from <= vnDate()) return fail("Nút này đẩy cả tháng, chỉ cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với \"Ghi luôn vào MISA\", hoặc \"Ghi lên MISA\" cạnh một người trong khung “Ca trong MISA khác Lịch ca năm”", 400);
+  if (!only && monthBounds(first).from <= vnDate()) return fail("Nút này đẩy cả tháng, chỉ cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với \"Ghi luôn vào MISA\", hoặc \"Ghi lên MISA\" cạnh một người trong khung “Ca trong MISA khác Ca làm từ Fleet”", 400);
   const apply = body?.apply === true;
   const skipAll = apply && body?.skip_conflicts === true;
 
@@ -129,7 +129,7 @@ export async function POST(req: NextRequest) {
     return fail(nc.length ? `Không có ai gửi được MISA: ${nc.join(", ")} chưa có mã nhân viên MISA` : "Không có ca nào của các tài xế này để gửi", 400);
   }
   const empty = only ? undefined : files.find((f) => !f.rows.length);
-  if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào${empty.noCode.length ? " có mã MISA" : ""} trong lịch năm`, 400);
+  if (empty) return fail(`Tháng ${empty.month.slice(5)}/${empty.month.slice(0, 4)} chưa có tài xế nào${empty.noCode.length ? " có mã MISA" : ""} trong Ca làm từ Fleet`, 400);
 
   if (apply) {
     if (!(await lockApprove(maxDuration + 10).catch(() => false))) return fail("MISA đang có lượt ghi khác — chờ xong rồi thử lại", 409);

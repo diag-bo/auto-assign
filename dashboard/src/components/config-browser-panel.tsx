@@ -409,7 +409,7 @@ function ReplaceDriverPanel({
    *  left may already be off the roster, and those rows are the ones to move. */
   fromOptions: readonly string[];
   /** handoff = a full-time driver's rules went to another full-time driver: the
-   *  parent offers to move the Lịch ca năm week too. */
+   *  parent offers to move the Ca làm từ Fleet week too. */
   onDone: (handoff?: { from: string; to: string; toId: string; fromId?: string }) => void;
   onClose: () => void;
 }) {
@@ -718,7 +718,7 @@ export function ConfigBrowserPanel({ drivers, refreshKey = 0, beforeTable }: {
   const closeProfile = () => { clearProfileTimers(); setProfileHover(null); setProfileEditing(false); setGpsEditing(false); };
   const pinProfile = () => setProfileHover(p => p ? { ...p, pinned: true } : p);
   const [replacing, setReplacing] = useState(false);
-  /** After an FT→FT "Thay tài xế": offer to move the Lịch ca năm week too. */
+  /** After an FT→FT "Thay tài xế": offer to move the Ca làm từ Fleet week too. */
   const [shiftHandoff, setShiftHandoff] = useState<{ from: string; to: string; toId: string; fromId?: string } | null>(null);
   const loadedRef = useRef<string | null>(null);
   const filterId = useId();

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Master Setup → "Lịch ca năm": full-time drivers' planned weekly shifts, grouped
+ * Master Setup → "Ca làm từ Fleet": full-time drivers' planned weekly shifts, grouped
  * by identical week so the whole roster reads in a dozen lines. Each change is
  * effective-dated (Áp dụng từ), a handoff moves one driver's week to another, the
  * month's "Bảng phân ca tổng hợp" downloads for MISA, and the last comparison with
@@ -14,9 +14,10 @@ import { AlertTriangle, ArrowRightLeft, CalendarRange, ChevronDown, ChevronRight
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
-  addDays, clearedCodes, editWeekDay, findingText, fmtDay, groupByWeek, dmy, hasMisaCode, isMisaShift, leadDay, MISA_SHIFTS, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
+  addDays, clearedCodes, editWeekDay, fmtDay, groupByWeek, dmy, hasMisaCode, isMisaShift, leadDay, MISA_SHIFTS, misaWorkbook, personName, monthBounds, planOn, WEEK_ORDER, WEEKDAY_SHORT, weekError, weekLabel,
   type FtDay, type FtFinding, type FtPlan,
 } from "@/lib/ft-plan";
+import { byKind, findingSteps, findingText } from "@/lib/ft-plan-text";
 import { employmentOf } from "@/lib/driver-label";
 import { foldName } from "@/lib/driver-cell";
 import { openRange } from "@/lib/pay-corrections";
@@ -217,7 +218,7 @@ export function FtPlanPanel() {
         if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
         touched = { codes: done.codes, from: edit.from, label: `${done.name} nhận ca của ${edit.name} từ ${dmy(edit.from)}` };
       }
-      toast.success(writeMisa ? "Đã lưu lịch ca năm — đang ghi vào MISA…" : "Đã lưu lịch ca năm — chưa ghi MISA");
+      toast.success(writeMisa ? "Đã lưu Ca làm từ Fleet — đang ghi vào MISA…" : "Đã lưu Ca làm từ Fleet — chưa ghi MISA");
       setEdit(null);
       await reload();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); setBusy(false); return; }
@@ -279,7 +280,7 @@ export function FtPlanPanel() {
     <section ref={editorRef} className="scroll-mt-2 rounded-md border border-blue-300 bg-blue-50 p-3">
       <div className="mb-2 flex items-center gap-2">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-          {edit.mode === "week" ? <><Pencil className="h-4 w-4" />Đổi ca: {edit.name}</> : edit.mode === "add" ? <><Plus className="h-4 w-4" />Thêm tài xế vào lịch năm</>
+          {edit.mode === "week" ? <><Pencil className="h-4 w-4" />Đổi ca: {edit.name}</> : edit.mode === "add" ? <><Plus className="h-4 w-4" />Thêm tài xế vào Ca làm từ Fleet</>
             : edit.mode === "end" ? <><UserMinus className="h-4 w-4" />Ngừng lịch: {edit.name}</> : <><ArrowRightLeft className="h-4 w-4" />Giao ca của {edit.name} cho tài xế khác</>}
         </h3>
         <button className="ml-auto rounded p-1 text-blue-900 hover:bg-blue-100" aria-label="Đóng" onClick={() => setEdit(null)}><X className="h-4 w-4" /></button>
@@ -335,7 +336,7 @@ export function FtPlanPanel() {
         <button className="ml-auto rounded p-1 text-slate-700 hover:bg-slate-100" aria-label="Đóng" disabled={sync.busy} onClick={() => setSync(null)}><X className="h-4 w-4" /></button>
       </div>
       {sync.busy && <p className="text-slate-600">Đang gửi MISA từng tháng…</p>}
-      {sync.error && <p className="text-red-700">{sync.error} — lịch năm đã lưu; có thể đẩy tháng đó ở trên.</p>}
+      {sync.error && <p className="text-red-700">{sync.error} — Ca làm từ Fleet đã lưu; có thể đẩy tháng đó ở trên.</p>}
       {sync.nothing && <p className="text-slate-700">{sync.nothing}</p>}
       {sync.result?.map((r) => (
         <div key={r.month} className="border-t border-slate-100 py-1">
@@ -350,7 +351,7 @@ export function FtPlanPanel() {
         </div>
       ))}
       {!sync.busy && sync.result?.some((r) => r.imported && !r.skipped) && (
-        <p className="mt-1 text-xs text-slate-600">Danh sách “Ca trong MISA khác Lịch ca năm” chỉ đổi sau lần đồng bộ MISA tới (05:00, hoặc nút đồng bộ → MISA) rồi Kiểm tra lại.</p>
+        <p className="mt-1 text-xs text-slate-600">Danh sách “Ca trong MISA khác Ca làm từ Fleet” chỉ đổi sau lần đồng bộ MISA tới (05:00, hoặc nút đồng bộ → MISA) rồi Kiểm tra lại.</p>
       )}
       {!sync.busy && syncStopped && (syncCanSkip || syncStopped.skipped) && syncResumeFrom && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -368,7 +369,7 @@ export function FtPlanPanel() {
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-3">
       <div className="flex flex-wrap items-end gap-2">
         <div className="mr-auto">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900"><CalendarRange className="h-4 w-4" />Lịch ca năm (FT)</h2>
+          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900"><CalendarRange className="h-4 w-4" />Ca làm từ Fleet (FT)</h2>
           <p className="text-sm text-slate-600">Kế hoạch gửi MISA. MISA vẫn là nguồn chính — lịch này không ghi vào Lịch ca.</p>
         </div>
         <label className="text-sm text-slate-700">Xem ngày
@@ -394,7 +395,7 @@ export function FtPlanPanel() {
             <button className={btn} disabled={push.busy} onClick={() => void pushToMisa(false)}>
               {push.busy && !push.applied ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}Kiểm tra đẩy lên MISA
             </button>
-            <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong khung “Ca trong MISA khác Lịch ca năm”.</span>
+            <span className="w-full text-xs text-slate-600">Ở đây là cả tháng, cho tháng chưa bắt đầu. Đổi giữa tháng: Đổi ca / Giao ca với “Ghi luôn vào MISA”, hoặc “Ghi lên MISA” cạnh một người trong khung “Ca trong MISA khác Ca làm từ Fleet”.</span>
             <span className="text-sm text-slate-600">
               {monthHolidays.length ? `Ngày lễ để trống: ${monthHolidays.map((h) => `${dmy(h.date)}${h.name ? ` (${h.name})` : ""}`).join(", ")}` : "Chưa có ngày lễ nào trong Ngày lễ cho các tháng này"}
             </span>
@@ -414,7 +415,7 @@ export function FtPlanPanel() {
                       <p className="font-medium text-emerald-800">
                         Đã đẩy {r.drivers} tài xế lên MISA{passedText(r.passed)}.{" "}
                         {r.findings === null ? "Chưa đọc lại được MISA — bấm Kiểm tra lại sau."
-                          : r.findings.length ? `MISA đọc lại còn lệch ${r.findings.length} mục:` : "MISA đọc lại khớp lịch năm."}
+                          : r.findings.length ? `MISA đọc lại còn lệch ${r.findings.length} mục:` : "MISA đọc lại khớp Ca làm từ Fleet."}
                       </p>
                     ) : r.conflicts?.length ? (
                       <div className="rounded-md border border-amber-300 bg-amber-50 p-2">
@@ -431,7 +432,7 @@ export function FtPlanPanel() {
                             );
                           })}
                         </ul>
-                        {r.conflicts.some((c) => c.blocking) && <p className="mt-1">MISA không cho nhập tiếp. Sửa lịch năm (hoặc ca trong MISA) rồi Kiểm tra lại.</p>}
+                        {r.conflicts.some((c) => c.blocking) && <p className="mt-1">MISA không cho nhập tiếp. Sửa Ca làm từ Fleet (hoặc ca trong MISA) rồi Kiểm tra lại.</p>}
                       </div>
                     ) : r.import_error ? (
                       <p className="font-medium text-red-700">MISA từ chối khi nhập: {r.import_error}</p>
@@ -445,7 +446,7 @@ export function FtPlanPanel() {
                     )}
                     {!!r.findings?.length && (
                       <ul className="mt-1 list-disc pl-5">{r.findings.slice(0, 30).map((f, i) => (
-                        <li key={i}>{f.full_name}{f.date ? ` · ${dmy(f.date)}` : ""} · {findingText(f)}</li>
+                        <li key={i}><b>{f.full_name}</b> · {findingText(f)}</li>
                       ))}</ul>
                     )}
                   </div>
@@ -477,20 +478,20 @@ export function FtPlanPanel() {
             <div className="flex flex-wrap items-center gap-2">
               <button className="flex items-center gap-1 text-sm font-semibold text-slate-900" onClick={() => setShowCheck((v) => !v)} aria-expanded={showCheck}>
                 {showCheck ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                {data.check ? (findings.length ? `Ca trong MISA khác Lịch ca năm: ${findings.length} chỗ, ${byPerson.length} tài xế` : "Khớp với MISA") : "Chưa kiểm tra với MISA"}
+                {data.check ? (findings.length ? `Ca trong MISA khác Ca làm từ Fleet: ${findings.length} chỗ, ${byPerson.length} tài xế` : "Khớp với MISA") : "Chưa kiểm tra với MISA"}
               </button>
               {data.check && <span className="text-sm text-slate-800">từ {dmy(data.check.range_from)} đến {dmy(data.check.range_to)} · kiểm tra lúc {new Date(data.check.checked_at).toLocaleString("vi-VN")}</span>}
               <button className={`${btn} ml-auto`} disabled={busy} onClick={() => { setShowCheck(true); void reload(true); }}><RefreshCw className="h-4 w-4" />Kiểm tra lại</button>
             </div>
-            <p className="mt-1 text-xs text-slate-800">Lịch ca năm đúng: bấm “Ghi lên MISA”. MISA đúng: sửa Lịch ca năm bên dưới. Sửa trong MISA xong thì đồng bộ MISA rồi bấm “Kiểm tra lại”. Không tính ngày lễ và nghỉ phép.</p>
+            <p className="mt-1 text-xs text-slate-800">Sửa xong, danh sách này cập nhật ở lần đồng bộ MISA tới (05:00). Muốn thấy ngay: đồng bộ MISA rồi bấm “Kiểm tra lại”. Không tính ngày lễ và nghỉ phép.</p>
             {showCheck && byPerson.length > 0 && (
               <ul className="mt-2 divide-y divide-amber-200 text-sm">
                 {byPerson.map((fs) => (
                   <li key={fs[0].employee_code} className="py-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-slate-900">{fs[0].full_name}</span> {hasMisaCode(fs[0].employee_code) && <span className="text-slate-500">{fs[0].employee_code}</span>}
-                      {hasMisaCode(fs[0].employee_code) && fix?.code !== fs[0].employee_code && (
-                        <button className={`${btn} ml-auto`} title="Ghi lịch năm của người này lên MISA từ một ngày — được cả giữa tháng"
+                      {hasMisaCode(fs[0].employee_code) && fs[0].kind !== "not_in_plan" && fix?.code !== fs[0].employee_code && (
+                        <button className={`${btn} ml-auto`} title="Ghi Ca làm từ Fleet của người này lên MISA từ một ngày — được cả giữa tháng"
                           onClick={() => setFix({ code: fs[0].employee_code, name: fs[0].full_name, misa: "",
                             from: [today(), ...fs.map((f) => f.date).filter((d): d is string => !!d)].sort().find((d) => d >= openFrom()) ?? today() })}>
                           <Upload className="h-4 w-4" />Ghi lên MISA
@@ -507,17 +508,25 @@ export function FtPlanPanel() {
                           <Upload className="h-4 w-4" />Ghi
                         </button>
                         <button className={btn} onClick={() => setFix(null)}>Huỷ</button>
-                        <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo lịch năm — ngày lịch năm nghỉ hoặc đã hết lịch được xoá trong MISA. Ca có sẵn trong MISA bị ghi đè. Người khác không bị đụng.</span>
-                        {fix.from < today() && <span className="flex w-full items-center gap-1 text-xs font-medium text-amber-800"><History className="h-3.5 w-3.5" />Có cả ngày đã qua (kỳ lương chưa chốt, sớm nhất {dmy(openFrom())}): ca trong MISA những ngày đó sẽ thay theo lịch năm.</span>}
+                        <span className="w-full text-xs text-slate-600">Chỉ người này, từ ngày đó tới tháng cuối đã đẩy, theo Ca làm từ Fleet — ngày Ca làm từ Fleet không có ca hoặc đã hết lịch được xoá trong MISA. Ca có sẵn trong MISA bị ghi đè. Người khác không bị đụng.</span>
+                        {fix.from < today() && <span className="flex w-full items-center gap-1 text-xs font-medium text-amber-800"><History className="h-3.5 w-3.5" />Có cả ngày đã qua (kỳ lương chưa chốt, sớm nhất {dmy(openFrom())}): ca trong MISA những ngày đó sẽ thay theo Ca làm từ Fleet.</span>}
                       </div>
                     )}
-                    <ul className="ml-4 list-disc text-slate-700">
-                      {fs.slice(0, 8).map((f, i) => (
-                        <li key={i}>{f.date ? `${WEEKDAY_SHORT[new Date(`${f.date}T00:00:00Z`).getUTCDay()]} ${dmy(f.date)}: ` : ""}{findingText(f)}
-                          {f.kind === "no_code" && f.misa && <> · <b>MISA có nhiều người cùng tên ({f.misa})</b>: ghi đúng mã vào tên Cartrack</>}</li>
-                      ))}
-                      {fs.length > 8 && <li>… và {fs.length - 8} ngày nữa</li>}
-                    </ul>
+                    {byKind(fs).map((g) => (
+                      <div key={g.kind} className="mt-1">
+                        <ul className="ml-4 list-disc text-slate-900">
+                          {g.items.slice(0, 8).map((f, i) => (
+                            <li key={i}>{findingText(f)}
+                              {f.kind === "no_code" && f.misa && <b> MISA có nhiều người cùng tên ({f.misa}): ghi đúng mã vào tên Cartrack.</b>}</li>
+                          ))}
+                          {g.items.length > 8 && <li>… và {g.items.length - 8} ngày nữa</li>}
+                        </ul>
+                        <div className="ml-4 mt-0.5 text-slate-700">
+                          <span className="font-semibold">Cần làm:</span>
+                          <ul className="ml-4 list-[circle]">{findingSteps(g.kind).map((t) => <li key={t}>{t}</li>)}</ul>
+                        </div>
+                      </div>
+                    ))}
                   </li>
                 ))}
               </ul>
@@ -597,7 +606,7 @@ export const isFtHandoff = (fromLabel: string, toLabel: string) =>
 
 /**
  * Shown after Config → "Thay tài xế" moved a full-time driver's rules to another
- * full-time driver: offer to move the Lịch ca năm week too, from a chosen date.
+ * full-time driver: offer to move the Ca làm từ Fleet week too, from a chosen date.
  * "Bỏ qua" changes nothing — routes and shifts are separate decisions.
  */
 export function ShiftHandoffPrompt({ fromLabel, toLabel, fromDriverId, toDriverId, onClose }: { fromLabel: string; toLabel: string; fromDriverId?: string; toDriverId: string; onClose: () => void }) {
@@ -614,14 +623,14 @@ export function ShiftHandoffPrompt({ fromLabel, toLabel, fromDriverId, toDriverI
         toast.success(`${shortName(toLabel)} nhận ca của ${shortName(fromLabel)} từ ${dmy(from)} — nhớ đẩy lại MISA`);
         if (!done.misa) toast.warning(`${done.name} ${NO_CODE_HINT}`, { duration: 12_000 });
         onClose();
-      } else toast.error(`${shortName(fromLabel)} không có lịch ca năm vào ${dmy(from)} — kiểm tra trong Lịch ca năm`);
+      } else toast.error(`${shortName(fromLabel)} không có ca vào ${dmy(from)} — kiểm tra trong Ca làm từ Fleet`);
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
   return (
     <div role="dialog" aria-label="Chuyển ca" className="flex flex-wrap items-center gap-2 rounded-md border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-950">
       <ArrowRightLeft className="h-4 w-4 shrink-0" />
-      <span>Chuyển ca của <b>{shortName(fromLabel)}</b> cho <b>{shortName(toLabel)}</b> trong Lịch ca năm, từ ngày</span>
+      <span>Chuyển ca của <b>{shortName(fromLabel)}</b> cho <b>{shortName(toLabel)}</b> trong Ca làm từ Fleet, từ ngày</span>
       <input type="date" className={input} value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} />
       <button className={primary} disabled={busy} onClick={go}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}Chuyển ca</button>
       <button className={btn} disabled={busy} onClick={onClose}>Bỏ qua</button>

@@ -24,6 +24,8 @@ import type { LogEntry, PickupWarning, FailedJob, ConfigDriver, SheetAlarm, Unfi
 import type { DeploymentBeat } from "@/lib/smart-log-kv";
 import type { ShiftOverlap } from "@/lib/types";
 import { overlapKey } from "@/lib/config-shift";
+import type { FtFinding } from "@/lib/ft-plan";
+import { findingText } from "@/lib/ft-plan-text";
 import { initialPollMemory, nextPoll, type PollStatus } from "@/lib/poll-schedule";
 import type { LeaveOnDate, InvalidLeaveRow, SpanningLeaveRow } from "@/lib/leave-config";
 import type { LeaveSuppression } from "@/lib/leave-suppression";
@@ -77,7 +79,7 @@ const TplMappingsPanel = dynamic(() => import("./locations-panel").then((m) => m
 const TAB_LABEL: Record<RightTab, string> = {
   attention: "Cần xử lý",
   live: "Tra cứu › Nhật ký", batch: "Tra cứu › VID / Batch", batchtrips: "Tra cứu › Batch → chuyến", issues: "Tra cứu › Báo lỗi",
-  config: "Master Setup › Config", schedule: "Master Setup › Lịch cố định", shifts: "Master Setup › Bảng ca", ftplan: "Master Setup › Lịch ca năm",
+  config: "Master Setup › Config", schedule: "Master Setup › Lịch cố định", shifts: "Master Setup › Bảng ca", ftplan: "Master Setup › Ca làm từ Fleet",
   drivers: "Master Setup › Tài xế", sunday: "Master Setup › Lịch Chủ nhật", locations: "Master Setup › Địa điểm PSC", tpl: "Master Setup › 3PL Mapping",
   bots: "Master Setup › Bot khách hàng", vip: "Master Setup › Khách VIP", newcustomer: "Master Setup › Tạo Mới KH",
   distance: "Khoảng cách & Hiệu suất › Khoảng cách", tat: "Khoảng cách & Hiệu suất › Hiệu suất", idle: "Khoảng cách & Hiệu suất › Thời gian chết",
@@ -150,8 +152,8 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
   const [syncingMisa, setSyncingMisa] = useState(false);
   const [failed, setFailed] = useState<FailedJob[]>([]);
   const [sheetAlarms, setSheetAlarms] = useState<SheetAlarm[]>([]);
-  /** Lịch ca năm vs MISA, from the last MISA sync (morning-issues). */
-  const [shiftCheckCount, setShiftCheckCount] = useState(0);
+  /** Ca làm từ Fleet vs MISA, from the last MISA sync (morning-issues). */
+  const [shiftCheck, setShiftCheck] = useState<FtFinding[]>([]);
   const [syncFailure, setSyncFailure] = useState<{at:string; daily:boolean; phase:string|null; misaDone:boolean; error:string} | null>(null);
   const [unfinished, setUnfinished] = useState<UnfinishedConfigRow[]>([]);
   const [gaps, setGaps] = useState<CoverageGap[]>([]);
@@ -526,7 +528,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
       .then((r) => r.json())
       .then((d) => {
         setSyncFailure(d.sync_failure ?? null);
-        setShiftCheckCount(Array.isArray(d.shift_check?.findings) ? d.shift_check.findings.length : 0);
+        setShiftCheck(Array.isArray(d.shift_check?.findings) ? d.shift_check.findings : []);
         if (!Array.isArray(d.issues) || !d.issues.length) return;
         setMetadataReport((prev) => prev ?? {matched:0, owners:0, errors:0, totalCodes:0, processed:0, nextCursor:null,
           issues:d.issues, state:"complete", morningAt:d.checked_at ?? ""});
@@ -973,7 +975,7 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
           {setupActive && <nav aria-label="Master Setup" className="flex flex-wrap items-center gap-1 shrink-0">
             {([
               ["config", ClipboardList, "Config"], ["schedule", CalendarClock, "Lịch cố định"],
-              ["shifts", Clock3, "Bảng ca"], ["ftplan", CalendarRange, "Lịch ca năm"], ["drivers", Contact, "Tài xế"], ["sunday", CalendarDays, "Lịch Chủ nhật"], ["locations", MapPin, "Địa điểm PSC"],
+              ["shifts", Clock3, "Bảng ca"], ["ftplan", CalendarRange, "Ca làm từ Fleet"], ["drivers", Contact, "Tài xế"], ["sunday", CalendarDays, "Lịch Chủ nhật"], ["locations", MapPin, "Địa điểm PSC"],
               ["tpl", Truck, "3PL Mapping"], ["bots", Bot, "Bot khách hàng"], ["vip", Star, "Khách VIP"], ["newcustomer", UserPlus, "Tạo Mới KH"],
             ] as const).map(([tab, Icon, label]) => <button key={tab} aria-pressed={rightTab === tab} onClick={() => setRightTab(tab)} className={tabBtn(rightTab === tab)}>
               <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={1.75} /> {label}
@@ -1024,9 +1026,12 @@ export function Dashboard({ user, onLogout }: { user: LabcenterUser; onLogout: (
               chọn Đồng Bộ Thông Tin → MISA để chạy lại.
             </p>
           )}
-          {shiftCheckCount > 0 && (
+          {shiftCheck.length > 0 && (
             <button onClick={() => setRightTab("ftplan")} className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-relaxed text-amber-900 shrink-0 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-blue-600">
-              <span className="font-semibold">Ca trong MISA khác Lịch ca năm: {shiftCheckCount} chỗ.</span> Bấm để xem và sửa.
+              <span className="font-semibold">Ca trong MISA khác Ca làm từ Fleet</span>
+              <span className="block"><b>{shiftCheck[0].full_name}</b> · {findingText(shiftCheck[0])}</span>
+              {shiftCheck.length > 1 && <span className="block">… và {shiftCheck.length - 1} chỗ khác.</span>}
+              <span className="block underline">Bấm để xem cần làm gì.</span>
             </button>
           )}
           <RemovedCartrackClients refreshKey={configRefreshKey} onDeleted={async()=>{await syncSettings();setConfigRefreshKey(key=>key+1);}} />
