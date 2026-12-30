@@ -221,7 +221,7 @@ export async function PATCH(req: NextRequest) {
     if (action === "approve") {
       // Lịch ca first: a sign-up marked approved with no shift behind it would pay nothing.
       await writeShiftDay(s.driver_id, s.holiday_date, s.windows);
-      await invalidateShiftCache();
+      await invalidateShiftCache([s.driver_id]);
     }
     const done = await sbPatch<{ id: number }>("holiday_signups", `id=eq.${id}&status=eq.pending`, {
       status: action === "approve" ? "approved" : "rejected",

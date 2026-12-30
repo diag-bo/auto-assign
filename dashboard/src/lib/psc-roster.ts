@@ -7,6 +7,11 @@
  * run, D006 → D001). Drivers who merely bring clients' samples TO it are left out
  * (user, 2026-12-24), and so are those hours of a driver who does both.
  *
+ * The hours are the rule's hours CUT to the person's shift in Lịch ca (user, 2026-12-30:
+ * the rules run past the shift at almost every branch, so the card named people who had
+ * not started or had gone home). Not the whole shift either: that would show a driver
+ * who only covers lunch here as here all day. Nobody whose shift misses the rule is listed.
+ *
  * One line per PERSON: a DC (FT) and a PT account of the same name merge into one
  * line, each account keeping its own hours and leave underneath. Only one FT + one
  * PT ever merge — Vietnamese names repeat, and merging two FT namesakes would hide a
@@ -85,11 +90,30 @@ export interface RosterInputs {
   date: string;
   /** Minutes since Saigon midnight. */
   nowMin: number;
+  /** driver_id → that day's shift, "08:00–17:00" ("" = no shift that day). No entry =
+   *  not known: that account keeps the rule's hours (lib/leave-shift). */
+  shifts?: ReadonlyMap<string, string>;
   /** Drop an id that is not a real driver (isValidDriverId). */
   validId?: (id: string) => boolean;
   /** A day not yet started (tomorrow): no clock — every account counts as on duty and
    *  every leave as in force, so the state says "works / off covered / off uncovered". */
   wholeDay?: boolean;
+}
+
+/** The part of the rule's hours that falls inside the shift. */
+function insideShift(blocks: Block[], shift: Block[]): Block[] {
+  return blocks.flatMap(([s, e]) => shift.flatMap(([a, b]): Block[] => {
+    const from = Math.max(s, a), to = Math.min(e, b);
+    return from < to ? [[from, to]] : [];
+  }));
+}
+
+/** The real drivers the rules put at this PSC, before anyone's shift is read. */
+export function pscDriverIds(rules: readonly Mapping[], pscId: string, valid: (id: string) => boolean): string[] {
+  const ids = rules.filter((m) => m.customer_id === pscId)
+    .flatMap((m) => (m.smart_driver_id.length > 0 ? m.smart_driver_id : [m.driver_id]))
+    .map((id) => id?.trim()).filter((id) => id && valid(id) && !proxyKind(null, id));
+  return [...new Set(ids)];
 }
 
 export function pscRoster(inp: RosterInputs): RosterPerson[] {
@@ -114,6 +138,14 @@ export function pscRoster(inp: RosterInputs): RosterPerson[] {
       if (!a.label && label) a.label = label;
       (fixed ? a.fixed : a.smart).push(...blocks);
     }
+  }
+  for (const [id, a] of acc) {
+    const text = inp.shifts?.get(id);
+    if (text === undefined) continue;
+    const shift = text.split(", ").map(parseWindow).filter((b): b is Block => !!b);
+    a.fixed = insideShift(a.fixed, shift);
+    a.smart = insideShift(a.smart, shift);
+    if (!a.fixed.length && !a.smart.length) acc.delete(id);
   }
   if (acc.size === 0) return [];
 

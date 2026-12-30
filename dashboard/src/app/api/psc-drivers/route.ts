@@ -3,7 +3,8 @@ import { isValidDriverId, loadConfig, loadDrivers } from "@/lib/config";
 import { mappingsForDate } from "@/lib/day-config";
 import { pscCode } from "@/lib/driver-duty";
 import { loadLeaveEntries } from "@/lib/leave-config";
-import { pscRoster } from "@/lib/psc-roster";
+import { loadPersonShifts } from "@/lib/leave-shift";
+import { pscDriverIds, pscRoster } from "@/lib/psc-roster";
 import { pscDriversTags } from "@/lib/psc-cache";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { addDays, vnDate, vnMinutesSinceMidnight } from "@/lib/time";
@@ -19,13 +20,14 @@ export const preferredRegion = "sin1";
  * The page asks for today when it opens (tomorrow on a tap), never on a timer. Everything
  * comes from reads the server already caches: today's config (in memory / the Redis L2
  * copy the engine uses), leave (same) and the driver roster (Supabase, 5 min per
- * instance). No Cartrack call.
+ * instance), plus one read of that day's shifts for the drivers the rules name
+ * (Lịch ca, Supabase). No Cartrack call.
  *
  * A good answer is kept at Vercel's CDN for CDN_KEEP_S (2 h; user, 2026-12-20: leave rarely
  * changes, "make it longer" than the 30 min first offered), so every PC of a branch shares one call.
  * The clock is NOT in that answer's meaning: the page re-reads who is on shift / off
  * right now on its own clock (psc-roster-clock.ts), so a cached copy never shows a
- * stale dot. A leave or route change drops the copy at once (lib/psc-cache), so the 2 h
+ * stale dot. A leave, shift or route change drops the copy at once (lib/psc-cache), so the 2 h
  * is only the backstop. The page puts the day in the URL (`&d=`), so a new day is a new cache entry.
  */
 const CDN_KEEP_S = 2 * 60 * 60;
@@ -50,8 +52,12 @@ export async function GET(req: NextRequest) {
     // Empty is a failed read, never "nobody is off" (leave-config): do not keep it 2 h.
     if (!leave?.length) return NextResponse.json({ error: "Chưa đọc được lịch nghỉ, thử lại sau." }, { status: 503 });
 
+    const ids = pscDriverIds(rules, code, isValidDriverId);
+    const shifts = await loadPersonShifts(ids, date, drivers);
+    if (!shifts) return NextResponse.json({ error: "Chưa đọc được Lịch ca, thử lại sau." }, { status: 503 });
+
     const people = pscRoster({
-      rules, leave,
+      rules, leave, shifts,
       names: new Map(drivers.map((d) => [d.driver_id, d.name])),
       pscId: code,
       date, nowMin: vnMinutesSinceMidnight(),
@@ -62,7 +68,8 @@ export async function GET(req: NextRequest) {
       headers: {
         // Vercel's cache only; the browser keeps nothing (the page has its own 5-min floor).
         "Vercel-CDN-Cache-Control": `max-age=${CDN_KEEP_S}`,
-        "Vercel-Cache-Tag": pscDriversTags(people.flatMap((p) => p.accounts.map((a) => a.driver_id))).join(","),
+        // Everyone the rules name, listed or not: a new shift can bring a missing driver back.
+        "Vercel-Cache-Tag": pscDriversTags(ids).join(","),
         "Cache-Control": "public, max-age=0, must-revalidate",
       },
     });

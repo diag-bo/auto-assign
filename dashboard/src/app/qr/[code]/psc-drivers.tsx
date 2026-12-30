@@ -142,7 +142,7 @@ export function PscDrivers({ pickup }: { pickup: string }) {
         </div>
         {error && <p role="alert" className="text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 my-2">{error}</p>}
         {loading && !people && <p className="text-sm text-slate-500 py-2">Đang tải…</p>}
-        {people && people.length === 0 && <p className="text-sm text-slate-600 py-2">{day === "today" ? "Hôm nay" : "Ngày mai"} chưa có tài xế nào lấy mẫu tại chi nhánh trong config.</p>}
+        {people && people.length === 0 && <p className="text-sm text-slate-600 py-2">{day === "today" ? "Hôm nay" : "Ngày mai"} không có Giao Nhận Mẫu nào có ca tại chi nhánh.</p>}
         {people && people.length > 0 && (
           <ul className="mt-1 divide-y divide-slate-100">
             {people.map((p) => <PersonRow key={p.key} p={p} tomorrow={day === "tomorrow"} />)}

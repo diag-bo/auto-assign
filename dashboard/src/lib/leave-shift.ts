@@ -13,7 +13,7 @@
  */
 import { sbSelectAll } from "./supabase-rest";
 import { bridgeGaps, parseShiftText, type ShiftWindow } from "./pay";
-import { dayKey, isWeekdayRoleLine } from "./pay-days";
+import { dayKey, isWeekdayRoleLine, personIdsIn } from "./pay-days";
 
 export interface ShiftLine { driver_id: string; shift_date: string; start_time: string | null; end_time: string | null; source: string }
 export interface SundayLine { driver_id: string; work_date: string; area: string; shift: string | null }
@@ -57,6 +57,53 @@ export async function loadLeaveShifts(driverIds: Iterable<string>, dates: Iterab
         : [],
     ]);
     return leaveShiftTexts(rows, sunday);
+  } catch (e) {
+    console.error("[leave-shift]", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/**
+ * One day's shift for each driver a PSC's rules name, for the branch's "Giao Nhận Mẫu"
+ * card (user, 2026-12-30): the hours of the PERSON, their FT and PT accounts together.
+ * "" = Lịch ca says no shift that day (off, holiday). No entry = Lịch ca does not know
+ * this account (a new hire, someone who resigned): never read that as "off".
+ */
+export function personShiftTexts(
+  ids: readonly string[], date: string, roster: readonly { driver_id: string; name: string }[],
+  rows: readonly (ShiftLine & { day_type: string })[], sunday: readonly SundayLine[],
+): Map<string, string> {
+  const texts = leaveShiftTexts(rows.filter((r) => r.day_type === "working"), sunday);
+  const listed = new Set(rows.map((r) => r.driver_id));
+  // On the Sunday roster with hours nobody can read: unknown, whatever MISA's "off" says.
+  const unread = new Set(sunday.filter((r) => !isWeekdayRoleLine(r.area) && !parseShiftText(r.shift)).map((r) => r.driver_id));
+  const nameOf = new Map(roster.map((r) => [r.driver_id, r.name]));
+  const out = new Map<string, string>();
+  for (const id of ids) {
+    const own = texts.get(dayKey(id, date));
+    if (own === undefined && (!listed.has(id) || unread.has(id))) continue;
+    const all = personIdsIn({ driver_id: id, driver_name: nameOf.get(id) ?? "" }, roster)
+      .flatMap((x) => texts.get(dayKey(x, date))?.split(", ") ?? []);
+    out.set(id, [...new Set(all)].sort().join(", "));
+  }
+  return out;
+}
+
+/** Null when Lịch ca could not be read. */
+export async function loadPersonShifts(ids: readonly string[], date: string, roster: readonly { driver_id: string; name: string }[]): Promise<Map<string, string> | null> {
+  const want = [...new Set(ids)].filter(Boolean);
+  if (!want.length) return new Map();
+  const all = new Set(want.flatMap((id) => [id, ...personIdsIn({ driver_id: id, driver_name: "" }, roster)]));
+  const who = `driver_id=in.(${[...all].join(",")})`;
+  try {
+    const [rows, sunday] = await Promise.all([
+      sbSelectAll<ShiftLine & { day_type: string }>("driver_shifts",
+        `select=driver_id,shift_date,day_type,start_time,end_time,source&${who}&shift_date=eq.${date}`, "employee_code.asc,slot.asc"),
+      new Date(`${date}T00:00:00Z`).getUTCDay() === 0
+        ? sbSelectAll<SundayLine>("master_sunday_roster", `select=driver_id,work_date,area,shift&${who}&work_date=eq.${date}`, "sort.asc")
+        : [],
+    ]);
+    return personShiftTexts(want, date, roster, rows, sunday);
   } catch (e) {
     console.error("[leave-shift]", e instanceof Error ? e.message : e);
     return null;

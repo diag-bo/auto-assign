@@ -4,6 +4,7 @@ import { cartrackHistoryCutoff } from "./time";
 import { readConfigGen } from "./config-gen";
 import type { Redis } from "@upstash/redis";
 import { sharedRedis } from "./redis";
+import { dropPscDrivers } from "./psc-cache";
 import { masterDrivers } from "./master-store";
 
 /** One scheduled day, exactly as `driver_shifts` records it. Times are VN-local
@@ -249,9 +250,11 @@ export async function loadShiftIndex(fresh = false): Promise<ShiftIndex> {
 /** Drop both cache tiers. For the dashboard Refresh path, alongside the other
  *  config invalidations. Awaited for the reason `invalidateLeaveCache` is: a
  *  serverless instance can be torn down the instant it responds, so a
- *  fire-and-forget DELETE may never land. */
-export async function invalidateShiftCache(): Promise<void> {
+ *  fire-and-forget DELETE may never land. `driverIds`: whose shift changed, so only
+ *  their PSCs' driver lists are dropped; none = every PSC's. */
+export async function invalidateShiftCache(driverIds?: readonly string[]): Promise<void> {
   mem = null;
+  await dropPscDrivers(driverIds);
   const redis = getRedis();
   if (!redis) return;
   try {

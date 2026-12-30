@@ -21,7 +21,7 @@ export async function POST(req:NextRequest){
   // Bảng ca's cell editor: one PT day (1–2 shifts, [] = off, null = weekly shift).
   // Lịch ca only — no config cache bump, which would make every instance re-parse the rules.
   if(body.mode==="day"){const w=body.data?.windows;const row=await writeShiftDay(body.data?.driver_id,body.data?.date,w===null?null:w);
-   await invalidateShiftCache();return NextResponse.json({ok:true,row});}
+   await invalidateShiftCache([String(body.data?.driver_id)]);return NextResponse.json({ok:true,row});}
   const row=body.mode==="apply-pt"?await applyPtPlan(body.data?.driver_id,body.data?.date):await saveDriverShift(body.data,body.mode==="patterns");
   await Promise.all([invalidateShiftCache(),invalidateConfigCache()]);return NextResponse.json({ok:true,row});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:String(e)},{status:400});}

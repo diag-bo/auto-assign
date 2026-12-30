@@ -5,7 +5,8 @@
  *   npx tsx scripts/psc-roster.test.mts
  */
 import assert from "node:assert/strict";
-import { pscRoster } from "../src/lib/psc-roster";
+import { pscDriverIds, pscRoster } from "../src/lib/psc-roster";
+import { personShiftTexts } from "../src/lib/leave-shift";
 import { atMinute } from "../src/lib/psc-roster-clock";
 import type { Mapping } from "../src/lib/types";
 import type { LeaveEntry } from "../src/lib/leave-config";
@@ -141,4 +142,46 @@ console.log("psc-roster: ok");
   // And back outside the leave, at 18:00: Bình's shift is over, so "ngoài giờ" rather than away.
   assert.equal(atMinute(at10, 18 * 60).find((p) => p.name === "Trần Bình")!.state, pscRoster({ ...base, nowMin: 18 * 60, leave: lv }).find((p) => p.name === "Trần Bình")!.state);
   console.log("psc-roster clock re-read: ok");
+}
+
+// 7. Hours are the rule CUT to the shift: neither the rule's early start nor the rest of the shift.
+{
+  const shifts = new Map([
+    [U(1), "08:00–17:00"],                 // rule 07–15 → 08–15
+    [U(2), "15:00–18:30"],                 // rule 15–20 → 15–18:30
+    [U(3), "05:00–08:00, 10:00–13:00"],    // rules 06–12 + 12–18, split day → 06–08, 10–13
+    [U(4), ""],                            // no shift today → not listed
+  ]);
+  const at = (nowMin: number) => pscRoster({ ...base, leave: [], nowMin, shifts });
+  assert.deepEqual(Object.fromEntries(at(600).map((p) => [p.name, p.hours])),
+    { "Nguyễn Văn An": ["08:00–18:30"], "Trần Bình": ["06:00–08:00", "10:00–13:00"] });
+  // The dot follows the cut hours: at 07:30 the rule has begun, An's shift has not.
+  assert.equal(at(450).find((p) => p.name === "Nguyễn Văn An")!.state, "off_shift");
+  assert.equal(at(490).find((p) => p.name === "Nguyễn Văn An")!.state, "on");
+  // A shift that misses the rule altogether: here at no time today.
+  assert.equal(pscRoster({ ...base, leave: [], nowMin: 600, shifts: new Map([[U(4), "06:00–12:00"]]) }).some((p) => p.name === "Lê Cường"), false);
+  // Not known to Lịch ca: the rule's hours stay.
+  assert.deepEqual(pscRoster({ ...base, leave: [], nowMin: 600, shifts: new Map() }).find((p) => p.name === "Lê Cường")!.hours, ["12:00–18:00"]);
+  // Dropped from the list, still tagged: a new shift must be able to bring him back.
+  assert.deepEqual(pscDriverIds(rules, PSC, base.validId).sort(), [U(1), U(2), U(3), U(4)].sort());
+  console.log("psc-roster shift hours: ok");
+}
+
+// 8. The shift is the PERSON's: FT + PT accounts together; off, unknown and Sunday told apart.
+{
+  const roster = [...names].filter(([id]) => id !== U(5)).map(([driver_id, name]) => ({ driver_id, name }));
+  const row = (driver_id: string, shift_date: string, day_type: string, start_time: string | null = null, end_time: string | null = null, source = "MISA") =>
+    ({ driver_id, shift_date, day_type, start_time, end_time, source });
+  const wed = "2026-12-30", sun = "2027-01-03";
+  const day = personShiftTexts([U(1), U(2), U(3), U(4)], wed, roster,
+    [row(U(1), wed, "working", "06:00", "15:00"), row(U(2), wed, "working", "17:00", "21:00", "PT"), row(U(3), wed, "holiday")], []);
+  assert.equal(day.get(U(1)), "06:00–15:00, 17:00–21:00");
+  assert.equal(day.get(U(2)), day.get(U(1)));
+  assert.equal(day.get(U(3)), "");
+  assert.equal(day.has(U(4)), false);
+  // Sunday: MISA says off, the Sunday roster gives the hours; unreadable hours are unknown, not off.
+  const s = personShiftTexts([U(3), U(4), U(6)], sun, roster, [row(U(3), sun, "off"), row(U(4), sun, "off"), row(U(6), sun, "off")],
+    [{ driver_id: U(3), work_date: sun, area: "Khu 1", shift: "6:00 - 15:00" }, { driver_id: U(6), work_date: sun, area: "Khu 2", shift: "sáng" }]);
+  assert.deepEqual([s.get(U(3)), s.get(U(4)), s.has(U(6))], ["06:00–15:00", "", false]);
+  console.log("psc-roster person shifts: ok");
 }
