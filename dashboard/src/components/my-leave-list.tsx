@@ -3,11 +3,12 @@
 /**
  * Đơn Nghỉ tab → "Đơn nghỉ của bạn": the driver's leave from today on, with
  * "Rút đơn" on anything that has not started. Rules: `lib/leave-retract.ts`.
+ * Also shown inside Lịch Chủ Nhật (`on` = that Sunday) when the driver is off that day.
  * Loads when the tab opens and after a new đơn is sent — no polling.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarOff, Clock, Undo2, UserCheck, Lock, Loader2, CheckCircle2, AlertCircle, LogOut } from "lucide-react";
-import type { MyLeave } from "@/lib/leave-retract";
+import { leaveCovers, type MyLeave } from "@/lib/leave-retract";
 import { driverDisplayName } from "@/lib/display-names";
 import { employmentOf } from "@/lib/driver-label";
 
@@ -26,8 +27,15 @@ const KIND_LABEL: Record<MyLeave["kind"], string> = {
   nghi_viec: "Nghỉ việc",
 };
 
-export function MyLeaveList({ reloadKey, onExpired }: { reloadKey: number; onExpired: () => void }) {
-  const [leaves, setLeaves] = useState<MyLeave[] | null>(null);
+export function MyLeaveList({ reloadKey, onExpired, on, onRetracted }: {
+  reloadKey: number; onExpired: () => void;
+  /** Only the leave covering this date. */
+  on?: string;
+  /** After a retract, with the words to show: the caller may unmount this list. */
+  onRetracted?: (text: string) => void;
+}) {
+  const [all, setLeaves] = useState<MyLeave[] | null>(null);
+  const leaves = on && all ? all.filter((l) => leaveCovers(l, on)) : all;
   const [loadError, setLoadError] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,7 +74,9 @@ export function MyLeaveList({ reloadKey, onExpired }: { reloadKey: number; onExp
       if (!res.ok) {
         setNotice({ ok: false, text: data.error ?? "Chưa rút được đơn — thử lại sau." });
       } else {
-        setNotice({ ok: true, text: [data.summary, "Đội điều phối đã được báo.", data.sunday].filter(Boolean).join(" ") });
+        const text = [data.summary, "Đội điều phối đã được báo.", data.sunday].filter(Boolean).join(" ");
+        setNotice({ ok: true, text });
+        onRetracted?.(text);
       }
     } catch (e) {
       setNotice({ ok: false, text: `Lỗi kết nối: ${String(e)}` });

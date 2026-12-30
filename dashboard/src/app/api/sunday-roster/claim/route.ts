@@ -46,7 +46,8 @@ export async function POST(req: NextRequest) {
     const clash = lines.find((l) => l.driver_id === session.driver_id && !l.away && hoursMeet(l.shift || null, hours || null));
     if (clash) return fail(`Bạn đã có ca ${clash.area} ${clash.shift} trùng giờ.`);
     const away = awayOf(session.driver_id, hours);
-    if (away) return fail(`Bạn đang có đơn nghỉ ngày này (${away}).`);
+    // on_leave: the tab then shows that đơn with "Rút đơn".
+    if (away) return NextResponse.json({ error: `Bạn đang có đơn nghỉ ngày này (${away}).`, on_leave: true }, { status: 400 });
 
     const newId = await sbRpc<number>("master_claim_sunday_slot", {
       line_id: id, expected_driver: target.driver_id, claimer: session.driver_id,

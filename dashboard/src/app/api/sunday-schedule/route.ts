@@ -48,13 +48,18 @@ interface ScheduleEntry {
   driver_id?: string;
   /** The signed-in driver's own line on an upcoming Sunday ("Xin nghỉ"). */
   mine?: boolean;
+  /** Their own upcoming line, open because THEY are off that day: the tab offers
+   *  "Rút đơn" there, not "Nhận ca" (the claim refuses a line already in their name). */
+  mine_off?: boolean;
 }
 
 /** The cached body is shared by every viewer, so who "mine" is gets decided per request. */
 function forViewer(body: ScheduleResponse, me: string[], today: string): ScheduleResponse {
   const upcoming = !!body.date && body.date >= today;
   const f = ({ driver_id, ...e }: ScheduleEntry): ScheduleEntry =>
-    upcoming && !!driver_id && me.includes(driver_id) && !e.away ? { ...e, mine: true } : e;
+    !upcoming || !driver_id || !me.includes(driver_id) ? e
+      : e.away ? { ...e, claimable: undefined, mine_off: true }
+      : { ...e, mine: true };
   return { ...body, morning: body.morning.map(f), afternoon: body.afternoon.map(f) };
 }
 

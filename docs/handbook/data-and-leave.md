@@ -118,6 +118,10 @@ ever named, which is how a warning stops being read.
   If a retracted Sunday's line no longer names the person (someone claimed it), the
   driver and điều phối are told. GET is the cached leave list on tab open, no polling.
   `scripts/leave-retract.test.mts`.
+  The same "Rút đơn" shows inside **Lịch Chủ Nhật** (2026-12-30) when the driver is off
+  that Sunday: their own lines are listed apart (`mine_off`, no "Nhận ca", which would
+  only refuse them), and a claim refused for leave (`on_leave`) brings the đơn up too.
+  `GET /api/nghi-phep/mine` runs only in those two cases, not on every open.
 - **A partly-approved request can still leave rows behind** where the sync cannot
   see it (a hand-split row, a day MISA charges in another window). `DELETE /api/leave-status` removes ONE record, identified the
   way `editMasterLeaveSubs` identifies one (driver + `leave_from` + window, plus

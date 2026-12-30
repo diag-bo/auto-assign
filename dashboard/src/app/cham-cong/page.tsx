@@ -166,6 +166,8 @@ interface ScheduleEntry {
   claimable?: boolean;
   /** The signed-in driver's own line on an upcoming Sunday ("Xin nghỉ"). */
   mine?: boolean;
+  /** Their own line, but they are off that day ("Rút đơn"). */
+  mine_off?: boolean;
 }
 
 interface ScheduleData {
@@ -820,6 +822,8 @@ export default function ChamCongPage() {
   const [claimingSlot,   setClaimingSlot]   = useState<number | null>(null);
   /** The open slot being taken, with the hours chosen so far (the whole shift to start). */
   const [taking,         setTaking]         = useState<{ id: number; from: string; to: string } | null>(null);
+  /** A claim was refused because of the driver's own leave: show that đơn. */
+  const [claimOnLeave,   setClaimOnLeave]   = useState(false);
   const [slotNotice,     setSlotNotice]     = useState<{ ok: boolean; text: string } | null>(null);
 
   // ── Nhận Việc tab ─────────────────────────────────────────────────────────
@@ -968,6 +972,7 @@ export default function ChamCongPage() {
       setSlotNotice(res.ok
         ? { ok: true, text: `Đã nhận ca ${e.addr} ${hours ? `${hours.from} - ${hours.to}` : e.ca}. Đội điều phối đã được báo.` }
         : { ok: false, text: data.error ?? "Không nhận được ca — thử lại sau." });
+      setClaimOnLeave(data.on_leave === true);
       setTaking(null);
       await loadSchedule(true);
     } finally {
@@ -1052,17 +1057,15 @@ export default function ChamCongPage() {
   }
 
   const filteredSchedule = useMemo(() => {
-    if (!schedule) return { morning: [], afternoon: [], emptySlots: [] };
+    if (!schedule) return { morning: [], afternoon: [], mineOff: [], emptySlots: [] };
     // Only the driver's own line(s) (`mine`, decided on the server — either of the
     // person's accounts) and the open slots; nobody else's line.
     const morning   = schedule.morning.filter((e) => e.mine);
     const afternoon = schedule.afternoon.filter((e) => e.mine);
     // Empty slots are always collected from the full list, separate from matched rows.
-    const emptySlots = [
-      ...schedule.morning.filter((e) => !e.name),
-      ...schedule.afternoon.filter((e) => !e.name),
-    ];
-    return { morning, afternoon, emptySlots };
+    // The driver's own lines they are off from are listed apart, next to "Rút đơn".
+    const open = [...schedule.morning, ...schedule.afternoon].filter((e) => !e.name);
+    return { morning, afternoon, mineOff: open.filter((e) => e.mine_off), emptySlots: open.filter((e) => !e.mine_off) };
   }, [schedule]);
 
   // ── Nhận Việc ─────────────────────────────────────────────────────────────
@@ -2124,7 +2127,17 @@ export default function ChamCongPage() {
                   <ShiftSection title="🌅 Ca sáng" accent="amber" rows={filteredSchedule.morning} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
                   <ShiftSection title="🌆 Ca chiều" accent="blue" rows={filteredSchedule.afternoon} offBusy={claimingSlot} onOff={(r) => void requestSundayOff(r)} />
 
-                  {filteredSchedule.morning.length === 0 && filteredSchedule.afternoon.length === 0 && (
+                  {filteredSchedule.mineOff.length > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-1">
+                      <p className="font-semibold">Bạn có đơn nghỉ, các ca này đang mở cho người khác nhận:</p>
+                      <ul className="list-disc pl-5">
+                        {filteredSchedule.mineOff.map((r) => <li key={r.id}>{r.addr} · <span className="whitespace-nowrap">{r.ca}</span></li>)}
+                      </ul>
+                      <p className="text-xs text-amber-800">Muốn đi làm lại thì rút đơn bên dưới.</p>
+                    </div>
+                  )}
+
+                  {filteredSchedule.morning.length === 0 && filteredSchedule.afternoon.length === 0 && filteredSchedule.mineOff.length === 0 && (
                     <p className="text-center text-sm text-gray-500 py-2">Bạn không có ca Chủ nhật này.</p>
                   )}
 
@@ -2132,6 +2145,12 @@ export default function ChamCongPage() {
                     <div role="status" className={`rounded-lg px-4 py-2.5 text-sm border ${slotNotice.ok ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-700"}`}>
                       {slotNotice.text}
                     </div>
+                  )}
+
+                  {/* Mounted only when the driver is off that Sunday: it costs one read. */}
+                  {schedule.date && (filteredSchedule.mineOff.length > 0 || claimOnLeave) && (
+                    <MyLeaveList on={schedule.date} reloadKey={myLeaveReload} onExpired={nvHandleExpired}
+                      onRetracted={(text) => { setClaimOnLeave(false); setSlotNotice({ ok: true, text }); void loadSchedule(true); }} />
                   )}
 
                   {filteredSchedule.emptySlots.length > 0 && (

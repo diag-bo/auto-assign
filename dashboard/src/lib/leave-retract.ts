@@ -108,6 +108,12 @@ export function myLeaves(entries: readonly LeaveEntry[], ids: readonly string[],
   return merged.sort((a, b) => a.from.localeCompare(b.from) || a.account.localeCompare(b.account));
 }
 
+/** Does this request take the person off on `date`? (Lịch Chủ Nhật shows only that one.) */
+export function leaveCovers(l: Pick<MyLeave, "kind" | "from" | "to">, date: string): boolean {
+  // A resignation's `from` is the last WORKING day.
+  return l.kind === "nghi_viec" ? date > l.from : l.from <= date && date <= (l.to ?? l.from);
+}
+
 /** The Sundays inside a request, for the "your Sunday line may be gone" check. */
 export function sundaysIn(from: string, to: string | null): string[] {
   const out: string[] = [];

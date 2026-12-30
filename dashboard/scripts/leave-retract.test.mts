@@ -4,7 +4,7 @@
  * Run: npx tsx scripts/leave-retract.test.mts
  */
 import assert from "node:assert/strict";
-import { myLeaves, sundaysIn, describeMyLeave } from "../src/lib/leave-retract.ts";
+import { myLeaves, sundaysIn, describeMyLeave, leaveCovers } from "../src/lib/leave-retract.ts";
 import type { LeaveEntry } from "../src/lib/leave-config.ts";
 
 let n = 0;
@@ -88,5 +88,12 @@ const TODAY = "2026-12-10", NOON = 12 * 60;
 assert.deepEqual(sundaysIn("2026-12-11", "2026-12-14"), ["2026-12-13"]);
 assert.deepEqual(sundaysIn("2026-12-13", null), ["2026-12-13"]);
 assert.equal(describeMyLeave({ kind: "nguyen_buoi", from: "2026-12-11", to: "2026-12-12", hours: null }), "nghỉ nguyên buổi 11/12–12/12");
+
+// Lịch Chủ Nhật shows only the leave that takes the driver off that Sunday.
+assert.equal(leaveCovers({ kind: "nguyen_buoi", from: "2027-01-03", to: "2027-01-03" }, "2027-01-03"), true);
+assert.equal(leaveCovers({ kind: "nguyen_buoi", from: "2027-01-01", to: "2027-01-04" }, "2027-01-03"), true);
+assert.equal(leaveCovers({ kind: "nguyen_buoi", from: "2027-01-04", to: "2027-01-05" }, "2027-01-03"), false);
+assert.equal(leaveCovers({ kind: "nghi_viec", from: "2027-01-02", to: null }, "2027-01-03"), true);
+assert.equal(leaveCovers({ kind: "nghi_viec", from: "2027-01-03", to: null }, "2027-01-03"), false); // last working day
 
 console.log("leave-retract: ok");
