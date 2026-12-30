@@ -31,6 +31,10 @@ Bảng chấm công instead: the company-wide 15th→14th timesheets
 excluded as before. A failed timesheet read logs a warning and the sync carries
 on with Phân ca alone.
 
+Leave that runs over a day off comes back from Phân ca as an entry with the leave's
+hours, `WorkingShiftID` 0 and no `WorkingShiftCode`. It is not a shift and the day stays
+off. Approved overtime on a day off has the same blank ID and code but is kept: it is work.
+
 Drivers without MISA employment can use PT patterns linked to their driver UUID.
 New patterns take effect in the next refresh. Multiple effective-dated patterns
 use the latest applicable start date. Unlinked/review patterns are excluded.
@@ -51,5 +55,5 @@ on its uniquely matched PT account; ambiguous twins are reported. Manual leave
 removals are retained in `master_leave_suppressions`. Use the dashboard's
 **Khôi phục** action to let an automated leave record return.
 
-Checks: `node scripts/pt-companion.test.mjs`, `node scripts/timesheet.test.mjs`; see
+Checks: `node scripts/pt-companion.test.mjs`, `node scripts/timesheet.test.mjs`, `node scripts/leave-only-day.test.mjs`; see
 [cutover notes](../docs/non-sunday-supabase.md) for database and shift-reader checks.

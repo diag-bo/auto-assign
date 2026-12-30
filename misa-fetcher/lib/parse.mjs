@@ -225,6 +225,16 @@ export function findLeaveGaps(attendanceRows, records) {
 }
 
 /**
+ * A request drawn on a day that has no shift. Leave running over a day off comes back
+ * inside WorkingShifts with the leave's own hours, WorkingShiftID 0 and a blank code
+ * (MISA's screen shows it in brackets, with no shift code above it); a real shift always
+ * has both. Read as a shift, it put a driver on duty on a Sunday off (2026-12-30).
+ * Overtime alone on a day off looks the same but IS work, so only leave is dropped.
+ */
+const isLeaveOnly = (s) => !s.WorkingShiftID && !s.WorkingShiftCode &&
+  s.Applications?.length > 0 && s.Applications.every((a) => a.ApplicationType === "Attendance");
+
+/**
  * Shift page data + leave map → both output shapes:
  *  - records:   normalized rows for the driver_shifts Supabase table
  *  - sheetRows: 8-column arrays for the "Driver Shift" sheet. Columns 1-7 are the
@@ -245,7 +255,7 @@ export function parseShifts(pageData, leaveMap = {}, attendanceRows = []) {
       const day = emp[key];
       const date = formatDateKey(key);
       const holiday = day.Holiday;
-      const shifts = day.WorkingShifts || [];
+      const shifts = (day.WorkingShifts || []).filter((s) => !isLeaveOnly(s));
 
       const leave = leaveMap[`${code}|${date}`] || {};
       const leaveStart = leave.start || "";
