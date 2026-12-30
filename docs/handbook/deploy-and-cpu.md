@@ -36,12 +36,10 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   by hand is never blocked. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.
   Run it by hand with `to` = A/B/C/D/E for an emergency move. Tokens: GitHub secrets
   `VERCEL_TOKEN_A/B/C/D/E`. Off until the repo variable `VERCEL_ROTATE` is `on`.
-- **`.github/workflows/vercel-build-b.yml`** asks account B to build after every push to
-  `master`, through a deploy hook (secret `VERCEL_HOOK_B`). It builds B's OLD project
-  (`auto-assign` / `diag-bo.vercel.app`), which never built a push by itself: its Git link
-  still names the repo's owner from before the 2026-11-07 transfer (likely cause, not
-  proven). B now uses `auto-assign-b`, linked to the current owner; the old project and
-  this job are only a fallback until `auto-assign-b` has built a push by itself.
+- **B's old project (`auto-assign` / `diag-bo.vercel.app`) is retired** since 2026-12-30 and
+  stays on old code: never point a ping, a link or the domain at it. It stopped building
+  pushes after 2026-08-22; its Git link still names the repo's owner from before the 2026-11-07 transfer
+  (likely cause, not proven). `auto-assign-b`, linked to the current owner, does.
 - **The engine follows the domain.** A cron ping that arrives on diag-logistics runs
   the engine; each account also gets a backup ping on its OWN address, which idles
   while the domain is being pinged and takes over when it is not (`primaryAlive`).
