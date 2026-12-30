@@ -10,7 +10,7 @@ export const DOMAIN = "diag-logistics.vercel.app";
 export const ACCOUNTS = [
   { id: "C", project: "auto-assign" }, // team diag4 (auto-assign-six.vercel.app)
   { id: "D", project: "auto-assign" }, // team diag-bo2 (auto-assign-eta.vercel.app)
-  { id: "B", project: "auto-assign" }, // team bologistics283-8297s-projects (diag-bo.vercel.app)
+  { id: "B", project: "auto-assign-b" }, // team bologistics283-8297s-projects (auto-assign-b.vercel.app)
   { id: "A", project: "diag-logistics" }, // team longnguyenthanh075-5963s-projects (account-1a.vercel.app)
   { id: "E", project: "auto-assign" }, // team logisitcs, spelled so (auto-assign-tau.vercel.app)
 ];

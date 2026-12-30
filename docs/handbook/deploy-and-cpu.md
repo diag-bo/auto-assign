@@ -21,7 +21,7 @@ Production URL: **https://diag-logistics.vercel.app** — the one address every 
 QR code, Zalo hook and cron job uses. It is a *movable* address that **rotates across
 five Vercel Hobby accounts**, round-robin, 8 days each (C `auto-assign` in team diag4 /
 `auto-assign-six.vercel.app`, D `auto-assign` in team diag-bo2 /
-`auto-assign-eta.vercel.app`, B `auto-assign` / `diag-bo.vercel.app`, A `diag-logistics` / `account-1a.vercel.app`,
+`auto-assign-eta.vercel.app`, B `auto-assign-b` / `auto-assign-b.vercel.app`, A `diag-logistics` / `account-1a.vercel.app`,
 E `auto-assign` in team logisitcs / `auto-assign-tau.vercel.app`),
 so no account reaches its monthly CPU limit. A turn is 8 days of HOLDING the domain
 (measured from when it was added to the project), not calendar dates, and a paused
@@ -37,8 +37,11 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   Run it by hand with `to` = A/B/C/D/E for an emergency move. Tokens: GitHub secrets
   `VERCEL_TOKEN_A/B/C/D/E`. Off until the repo variable `VERCEL_ROTATE` is `on`.
 - **`.github/workflows/vercel-build-b.yml`** asks account B to build after every push to
-  `master`, through a deploy hook (secret `VERCEL_HOOK_B`): B is linked to the repo but
-  never built a push by itself (2026-12-21 to 12-29). A red run means B is on old code.
+  `master`, through a deploy hook (secret `VERCEL_HOOK_B`). It builds B's OLD project
+  (`auto-assign` / `diag-bo.vercel.app`), which never built a push by itself: its Git link
+  still names the repo's owner from before the 2026-11-07 transfer (likely cause, not
+  proven). B now uses `auto-assign-b`, linked to the current owner; the old project and
+  this job are only a fallback until `auto-assign-b` has built a push by itself.
 - **The engine follows the domain.** A cron ping that arrives on diag-logistics runs
   the engine; each account also gets a backup ping on its OWN address, which idles
   while the domain is being pinged and takes over when it is not (`primaryAlive`).
