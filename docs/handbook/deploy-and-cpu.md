@@ -38,14 +38,23 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   by hand is never blocked. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.
   Run it by hand with `to` = A/B/C/D/E for an emergency move. Tokens: GitHub secrets
   `VERCEL_TOKEN_A/B/C/D/E`. Off until the repo variable `VERCEL_ROTATE` is `on`.
+- **What starts it every 5 minutes is cron-job.org** (job "Vercel rotation check", since
+  2026-12-30): a POST to the workflow's `dispatches` endpoint with a fine-grained GitHub
+  token (owner diag-bo, this repo only, Actions read and write). GitHub's own `*/5`
+  schedule stays as a fallback, but it really fired only every 3 to 10 hours. If the runs
+  thin out to that, the token was revoked or expired: make a new one and paste it into the
+  job. Free only while the repo is public: private, it would use about 8,600 Actions
+  minutes a month.
 - **B's old project (`auto-assign` / `diag-bo.vercel.app`) is retired** since 2026-12-30 and
   stays on old code: never point a ping, a link or the domain at it. It stopped building
   pushes after 2026-08-22; its Git link still names the repo's owner from before the 2026-11-07 transfer
   (likely cause, not proven). `auto-assign-b`, linked to the current owner, does.
 - **The engine follows the domain.** A cron ping that arrives on diag-logistics runs
-  the engine; each account also gets a backup ping on its OWN address, which idles
-  while the domain is being pinged and takes over when it is not (`primaryAlive`).
-  No per-account setting — the three accounts carry identical environments.
+  the engine. The code also accepts a backup ping on an account's OWN address, which idles
+  while the domain is being pinged and takes over when it is not (`primaryAlive`), but none
+  is set up in the cron-job.org account checked on 2026-12-30: if the holder is paused, the engine waits
+  for the rotation to move the domain. No per-account setting — all accounts carry
+  identical environments.
 - **Environment variables live in GitHub, as repo secrets of the same name** — the one
   copy that doesn't move when the accounts do. `.github/workflows/vercel-env-sync.yml`
   writes every one to EVERY account (overwriting what each had) and redeploys; no

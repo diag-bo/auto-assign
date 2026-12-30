@@ -3,7 +3,8 @@
 # .github/scripts/vercel-rotate.mjs and vercel-accounts.mjs.
 #
 # Every 5 minutes (free: the repo is public), so a paused holder loses the domain
-# within minutes. GitHub's scheduler can run late, which only delays a move. Planned
+# within minutes. cron-job.org starts it (docs/handbook/deploy-and-cpu.md): GitHub's own
+# schedule below really fires every 3 to 10 hours and is only the fallback. Planned
 # moves happen 00:00–04:59 VN; a paused holder is moved on the first run that sees it
 # (four failed checks in a row, 10 s apart, and the live address not answering).
 # Run by hand with "to" = A/B/C/D/E to move it now; that starts a fresh turn there
