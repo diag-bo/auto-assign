@@ -30,7 +30,9 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
 
 - **`.github/workflows/vercel-rotate.yml`** runs every 5 minutes and moves the domain to the
   next healthy account once the holder's turn is up (planned moves 00:00–04:59 VN), or
-  off a paused account at once. An account lacking a `master` commit older than 30 minutes
+  off a paused account once four checks in a row, 10 seconds apart, have failed
+  and the live address itself doesn't answer either (one lost request must not move the
+  site by day). An account lacking a `master` commit older than 30 minutes
   gets no planned turn (a `::warning::` in the run names it; B put weeks-old code live on
   2026-12-21); it is still used if the holder is paused and nothing newer is up, and a move
   by hand is never blocked. Order and project names: `ACCOUNTS` in `.github/scripts/vercel-accounts.mjs`.

@@ -41,19 +41,21 @@ export async function api(acct, method, path, body) {
   return call(token, method, `${path}${sep}teamId=${teams[acct.id]}`, body);
 }
 
+/** Is this address serving? A paused account (over a plan limit) answers every request
+ *  with an x-vercel-error header before any code runs, and so does a project with no
+ *  production deployment yet. The icon comes from Vercel's cache: no CPU. */
+export async function serving(host) {
+  const res = await fetch(`https://${host}/favicon.ico`, { redirect: "manual", signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  return !!res && !res.headers.get("x-vercel-error");
+}
+
 /** Does this account hold the domain (and since when — the time it was added to
- *  this project), and is it serving? A paused account (over a plan limit) answers
- *  every request with an x-vercel-error header before any code runs, and so does a
- *  project with no production deployment yet. */
+ *  this project), and is it serving? */
 export async function inspect(acct) {
   const { domains } = await api(acct, "GET", `/v9/projects/${acct.project}/domains?limit=50`);
   const names = domains.map((d) => d.name);
   const alias = names.find((n) => n !== DOMAIN);
-  let healthy = false;
-  if (alias) {
-    const res = await fetch(`https://${alias}/favicon.ico`, { redirect: "manual" }).catch(() => null);
-    healthy = !!res && !res.headers.get("x-vercel-error");
-  }
+  const healthy = !!alias && await serving(alias);
   const since = domains.find((d) => d.name === DOMAIN)?.createdAt ?? null;
   return { holds: names.includes(DOMAIN), since, alias, healthy };
 }

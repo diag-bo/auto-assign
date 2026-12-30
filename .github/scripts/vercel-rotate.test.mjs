@@ -1,6 +1,6 @@
 // Run: node .github/scripts/vercel-rotate.test.mjs — no network.
 import assert from "node:assert/strict";
-import { BUILD_GRACE_MS, isBehind, plan, TURN_MS } from "./vercel-rotate.mjs";
+import { BUILD_GRACE_MS, CHECKS, confirmed, isBehind, plan, TURN_MS } from "./vercel-rotate.mjs";
 
 const ids = ["C", "D", "B", "A"];
 const all = new Set(ids);
@@ -36,4 +36,22 @@ const now = Date.parse("2026-12-29T00:00:00Z");
 assert.equal(isBehind([], now), false, "serves the latest master");
 assert.equal(isBehind([at(now - 5 * 60_000)], now), false, "just pushed, still building");
 assert.equal(isBehind([at(now - BUILD_GRACE_MS - 1000), at(now)], now), true, "lacks an older commit");
+
+// Down only after CHECKS failed checks in a row.
+const run = async (...answers) => {
+  let n = 0;
+  const seen = await confirmed(async () => {
+    const a = answers[Math.min(n++, answers.length - 1)];
+    if (a === "error") throw new Error("api");
+    return { holds: true, healthy: a === "up" };
+  }, 0);
+  return { ...seen, n };
+};
+assert.deepEqual(await run("up"), { holds: true, healthy: true, n: 1 }, "healthy → one check");
+assert.equal((await run("down", "up")).healthy, true, "one lost request → still healthy");
+assert.equal((await run("error", "down", "down", "up")).healthy, true, "healthy on the last check → still healthy");
+const down = await run("down");
+assert.deepEqual([down.healthy, down.n], [false, CHECKS], "down every time → down");
+assert.equal((await run("down", "error")).holds, true, "unreadable later → still known as the holder");
+assert.deepEqual([(await run("error")).holds, (await run("error")).error], [false, "api"], "never readable → no claim to hold it");
 console.log("vercel-rotate: ok");

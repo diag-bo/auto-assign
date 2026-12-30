@@ -1,9 +1,9 @@
 // Moves diag-logistics.vercel.app round-robin across the healthy accounts: each holds
 // it for one turn, then it passes to the next healthy account in order; a paused
-// account is skipped and moved off straight away, and one serving old code gets no turn. Run every 5 minutes by
-// .github/workflows/vercel-rotate.yml; every run works the whole answer out again
+// account is skipped, and moved off once CHECKS checks in a row fail; one serving old
+// code gets no turn. Run every 5 minutes by .github/workflows/vercel-rotate.yml; every run works the whole answer out again
 // from the domain itself, so a missed or late run costs nothing.
-import { ACCOUNTS, DOMAIN, api, inspect, servedCommit } from "./vercel-accounts.mjs";
+import { ACCOUNTS, DOMAIN, api, inspect, servedCommit, serving } from "./vercel-accounts.mjs";
 
 // One turn = 8 days of holding the domain. The engine runs on a fixed beat (every
 // 3 minutes, 05:00–22:00), so days held IS runs done — the share is equal without
@@ -13,6 +13,24 @@ export const TURN_MS = 8 * 86_400_000 - 6 * 3_600_000;
 // A push takes a few minutes to build, so an account is "behind" only when it lacks a
 // commit older than this.
 export const BUILD_GRACE_MS = 30 * 60_000;
+
+// An account counts as down only when this many checks in a row fail, so one lost
+// request can't move the live site in working hours.
+export const CHECKS = 4;
+export const CHECK_GAP_MS = 10_000;
+
+/** Repeats look() until it finds the account healthy, at most CHECKS times. A check that
+ *  couldn't be read never replaces one that could, so a holder is not forgotten. */
+export async function confirmed(look, gapMs = CHECK_GAP_MS) {
+  let last;
+  for (let i = 1; i <= CHECKS; i++) {
+    const seen = await look().catch((e) => ({ error: e.message, holds: false, healthy: false }));
+    if (seen.healthy) return i > 1 ? { ...seen, failedChecks: i - 1 } : seen;
+    if (!last || last.error || !seen.error) last = seen;
+    if (i < CHECKS) await new Promise((r) => setTimeout(r, gapMs));
+  }
+  return { ...last, failedChecks: CHECKS };
+}
 
 /** missing = the master commits an account doesn't serve, as GitHub's compare lists them. */
 export function isBehind(missing, now) {
@@ -57,14 +75,18 @@ async function main() {
   const force = (process.env.FORCE_TO ?? "").trim().toUpperCase();
   const vn = new Date(Date.now() + 7 * 3600_000);
   const state = {};
-  for (const a of ACCOUNTS) {
-    state[a.id] = await inspect(a).catch((e) => ({ error: e.message, holds: false, healthy: false }));
-    console.log(`${a.id} (${a.project}):`, JSON.stringify(state[a.id]));
-  }
+  await Promise.all(ACCOUNTS.map(async (a) => { state[a.id] = await confirmed(() => inspect(a)); }));
+  for (const a of ACCOUNTS) console.log(`${a.id} (${a.project}):`, JSON.stringify(state[a.id]));
   const holder = ACCOUNTS.find((a) => state[a.id].holds)?.id ?? null;
   const healthy = new Set(ACCOUNTS.filter((a) => state[a.id].healthy).map((a) => a.id));
   const behind = new Set();
   for (const a of ACCOUNTS) if (healthy.has(a.id) && await checkBehind(a, state[a.id].alias)) behind.add(a.id);
+  // The live address has the last word: while it answers, nothing is moved as "down".
+  if (!healthy.has(holder) && await serving(DOMAIN)) {
+    console.log(`::warning::${holder ?? "the holder"} failed its checks, but ${DOMAIN} is serving — no emergency move`);
+    if (holder) healthy.add(holder);
+    else if (!force || force === "AUTO") return; // its account couldn't be read
+  }
   const heldMs = holder ? Date.now() - state[holder].since : 0;
   if (holder && !state[holder].since) console.log(`::warning::no start time for ${holder}'s hold — planned turns cannot advance`);
   else if (holder) console.log(`${holder} has held ${DOMAIN} ${(heldMs / 86_400_000).toFixed(1)} days (turn: ${(TURN_MS / 86_400_000).toFixed(2)})`);
