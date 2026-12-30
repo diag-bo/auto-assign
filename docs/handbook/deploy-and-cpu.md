@@ -59,6 +59,10 @@ fixed beat, so days held is runs done. The repo lives at github.com/diag-bo/auto
   what it is RUNNING (`/api/env-fingerprint`: HMAC fingerprints keyed with
   `CRON_SECRET`, never values) and lists every value that differs from GitHub's. A dry
   run goes red whenever anything needs doing.
+- **`.github/workflows/redis-backup-check.yml`** writes one key to each backup Redis
+  (`KV_REST_API_URL_2`, `_3`) every Monday and Thursday, and emails `ALERT_EMAIL_TO` if one
+  stops answering. The app switches to a backup only when the main database is full and does
+  not skip one that is gone; on 2026-12-30 both turned out to have vanished unnoticed.
 
 Code that calls its own site uses `SELF_URL` (`lib/self-url.ts`), never a fixed host.
 
