@@ -4,6 +4,10 @@
 PAYMENT='LOG 2000k'
 UNCLEAR='Không rõ đã đặt hay chưa: kiểm tra app Grab trước khi đặt lại.'
 DETAILS='Delivery Details|How.d you like it delivered\?'
+# Our list gives an order up 10 minutes after handing it out, and staff may then order it again. So
+# Book is never pressed near that limit, and an order takes up to 5 minutes to get there.
+START_BY=240 BOOK_BY=540
+late() { local s=$(($(date +%s) - ${O[claimed]:-0})); [ $s -lt 0 ] || [ $s -gt $1 ]; } # seconds since it was handed out
 stop() { WHY=$1; log "stopped: $(printf %s "$1" | plain)"; return 1; }
 
 open_express() { # closed first, so nothing is left in the form from the last order or a person
@@ -111,6 +115,8 @@ check_review() {
 
 book() { # the only place that spends money
   [ "$BOOK" = yes ] || { stop "Chạy thử: đã tới bước cuối, giá $FARE, không đặt."; return 1; }
+  late $BOOK_BY && { stop "Điện thoại làm quá lâu. Chưa đặt Grab, có thể bấm Đặt lại."; return 1; }
+  : > "$WORK/pressed" || { stop "Điện thoại không ghi nhớ được đơn. Chưa đặt Grab."; return 1; }
   TAPPED=yes; tap text 'Book delivery'
   local end=$((SECONDS + 100))
   while [ $SECONDS -lt $end ]; do

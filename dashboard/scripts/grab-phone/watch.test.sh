@@ -23,11 +23,32 @@ is "another piece each time" "$(run '71 72 73' Asleep com.termux)" ""
 is "only other apps frozen" "$(run '91 91 91' Asleep com.termux)" ""
 is "screen on: hands off" "$(run '71 71 71' Awake com.termux)" ""
 is "Termux does not open: nothing typed" "$(run '71 71 -' Asleep com.other)" 'am force-stop|keyevent KEYCODE_WAKEUP|am start|'
-# An order that was cut short is reported as unclear, once, and never placed again.
-cut_short() { ( WORK=$D; UNCLEAR=unclear; log() { :; }; report() { echo "${O[id]} $1 $6"; return $OK; }
-  eval "$(sed -n '/^unfinished()/,/^}/p' helper.sh)"; OK=$2; [ -n "$1" ] && echo "$1" > "$WORK/ordering"; unfinished; [ -e "$WORK/ordering" ] && echo kept ); }
-rm -f "$D"/*
-is "no order was under way" "$(cut_short '' 0)" ""
-is "interrupted order" "$(cut_short 8 0)" "8 failed unclear"
-is "not told yet: said again next time" "$(cut_short 8 1)" "$(printf '8 failed unclear\nkept')"
+is "closed pieces still frozen: no second restart" "$(run '71 71 71 71 71 -' Asleep com.termux)" "$RESTART"
+is "a new piece frozen after a restart" "$(run '71 71 71,72 71,72 -' Asleep com.termux)" "$RESTART$RESTART"
+# An order cut short. go ANSWERS: the real loop, over the files the last run left; what it reports and places.
+# CUT: where the phone stops the program: "early" before Book, "pressed" after it.
+. <(sed -n '/^START_BY=/p;/^late()/p' order.sh); UNCLEAR=unclear
+go() { ( WORK=$D; set -- "$@"; answers=("$@"); n=0; log() { :; }; adb() { :; }; json() { echo x; }; on() { :; }; leave() { :; }; driver() { :; }; front() { :; }
+  in_use() { [ -n "$BUSY" ]; }; report() { echo "${O[id]} $1 $6"; return ${LOST:-0}; }
+  call() { cat "$D/answer" 2>/dev/null; rm -f "$D/answer"; }
+  place_order() { WHY=refused; CODE=c; late $BOOK_BY && return 1; echo "${O[id]} placing to ${O[dropoff_name]}"; [ "$CUT" = early ] && exit; : > "$WORK/pressed"; [ "$CUT" != pressed ] || exit; }
+  sleep() { [ $((n += 1)) -le 3 ] || exit; [ $n = 1 ] || [ -z "$AGE" ] || O[claimed]=$((O[claimed] - AGE)); }
+  eval "$(sed -n '/^take()/,/^}/p;/^begin()/,/^}/p;/^NOT_BOUGHT=/p;/^unfinished()/,/^}/p;/^give_up()/p' helper.sh)"; NOT_BOUGHT=notbought
+  unfinished; eval "$(sed -n '/^state=; now_is/,$p' helper.sh)" ) | tr '\n' '|'; [ -e "$D/ordering" ] && echo kept; }
+order() { rm -f "$D"/*; printf 'state=order\nid=8\ndropoff_name=D 016\n' > "$D/answer"; }
+age() { sed -i "s/^claimed=.*/claimed=$(($(date +%s) - $1))/" "$D/ordering"; }
+order; is "an order, whole" "$(go)" "8 placing to D 016|8 booked |"
+order; is "cut before Book" "$(CUT=early go)" "8 placing to D 016|kept"
+is "once more, the same order" "$(go)" "8 placing to D 016|8 booked |"
+is "then it is over" "$(go)" ""
+order; CUT=early go >/dev/null; is "cut a second time" "$(CUT=early go)" "8 placing to D 016|kept"
+is "not a third time" "$(go)" "8 failed notbought|"
+order; is "cut after Book" "$(CUT=pressed go)" "8 placing to D 016|kept"; is "never placed again" "$(go)" "8 failed unclear|"
+order; CUT=early go >/dev/null; CUT=pressed go >/dev/null; is "the second try cut after Book" "$(go)" "8 failed unclear|"
+order; CUT=early go >/dev/null; age 300; is "too old to start again" "$(go)" "8 failed notbought|"
+order; CUT=early go >/dev/null; is "someone uses the phone: waits, then gives up" "$(BUSY=1 AGE=200 go)" "8 failed notbought|"
+order; CUT=early go >/dev/null; age -500; is "the clock went back" "$(go)" "8 failed notbought|"
+order; CUT=pressed go >/dev/null; is "our list did not hear it: kept" "$(LOST=1 go)" "8 failed unclear|kept"
+order; CUT=pressed go >/dev/null; printf 'state=order\nid=9\ndropoff_name=D 001\n' > "$D/answer"; is "the next order starts clean" "$(go)|$([ -e "$D/again" ] && echo again)" "8 failed unclear|9 placing to D 001|9 booked ||"
+rm -f "$D"/*; echo 8 > "$D/ordering"; is "a record from the old program" "$(go)" "8 failed unclear|"
 [ $bad = 0 ] && echo "grab-phone watch: ok"; exit $bad

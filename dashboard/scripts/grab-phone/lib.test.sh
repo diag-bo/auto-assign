@@ -116,13 +116,16 @@ sleep() { SECONDS=$((SECONDS + 20)); }; log() { :; }
 review() { { printf '<?xml version="1.0"?><hierarchy rotation="0">'; node "Payment details" "" TextView "" "[28,655][268,699]"
   node "Chi Tu • 0900000001" "" TextView "" "[91,350][567,380]"; node "D014 • ${2:-0900000002}" "" TextView "" "[91,570][567,600]"; node "$1" "" TextView "" "[105,720][228,754]"; node "Bill to company" "" TextView "" "[105,761][299,801]"
   node "19.000₫" "g:id/express_revamp_displayed_fare" TextView "" "[333,1264][514,1320]"; node "Book delivery" "" TextView "" "[262,1376][459,1411]"; printf '</hierarchy>'; } > "$WORK/screen.xml"; read_screen; }
-declare -A O=([pickup_contact]="Chị Tú" [pickup_phone]=0900000001 [dropoff_contact]=D014 [dropoff_phone]=0900000002)
+declare -A O=([claimed]=$(date +%s) [pickup_contact]="Chị Tú" [pickup_phone]=0900000001 [dropoff_contact]=D014 [dropoff_phone]=0900000002)
 review "Visa 0000"; check_review; is "another card is refused" "$?|$WHY" "1|Grab không để thanh toán LOG 2000k. Chưa đặt."
 review "LOG 2000k"; check_review; is "company account, fare read" "$?|$FARE" "0|19000"
 review "LOG 2000k" 0900000009; check_review; is "a wrong phone number is refused" "$?" 1
 review "LOG 2000k"; check_review
 : > "$WORK/sent"; BOOK=no TAPPED=no; book; is "dry run" "$?|$TAPPED|$(grep -c 'input tap' "$WORK/sent")" "1|no|0"
 : > "$WORK/sent"; BOOK=yes TAPPED=no; book; is "no code after Book" "$?|$TAPPED|$WHY|$(grep -c 'input tap' "$WORK/sent")" "1|yes|$UNCLEAR|1"
+is "marked before Book is pressed" "$([ -e "$WORK/pressed" ] && echo yes)" yes
+rm -f "$WORK/pressed"; : > "$WORK/sent"; O[claimed]=$(($(date +%s) - 600)); BOOK=yes TAPPED=no; book; is "too late: Book is not pressed" "$?|$TAPPED|$(grep -c 'input tap' "$WORK/sent")|$([ -e "$WORK/pressed" ] && echo marked)" "1|no|0|"
+O[claimed]=$(date +%s); mkdir "$WORK/pressed"; : > "$WORK/sent"; book 2>/dev/null; is "no mark, no Book" "$?|$(grep -c 'input tap' "$WORK/sent")" "1|0"; rmdir "$WORK/pressed"
 # How an order ended: the list and the order's own page must agree on it, under exactly this code.
 . ./follow.sh
 card() { node "$1" "g:id/tvHeaderSub" TextView "" "[10,$3][90,$(($3 + 20))]"; [ -z "${4:-}" ] || node "$4" "g:id/tvHeaderUpdateDate" TextView "" "[200,$3][290,$(($3 + 20))]"; node "$2" "g:id/tvRecipientName" TextView "" "[10,$(($3 + 280))][90,$(($3 + 300))]"; }
