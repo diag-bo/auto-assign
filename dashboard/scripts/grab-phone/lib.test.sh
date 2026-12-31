@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bash scripts/grab-phone/lib.test.sh — reading screens and never letting text become a command.
 # No phone needed: "adb" below only records what it is asked. Names and numbers are made up.
-cd "$(dirname "$0")" || exit 1; export HERE=$PWD WORK; WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; bad=0; PORT=1
+cd "$(dirname "$0")" || exit 1; export LC_ALL=C.UTF-8; export HERE=$PWD WORK; WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT; bad=0; PORT=1
 . ./lib.sh
 is() { [ "$2" = "$3" ] || { echo "FAIL $1: wanted [$3], got [$2]"; bad=1; }; }
 timeout() { shift; "$@"; }; adb() { shift 3; printf '%s\n' "$*" >> "$WORK/sent"; case "$*" in *uiautomator*) cat "$WORK/screen.xml" ;; esac; }
@@ -40,12 +40,11 @@ curl() { cat > "$WORK/body"; printf '"state=order\\nid=7\\npickup_name=A B"'; }
 is "answer decoded" "$(call grab_phone_claim '{}' | sed -n 2,3p | tr '\n' '|')" "id=7|pickup_name=A B|"
 # Booking: a dry run never taps Book, and a tapped Book that shows no code is "unclear", never a retry.
 . ./order.sh; . ./forms.sh
-is "note for a PSC" "$(place_note D001 'Diag Laboratories, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10')" "Đến Diag Laboratories D001, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10"
-is "note for a client" "$(place_note 'PK Kiểu Mẫu' '12 Đường Số 1, Phường 2')" "Đến PK Kiểu Mẫu, 12 Đường Số 1, Phường 2"
-is "note without the name twice" "$(place_note 'Phòng Khám Kiểu Mẫu Phía Nam' 'PHÒNG KHÁM KIỂU MẪU PHÍA NAM, 12c Đường Số 1 (ĐH1), Phường 2')" "Đến Phòng Khám Kiểu Mẫu Phía Nam, 12c Đường Số 1 (ĐH1), Phường 2"
-is "note, only part of a name" "$(place_note 'PK An' 'PK Anh Đào, 12 Đường Số 1')" "Đến PK An, PK Anh Đào, 12 Đường Số 1"
-is "note with only a name" "$(place_note 'PK Mẫu' 'PK Mẫu')" "Đến PK Mẫu"
-n=$(place_note D001 "$(printf 'Duong rat dai, %.0s' $(seq 12))"); is "note fits the box" "$([ ${#n} -le 120 ] && echo yes)" yes
+is "note for a PSC" "$(place_note D001)" "Đến Diag Laboratories D001"
+is "note for a client" "$(place_note 'Phòng Khám Kiểu Mẫu')" "Đến Phòng Khám Kiểu Mẫu"
+is "drop-off note" "$(drop_note D016)" "Đến Diag Laboratories D016. Gửi trực tiếp cho nhân viên hoặc lễ tân"
+long=$(printf 'Phòng Khám %.0s' $(seq 20)); n=$(place_note "$long"); is "note fits the box" "$([ ${#n} -le 120 ] && echo yes)" yes
+n=$(drop_note "$long"); is "drop-off note fits the box, sentence whole" "$([ ${#n} -le 120 ] && echo yes)|${n: -39}" "yes|Gửi trực tiếp cho nhân viên hoặc lễ tân"
 # Which place is taken, with pretend answers from Grab: the point decides.
 pick() ( log() { :; }; tap() { :; }; sleep() { :; }; read_screen() { :; }; touch_at() { :; }
   search() { printf '%s\n' 254 344 > "$WORK/ys"; case $2 in 10.*) printf 'Diag\t414-420 Cao Thang, P.Hoa Hung, TP.Ho Chi Minh, 70000, Vietnam\n' ;; 11.*) printf 'Next door\t509 Cach Mang Thang 8, P.Thu Dau Mot, TP.Ho Chi Minh, 75000, Vietnam\n' ;; 12.*) ;; D014) printf 'D014\t495 Cach Mang Thang 8, P.Thu Dau Mot, TP.Ho Chi Minh, 75000, Vietnam\n' ;; esac > "$WORK/$3"; }

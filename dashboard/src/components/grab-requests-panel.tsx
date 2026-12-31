@@ -151,7 +151,7 @@ function NewRequest({ start, phoneOn, phoneLost, onSaved, onClose }: { start: St
         <PlaceFields legend="Nơi lấy" value={pickup} onChange={setPickup} />
         <PlaceFields legend="Nơi giao" value={dropoff} onChange={setDropoff} />
       </div>
-      <Field label="Ghi chú cho tài xế (không bắt buộc)"><input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={field} /></Field>
+      <Field label="Ghi chú nội bộ (điện thoại không gửi cho Grab)"><input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={field} /></Field>
       <label className="flex items-center gap-2 self-start text-sm font-medium text-slate-900"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} className="size-4" /> Đã tự đặt trên app Grab rồi</label>
       {placed && (
         <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 @2xl:grid-cols-5">

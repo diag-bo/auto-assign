@@ -119,22 +119,21 @@ person() { # person 1|2 NAME PHONE NOTE
   # Seen 2026-12-31: a 48-letter clinic name, "Please enter a valid name". The dump does not hold Grab's reason.
   stop "Grab không nhận thông tin $side. Kiểm tra tên (ngắn, ví dụ Nhân viên y tế) và số điện thoại."
 }
-# What the driver reads at each stop, in the "Note to driver" box (120 characters): the map
-# point can be next door, this is the building.
-place_note() { # place_note NAME ADDRESS
-  local name=$1 address=$2 n
-  case "$name" in D[0-9][0-9][0-9]) name="Diag Laboratories $name"; address=${address#Diag Laboratories, } ;; esac
-  # Cartrack addresses often open with the client's name again, which pushed the street out of the box.
-  case "${address:${#name}:1}" in
-    ''|,) [ "$(clean "${address:0:${#name}}" | tr A-Z a-z)" != "$(clean "$name" | tr A-Z a-z)" ] || { address=${address:${#name}+1}; address=${address# }; } ;;
-  esac
-  n=$(printf %s "Đến $name${address:+, $address}" | tr '\000-\037' ' ' | sed 's/  */ /g; s/^ //; s/ $//'); while [ ${#n} -gt 120 ] && [ "${n%,*}" != "$n" ]; do n=${n%,*}; done
-  n=${n:0:120}; echo "${n% }"
+# What the driver reads at each stop, in the "Note to driver" box (120 characters): the map point can
+# be next door, this is the place. Its name on Cartrack only, no address (user, 2026-12-31).
+place_note() { # place_note NAME [ROOM]
+  local n=$1
+  case "$n" in D[0-9][0-9][0-9]) n="Diag Laboratories $n" ;; esac
+  n=$(printf %s "Đến $n" | tr '\000-\037' ' ' | sed 's/  */ /g; s/ $//'); n=${n:0:${2:-120}}; echo "${n% }"
 }
+# At the drop-off the driver also reads this, the same for every order (user, 2026-12-31). The note
+# written on our page is internal.
+HAND_OVER='Gửi trực tiếp cho nhân viên hoặc lễ tân'
+drop_note() { echo "$(place_note "$1" $((118 - ${#HAND_OVER}))). $HAND_OVER"; }
 # Saving the sender makes Grab open the next form by itself: the recipient, or "Item details" if it
 # already filled in a recipient.
-sender() { person 1 "${O[pickup_contact]}" "${O[pickup_phone]}" "$(place_note "${O[pickup_name]}" "${O[pickup_address]}")"; }
-recipient() { person 2 "${O[dropoff_contact]}" "${O[dropoff_phone]}" "$(place_note "${O[dropoff_name]}" "${O[dropoff_address]}")"; }
+sender() { person 1 "${O[pickup_contact]}" "${O[pickup_phone]}" "$(place_note "${O[pickup_name]}")"; }
+recipient() { person 2 "${O[dropoff_contact]}" "${O[dropoff_phone]}" "$(drop_note "${O[dropoff_name]}")"; }
 contacts_and_item() {
   sender || return 1
   on_page 6 text 'Recipient 1|Item details'
