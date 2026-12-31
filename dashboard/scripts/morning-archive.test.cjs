@@ -162,6 +162,7 @@ test('consecutive pings recover a killed schedule run, then email only unresolve
     './smart-log-kv': { getArmState: async () => ({ env: 'prod' }) },
     './disarm-alert': { sendResendEmail: async (_key, body, idempotency) => { sends++; keys.push(idempotency); payloads.push(body); assert.match(body.html, /Archive/); if (refuseEmail) throw new Error('email service unavailable'); } },
     './time': load('src/lib/time.ts', {}),
+    './off-days': load('src/lib/off-days.ts', {}),
   });
   const at = (time) => new Date(`2026-09-27T${time}:00+07:00`);
   const oldKey = process.env.RESEND_API_KEY;
@@ -200,6 +201,7 @@ test('completed mornings stay quiet; disarmed operation still checks the archive
     './smart-log-kv': { getArmState: async () => null },
     './disarm-alert': { sendResendEmail: async () => { throw new Error('healthy morning must not email'); } },
     './time': load('src/lib/time.ts', {}),
+    './off-days': load('src/lib/off-days.ts', {}),
   });
   await recoverMorning(new Date('2026-09-27T05:02:00+07:00'));
   await recoverMorning(new Date('2026-09-27T06:05:00+07:00'));

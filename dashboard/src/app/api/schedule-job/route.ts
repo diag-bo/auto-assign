@@ -3,6 +3,7 @@ import type { Env } from "@/lib/cartrack";
 import { runScheduleJobCycle } from "@/lib/schedule-job";
 import { saveLastRun } from "@/lib/schedule-job-kv";
 import { getRedis } from "@/lib/tat-archive";
+import { isOffDay } from "@/lib/off-days";
 import { vnDate } from "@/lib/time";
 
 export const runtime = "nodejs";
@@ -29,6 +30,11 @@ export async function POST(req: NextRequest) {
     : fromVercelCron
       ? "cron"
       : "manual";
+
+  // Off day: the automatic run creates nothing. A manual run still works.
+  if (fromVercelCron && isOffDay(vnDate())) {
+    return NextResponse.json({ success: true, trigger, skipped: "off day" });
+  }
 
   // Vercel Cron fires this on EVERY account the project is deployed to, all at
   // 05:00, and the create path's "already exists?" check is not atomic — two at

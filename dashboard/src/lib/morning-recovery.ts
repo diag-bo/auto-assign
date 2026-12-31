@@ -3,6 +3,7 @@ import { getLastRun, saveLastRun } from "./schedule-job-kv";
 import { runScheduleJobCycle } from "./schedule-job";
 import { getArmState } from "./smart-log-kv";
 import { sendResendEmail } from "./disarm-alert";
+import { isOffDay } from "./off-days";
 import { addDays, vnDate, vnMinutesSinceMidnight } from "./time";
 
 let checkedOn: string | null = null;
@@ -21,6 +22,7 @@ export async function recoverMorning(now = new Date()): Promise<void> {
     // Do not report missing new markers on a deployment made after the window.
     await redis.set(`morning:watch:${date}`, "1", { nx: true, ex: 172_800 });
     if (minute < 5 * 60 + 5) return; // allow the 05:00 invocation to finish
+    if (isOffDay(date)) return; // no fixed-schedule run today, so nothing to recover
     const previous = await getLastRun();
     if (previous?.date === date && !previous.results.some((r) => r.status === "ERROR" && !r.job_id)) return;
     const key = `schedule_job:retry:prod:${date}`;
@@ -56,8 +58,9 @@ export async function recoverMorning(now = new Date()): Promise<void> {
       redis.get(`cleanup:rollover:complete:prod:${date}`),
     ]);
     let failures: string[] = [];
-    if (schedule?.date !== date) failures.push("Fixed-schedule job run has no completed result (missed run or timeout).");
-    else {
+    if (schedule?.date !== date) {
+      if (!isOffDay(date)) failures.push("Fixed-schedule job run has no completed result (missed run or timeout).");
+    } else {
       const errors = schedule.results.filter((r) => r.status === "ERROR").length;
       if (errors) failures.push(`Fixed-schedule jobs: ${errors} rows still failed.`);
     }

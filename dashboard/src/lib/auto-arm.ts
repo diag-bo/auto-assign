@@ -8,6 +8,7 @@ import {
   type ArmState,
   type ArmHold,
 } from "./smart-log-kv";
+import { isOffDay } from "./off-days";
 
 // The engine should be ON every day across this window. It auto-offs at the end
 // (22:00) and auto-ons at the start (05:00; 05:30 until 2026-12-14, moved so jobs
@@ -58,12 +59,13 @@ export type AutoArmOutcome =
  * point: the switch used to un-flip itself within three minutes of being used.
  *
  * Returns null to leave the engine off with nothing to report:
- *   - outside the window (overnight — the auto-off is intended), or
+ *   - outside the window (overnight — the auto-off is intended),
+ *   - all day on an off day (lib/off-days.ts), or
  *   - during the short grace after an env switch, so we don't fight the operator
  *     finishing their re-arm (that disarm self-heals once stale).
  */
 export async function autoArmIfDue(): Promise<AutoArmOutcome | null> {
-  if (!inAutoArmWindow()) return null;
+  if (!inAutoArmWindow() || isOffDay(vnDate())) return null;
 
   // Checked first — a held engine needs no other read.
   const hold = await getArmHold();
