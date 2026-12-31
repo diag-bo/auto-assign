@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { Calendar, Clock, ClipboardCheck, FileText, NotepadText, CalendarDays, Eye, EyeOff, Search, Truck, MapPin, ArrowLeftRight, CheckCircle2, LogOut, RefreshCw, AlertCircle, LogIn, Loader2, ChevronRight, ChevronLeft, Wallet, ParkingSquare } from "lucide-react";
+import { Calendar, Clock, ClipboardCheck, FileText, NotepadText, CalendarDays, Eye, EyeOff, Search, Truck, MapPin, ArrowLeftRight, CheckCircle2, LogOut, RefreshCw, AlertCircle, LogIn, Loader2, ChevronRight, ChevronLeft, Wallet, ParkingSquare, Gauge } from "lucide-react";
 import Image from "next/image";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
 import { partTimes, pscAddresses, takePart } from "@/lib/sunday-roster-post";
@@ -80,13 +80,10 @@ type LeaveType = "" | "nguyen_buoi" | "nua_buoi" | "nghi_viec";
 // The unit is a LEG ("chặng") — the ride between two consecutive stops — not a
 // job. See src/lib/tat.ts for why.
 
-// "prev_month" exists because payroll runs on the 25th against the PREVIOUS
-// month. Without it the report shows the wrong month during the one week it is
-// most consulted.
-/** The report ends at YESTERDAY — a part-finished day scored as a day turned one
+/** The GRADED report ends at YESTERDAY ("today" is a plain list of rides) — a part-finished day scored as a day turned one
  *  slow leg into "33% đúng giờ", and refreshing it on demand was the most
  *  expensive thing the system did. */
-type TatSpan = "latest" | "week" | "month" | "prev_month";
+type TatSpan = "today" | "month";
 
 interface TatSummary {
   trips_total: number;
@@ -132,17 +129,20 @@ interface TatDay {
 
 interface TatReport {
   ok: boolean;
-  driver_name: string;
   mins_per_km: number;
   buffer_mins?: number;
-  updated_at: string | null;
-  refreshing: boolean;
-  degraded?: string;
-  latest: { date: string; summary: TatSummary; legs: TatLegCardData[] };
-  week: { from: string; to: string; summary: TatSummary; days: TatDay[] };
-  prev_week: { from: string; to: string; summary: TatSummary };
   month: { from: string; to: string; summary: TatSummary; days: TatDay[] };
-  prev_month: { from: string; to: string; summary: TatSummary; days: TatDay[] };
+}
+
+/** Today's finished rides: facts only. No verdict, percentage or minutes ridden, so a
+ *  half-finished day is never read as a result. updated_at null = nothing stored yet. */
+interface TatToday {
+  date: string;
+  updated_at: string | null;
+  rides: {
+    seq: number; from: string | null; to: string | null; left_at: string | null; arrived_at: string | null;
+    estimated: boolean; distance_km: number | null; benchmark_mins: number | null;
+  }[];
 }
 
 /** One past day, fetched on demand when a driver taps a day or picks a date. */
@@ -583,6 +583,70 @@ function TatLegRow({ leg }: { leg: TatLegCardData }) {
   );
 }
 
+/** Hiệu Suất → "Hôm nay". */
+function TatTodayList({ day }: { day: TatToday }) {
+  return (
+    <>
+      <div className="rounded-xl bg-blue-50 border border-blue-100 px-3 py-2.5 space-y-0.5">
+        <p className="text-xs text-gray-700">
+          Các chặng bạn đã chạy xong hôm nay. Kết quả đúng giờ có vào <span className="font-semibold">sáng mai</span>.
+        </p>
+        {day.updated_at && (
+          <p className="text-[11px] text-gray-500">
+            Cập nhật lúc{" "}
+            {new Intl.DateTimeFormat("en-GB", {
+              timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false,
+            }).format(new Date(day.updated_at))}
+            {" "}· chặng vừa xong hiện sau vài phút
+          </p>
+        )}
+      </div>
+      {day.rides.length === 0 ? (
+        <p className="text-center text-sm text-gray-500 py-8">
+          {day.updated_at
+            ? "Hôm nay chưa có chặng nào chạy xong."
+            : "Chưa có dữ liệu hôm nay. Bạn thử lại sau, hoặc xem kết quả vào sáng mai."}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {day.rides.map((r) => (
+            <div key={r.seq} className="rounded-xl border border-gray-200 p-3 space-y-2">
+              <div className="flex items-start gap-1.5">
+                <MapPin size={14} className="text-blue-600 shrink-0 mt-0.5" />
+                <p className="text-sm font-medium text-gray-800 min-w-0">
+                  {placeName(r.from) || "—"}
+                  <span className="text-gray-400"> → </span>
+                  {placeName(r.to) || "—"}
+                </p>
+              </div>
+              <div className="flex items-center gap-x-3 gap-y-1 text-xs text-gray-500 flex-wrap">
+                {r.left_at && r.arrived_at && (
+                  <span className="inline-flex items-center gap-1">
+                    <Clock size={12} className="text-gray-400" />
+                    {r.left_at} → {r.estimated && "≈ "}{r.arrived_at}
+                  </span>
+                )}
+                <span>{r.distance_km == null ? "Chưa có km" : `${r.distance_km} km`}</span>
+                {r.benchmark_mins != null && (
+                  <span className="inline-flex items-baseline gap-1 text-[11px] rounded-md bg-gray-100 px-2 py-1">
+                    <span className="text-gray-500">Mục tiêu</span>
+                    <span className="font-semibold text-gray-700">{r.benchmark_mins} phút</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+          {day.rides.some((r) => r.estimated) && (
+            <p className="text-[11px] text-gray-500">≈ Chưa bấm &quot;đã đến&quot;, nên lấy giờ hoàn thành.</p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+const dayMonth = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
 /** One day in a day list. Tappable: a day summary that cannot be opened answers
  *  "Tuesday was 60%" without ever answering "why", which is the only question a
  *  driver actually has after a bad day. */
@@ -608,7 +672,7 @@ function TatDayRow({
           />
           <div className="min-w-0">
             <p className="text-sm font-medium text-gray-800">{vnWeekday(day.date)}</p>
-            <p className="text-[11px] text-gray-400">{fmtDate(day.date)}</p>
+            <p className="text-[11px] text-gray-500">{dayMonth(day.date)}</p>
           </div>
         </div>
         <div className="flex items-center gap-4 shrink-0">
@@ -644,7 +708,7 @@ function TatDayRow({
   );
 }
 
-/** A day list with drill-down, shared by the week and month spans. */
+/** The month's day list, with drill-down. */
 function TatDayList({
   days, openDay, dayLoading, dayDetail, onToggle,
 }: {
@@ -667,22 +731,6 @@ function TatDayList({
         ))}
       </ul>
     </div>
-  );
-}
-
-/** Week-on-week, written as a sentence rather than an arrow and a delta. "Nhanh
- *  hơn tuần trước 3 phút mỗi chuyến" needs no explanation; "▼ 3" does. */
-function TatTrend({ current, previous }: { current: TatSummary; previous: TatSummary }) {
-  if (current.avg_tat_mins == null || previous.avg_tat_mins == null) return null;
-  const diff = current.avg_tat_mins - previous.avg_tat_mins;
-  if (diff === 0) {
-    return <p className="text-xs text-gray-500 text-center">Tốc độ trung bình bằng tuần trước.</p>;
-  }
-  const faster = diff < 0;
-  return (
-    <p className={`text-xs text-center font-medium ${faster ? "text-green-600" : "text-amber-600"}`}>
-      {faster ? "Nhanh hơn" : "Chậm hơn"} tuần trước {Math.abs(diff)} phút mỗi chặng.
-    </p>
   );
 }
 
@@ -846,10 +894,15 @@ export default function ChamCongPage() {
   // ── Hiệu Suất tab ─────────────────────────────────────────────────────────
   // Shares the Nhận Việc session: both read data scoped to one authenticated
   // driver, so logging in once covers both.
-  const [tatSpan,    setTatSpan]    = useState<TatSpan>("latest");
+  const [tatSpan,    setTatSpan]    = useState<TatSpan>("month");
   const [tatReport,  setTatReport]  = useState<TatReport | null>(null);
   const [tatLoading, setTatLoading] = useState(false);
   const [tatError,   setTatError]   = useState<string | null>(null);
+  // "Hôm nay", loaded only when the driver opens it.
+  const [tatToday,   setTatToday]   = useState<TatToday | null>(null);
+  const [tatTodayLoading, setTatTodayLoading] = useState(false);
+  const [tatTodayError, setTatTodayError] = useState<string | null>(null);
+  const tatTodayAt = useRef(0);
   // Drill-down: which past day is expanded, and its legs once fetched.
   const [tatOpenDay,   setTatOpenDay]   = useState<string | null>(null);
   const [tatDayDetail, setTatDayDetail] = useState<TatDayDetail | null>(null);
@@ -1005,7 +1058,8 @@ export default function ChamCongPage() {
   // this page are a driver clocking in, and they should not pay for a report
   // they did not ask for.
   useEffect(() => {
-    if (tab === "hieu-suat" && nvSession) tatLoad();
+    // The month only changes once a day, so coming back to the tab reuses it.
+    if (tab === "hieu-suat" && nvSession && !tatReport && !tatLoading) tatLoad();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, nvSession]);
 
@@ -1134,6 +1188,8 @@ export default function ChamCongPage() {
     setNvToast(null);
     setNvJobsError(null);
     setTatReport(null); // shares the same session — must not survive a logout
+    setTatToday(null);
+    tatTodayAt.current = 0;
     shiftStateRef.current = null;
     setTasks([]);
     setSwitchingJobId(null);
@@ -1143,14 +1199,8 @@ export default function ChamCongPage() {
 
   // ── Hiệu Suất ─────────────────────────────────────────────────────────────
 
-  /**
-   * Load the driver's report. The server answers from its archive immediately and
-   * refreshes behind the response when today's rows have aged out, reporting that
-   * as `refreshing`. One delayed re-fetch picks the fresher day up, so a driver
-   * who opens the tab right after finishing a leg sees it appear without having
-   * to know to pull down — and without every open paying for a Cartrack fetch.
-   */
-  async function tatLoad(allowFollowUp = true) {
+  /** Load this month: saved results only. */
+  async function tatLoad() {
     setTatLoading(true);
     setTatError(null);
     try {
@@ -1165,13 +1215,34 @@ export default function ChamCongPage() {
       }
       if (!res.ok || !data.ok) { setTatError(data.error ?? "Không tải được báo cáo."); return; }
       setTatReport(data as TatReport);
-      if (data.refreshing && allowFollowUp) {
-        window.setTimeout(() => { tatLoad(false); }, 12_000);
-      }
     } catch {
       setTatError("Không kết nối được máy chủ.");
     } finally {
       setTatLoading(false);
+    }
+  }
+
+  /** Today's finished rides. The stored day moves about every 3 minutes, so switching
+   *  back to "Hôm nay" within one minute shows what is already here. */
+  async function tatLoadToday(force = false) {
+    if (tatTodayLoading || (!force && Date.now() - tatTodayAt.current < 60_000)) return;
+    setTatTodayLoading(true);
+    setTatTodayError(null);
+    try {
+      const res = await fetch("/api/tat/me?today=1");
+      const data = await res.json();
+      if (res.status === 401) {
+        setNvSession(null);
+        try { localStorage.removeItem(LS_NV_SESSION); } catch { /* ignore */ }
+        return;
+      }
+      if (!res.ok || !data.ok) { setTatTodayError(data.error ?? "Không tải được các chặng hôm nay."); return; }
+      setTatToday(data as TatToday);
+      tatTodayAt.current = Date.now();
+    } catch {
+      setTatTodayError("Không kết nối được máy chủ.");
+    } finally {
+      setTatTodayLoading(false);
     }
   }
 
@@ -1648,7 +1719,7 @@ export default function ChamCongPage() {
         <div className="flex border-b border-gray-200 overflow-x-auto">
           <button
             onClick={() => setTab("cham-cong")}
-            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+            className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "cham-cong"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1659,7 +1730,7 @@ export default function ChamCongPage() {
           </button>
           <button
             onClick={() => setTab("nghi-phep")}
-            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+            className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "nghi-phep"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1670,7 +1741,7 @@ export default function ChamCongPage() {
           </button>
           <button
             onClick={() => setTab("nhan-viec")}
-            className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+            className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
               tab === "nhan-viec"
                 ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                 : "text-gray-500 hover:text-gray-700"
@@ -1685,7 +1756,7 @@ export default function ChamCongPage() {
           {nvLoggedIn && showPay && (
             <button
               onClick={() => setTab("thu-nhap")}
-              className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+              className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
                 tab === "thu-nhap"
                   ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                   : "text-gray-500 hover:text-gray-700"
@@ -1697,8 +1768,21 @@ export default function ChamCongPage() {
           )}
           {nvLoggedIn && (
             <button
+              onClick={() => setTab("hieu-suat")}
+              className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+                tab === "hieu-suat"
+                  ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
+                  : "text-gray-500 hover:text-gray-700"
+              }`}
+            >
+              <Gauge size={14} />
+              Hiệu Suất
+            </button>
+          )}
+          {nvLoggedIn && (
+            <button
               onClick={() => setTab("gui-xe")}
-              className={`flex-1 basis-0 min-w-[56px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
+              className={`flex-1 basis-0 min-w-[52px] px-1 py-2 text-[11px] leading-tight text-center font-semibold transition-colors flex flex-col items-center justify-start gap-0.5 ${
                 tab === "gui-xe"
                   ? "text-blue-600 border-b-2 border-blue-600 bg-blue-50/40"
                   : "text-gray-500 hover:text-gray-700"
@@ -2275,27 +2359,26 @@ export default function ChamCongPage() {
                       <p className="text-sm font-semibold text-gray-800 truncate">{nvDisplayName}</p>
                     </div>
                     <button
-                      onClick={() => tatLoad()}
-                      disabled={tatLoading}
+                      onClick={() => (tatSpan === "today" ? tatLoadToday(true) : tatLoad())}
+                      disabled={tatLoading || tatTodayLoading}
                       className="size-11 grid place-items-center rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-50"
                       title="Tải lại"
                     >
-                      <RefreshCw size={16} className={tatLoading ? "animate-spin" : ""} />
+                      <RefreshCw size={16} className={tatLoading || tatTodayLoading ? "animate-spin" : ""} />
                     </button>
                   </div>
 
                   {/* Span switcher */}
                   <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
                     {([
-                      ["latest", "Hôm qua"],
-                      ["week", "Tuần này"],
-                      ["month", "Tháng này"],
-                      ["prev_month", "Tháng trước"],
+                      ["today", "Hôm nay"],
+                      // On the 1st the last finished day is still last month, so name it.
+                      ["month", tatReport ? `Tháng ${Number(tatReport.month.to.slice(5, 7))}` : "Tháng này"],
                     ] as [TatSpan, string][]).map(([key, label]) => (
                       <button
                         key={key}
-                        onClick={() => { setTatSpan(key); setTatOpenDay(null); setTatDayDetail(null); }}
-                        className={`flex-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        onClick={() => { setTatSpan(key); setTatOpenDay(null); setTatDayDetail(null); if (key === "today") tatLoadToday(); }}
+                        className={`flex-1 basis-0 min-w-0 px-1 py-1.5 rounded-lg text-[11px] leading-tight font-semibold transition-colors ${
                           tatSpan === key ? "bg-white text-blue-600 shadow-sm" : "text-gray-500 hover:text-gray-700"
                         }`}
                       >
@@ -2304,7 +2387,18 @@ export default function ChamCongPage() {
                     ))}
                   </div>
 
-                  {tatLoading && !tatReport ? (
+                  {tatSpan === "today" ? (
+                    tatTodayError ? (
+                      <div className="flex items-start gap-2 text-sm text-red-600 bg-red-50 rounded-lg px-4 py-3">
+                        <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                        <span>{tatTodayError}</span>
+                      </div>
+                    ) : tatToday ? <TatTodayList day={tatToday} /> : (
+                      <div className="flex items-center justify-center py-12 text-gray-400">
+                        <Loader2 size={22} className="animate-spin" />
+                      </div>
+                    )
+                  ) : tatLoading && !tatReport ? (
                     <div className="flex items-center justify-center py-12 text-gray-400">
                       <Loader2 size={22} className="animate-spin" />
                     </div>
@@ -2315,66 +2409,11 @@ export default function ChamCongPage() {
                     </div>
                   ) : !tatReport ? null : (
                     <>
-                      {tatReport.degraded && (
-                        <div className="flex items-start gap-2 text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-3">
-                          <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                          <span>{tatReport.degraded}</span>
-                        </div>
-                      )}
-
-                      {tatSpan === "latest" && (
-                        <>
-                          <TatHeadline summary={tatReport.latest.summary} title="Hôm qua bạn đã chạy" />
-                          <div className="grid grid-cols-3 gap-2">
-                            <TatStat label="Tổng quãng đường" value={`${tatReport.latest.summary.total_km} km`} />
-                            <TatStat label="Thời gian chạy" value={fmtMins(tatReport.latest.summary.total_tat_mins)} />
-                            <TatStat label="TB mỗi chặng" value={fmtMins(tatReport.latest.summary.avg_tat_mins)} />
-                          </div>
-
-                          {tatReport.latest.legs.length === 0 ? (
-                            <p className="text-center text-sm text-gray-400 py-8">
-                              Hôm qua chưa có chặng nào được ghi nhận.
-                            </p>
-                          ) : (
-                            <div className="space-y-2">
-                              {tatReport.latest.legs.map((leg) => (
-                                <TatLegRow key={leg.seq} leg={leg} />
-                              ))}
-                            </div>
-                          )}
-                        </>
-                      )}
-
-                      {tatSpan === "week" && (
-                        <>
-                          <TatHeadline summary={tatReport.week.summary} title="Tuần này bạn đã chạy" />
-                          <div className="grid grid-cols-3 gap-2">
-                            <TatStat label="Tổng quãng đường" value={`${tatReport.week.summary.total_km} km`} />
-                            <TatStat label="Thời gian chạy" value={fmtMins(tatReport.week.summary.total_tat_mins)} />
-                            <TatStat label="TB mỗi chặng" value={fmtMins(tatReport.week.summary.avg_tat_mins)} />
-                          </div>
-                          <TatTrend current={tatReport.week.summary} previous={tatReport.prev_week.summary} />
-
-                          <TatDayList
-                            days={tatReport.week.days}
-                            openDay={tatOpenDay}
-                            dayLoading={tatDayLoading}
-                            dayDetail={tatDayDetail}
-                            onToggle={tatToggleDay}
-                          />
-                        </>
-                      )}
-
                       {tatSpan === "month" && (
                         <>
-                          <TatHeadline summary={tatReport.month.summary} title="Tháng này bạn đã chạy" />
-                          <div className="grid grid-cols-3 gap-2">
-                            <TatStat label="Tổng quãng đường" value={`${tatReport.month.summary.total_km} km`} />
-                            <TatStat label="Thời gian chạy" value={fmtMins(tatReport.month.summary.total_tat_mins)} />
-                            <TatStat label="TB mỗi chặng" value={fmtMins(tatReport.month.summary.avg_tat_mins)} />
-                          </div>
+                          <TatHeadline summary={tatReport.month.summary} title={`Tháng ${Number(tatReport.month.to.slice(5, 7))} bạn đã chạy`} />
                           <p className="text-xs text-gray-400 text-center">
-                            Từ {fmtDate(tatReport.month.from)} đến {fmtDate(tatReport.month.to)}
+                            Từ {dayMonth(tatReport.month.from)} đến {dayMonth(tatReport.month.to)}
                           </p>
                           <TatDayList
                             days={tatReport.month.days}
@@ -2385,97 +2424,6 @@ export default function ChamCongPage() {
                           />
                         </>
                       )}
-
-                      {tatSpan === "prev_month" && (
-                        <>
-                          <TatHeadline summary={tatReport.prev_month.summary} title="Tháng trước bạn đã chạy" />
-                          <div className="grid grid-cols-3 gap-2">
-                            <TatStat label="Tổng quãng đường" value={`${tatReport.prev_month.summary.total_km} km`} />
-                            <TatStat label="Thời gian chạy" value={fmtMins(tatReport.prev_month.summary.total_tat_mins)} />
-                            <TatStat label="TB mỗi chặng" value={fmtMins(tatReport.prev_month.summary.avg_tat_mins)} />
-                          </div>
-                          <p className="text-xs text-gray-400 text-center">
-                            Từ {fmtDate(tatReport.prev_month.from)} đến {fmtDate(tatReport.prev_month.to)}
-                          </p>
-                          <TatDayList
-                            days={tatReport.prev_month.days}
-                            openDay={tatOpenDay}
-                            dayLoading={tatDayLoading}
-                            dayDetail={tatDayDetail}
-                            onToggle={tatToggleDay}
-                          />
-                        </>
-                      )}
-
-                      {/* Jump straight to a date. The day lists cover browsing; this covers
-                          the other case — someone naming a specific day in a pay dispute,
-                          which may be outside whichever span is on screen. */}
-                      <div className="rounded-xl border border-gray-200 px-3 py-2.5 space-y-2">
-                        <label className="text-[11px] font-medium text-gray-600 flex items-center gap-1.5">
-                          <Calendar size={13} className="text-gray-400" />
-                          Xem một ngày bất kỳ
-                        </label>
-                        <DateField
-                          max={tatReport.latest.date}
-                          value={tatOpenDay ?? ""}
-                          onChange={(v) => { if (v) tatToggleDay(v); }}
-                        />
-                        {tatOpenDay && (
-                          <div className="space-y-2 pt-1">
-                            <div className="flex items-center justify-between">
-                              <p className="text-xs font-semibold text-gray-700">
-                                {vnWeekday(tatOpenDay)}, {fmtDate(tatOpenDay)}
-                              </p>
-                              <button
-                                onClick={() => { setTatOpenDay(null); setTatDayDetail(null); }}
-                                className="text-[11px] text-gray-400 hover:text-gray-600"
-                              >
-                                Đóng
-                              </button>
-                            </div>
-                            {tatDayLoading ? (
-                              <div className="flex justify-center py-4 text-gray-400"><Loader2 size={18} className="animate-spin" /></div>
-                            ) : !tatDayDetail || tatDayDetail.legs.length === 0 ? (
-                              <p className="text-xs text-gray-400 text-center py-3">
-                                {tatDayDetail?.refreshing
-                                  ? "Đang tải dữ liệu ngày này, thử lại sau giây lát..."
-                                  : "Không có chặng nào trong ngày này."}
-                              </p>
-                            ) : (
-                              <>
-                                <div className="grid grid-cols-3 gap-2">
-                                  <TatStat label="Chặng" value={String(tatDayDetail.summary.trips_total)} />
-                                  <TatStat label="Đúng giờ" value={tatDayDetail.summary.on_time_pct == null ? "—" : `${tatDayDetail.summary.on_time_pct}%`} />
-                                  <TatStat label="TB mỗi chặng" value={fmtMins(tatDayDetail.summary.avg_tat_mins)} />
-                                </div>
-                                {tatDayDetail.legs.map((leg) => <TatLegRow key={leg.seq} leg={leg} />)}
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* The rule, stated once, in the driver's own units. A target
-                          nobody can reproduce in their head is a target nobody trusts. */}
-                      <div className="rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 space-y-1">
-                        <p className="text-[11px] text-gray-600">
-                          <span className="font-semibold">Cách tính mục tiêu:</span> mỗi km được tính{" "}
-                          {tatReport.mins_per_km} phút, làm tròn lên, rồi cộng thêm {tatReport.buffer_mins ?? 4} phút.
-                          Ví dụ 7,2 km → 8 km → {8 * tatReport.mins_per_km} + {tatReport.buffer_mins ?? 4} = {8 * tatReport.mins_per_km + (tatReport.buffer_mins ?? 4)} phút.
-                        </p>
-                        <p className="text-[11px] text-gray-500">
-                          Thời gian được tính từ lúc bạn xong điểm này đến lúc tới điểm kế tiếp.
-                        </p>
-                        {tatReport.updated_at && (
-                          <p className="text-[11px] text-gray-400">
-                            Cập nhật lúc{" "}
-                            {new Intl.DateTimeFormat("en-GB", {
-                              timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hour12: false,
-                            }).format(new Date(tatReport.updated_at))}
-                            {tatReport.refreshing && " · đang cập nhật..."}
-                          </p>
-                        )}
-                      </div>
                     </>
                   )}
                 </div>

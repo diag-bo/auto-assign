@@ -698,6 +698,17 @@ export async function storedDriversJobs(date: string, env: Env, driverIds: strin
   catch { return null; }
 }
 
+/** One driver's stored day with the time it was fetched, for a reader that must never
+ *  cause a rebuild (Hiệu Suất → Hôm nay). null = no stored copy. */
+export async function storedDriverDay(date: string, env: Env, driverId: string): Promise<{ jobs: SnapJob[]; builtAt: number } | null> {
+  const redis = getRedis();
+  if (!redis) return null;
+  try {
+    const hit = await readSlice(redis, env, date, IDX_DRV, driverId);
+    return hit?.builtAt ? { jobs: hit.jobs, builtAt: hit.builtAt } : null;
+  } catch { return null; }
+}
+
 /**
  * Whole jobs by id, straight off the stored day in ONE HMGET — for LABELS only.
  *

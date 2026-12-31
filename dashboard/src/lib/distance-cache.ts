@@ -307,6 +307,13 @@ export async function roadDistancesForPairs(
   });
 }
 
+/** The same pairs from what is already saved (Redis, then Supabase), and NOTHING else:
+ *  a pair never priced comes back null instead of asking a map provider. For screens
+ *  anyone can reload freely. */
+export async function savedDistancesForPairs(pairs: { from: Pt; to: Pt }[]): Promise<(ResolvedDistance | null)[]> {
+  return resolvePairs(pairs, async (miss) => miss.map(() => null));
+}
+
 /** 1 origin → N destinations (distance-checking: one pickup → its dropoffs).
  *  Optional `signal` lets a batch short-circuit once Goong's daily quota is hit. */
 export async function roadDistancesFromPoint(

@@ -6,27 +6,27 @@
  * follows and for the same reason: a readable id in the request would let any
  * driver type someone else's uuid and read their performance record.
  *
- * TWO MODES
- *   (no params)  → the dashboard: YESTERDAY's legs, plus week / last week /
- *                  this month / LAST MONTH rollups and their day lists.
+ * THREE MODES
+ *   (no params)  → this month so far: totals and one row per day.
  *   ?date=YYYY-MM-DD → one day's legs, for drilling into a past day.
+ *   ?today=1 → the rides finished so far today: times, km and target, never a
+ *                verdict. Read from the day the assign cycle stored, so it costs no
+ *                fetch and no rebuild (lib/tat-today.ts).
  *
- * LAST MONTH is not a nicety. Payroll runs on the 25th and evaluates the month
- * before, so for the report's main institutional use "this month" is the wrong
- * month — the number people are actually paid against was previously unreachable.
+ * "THIS MONTH" is the month of the last sealed day, so on the 1st it is still the
+ * month that just ended rather than an empty page.
  *
- * FRESHNESS — reads are served from Supabase immediately, and a refresh is queued
- * with after() when the day asked for is missing or stale. Blocking the response
- * on a Cartrack day-fetch would put 30+ seconds in front of a page open.
+ * CHEAP BY DESIGN (user, 2026-12-31): opening the month reads this driver's own daily
+ * rows (at most 31) and nothing else. It never fetches a day from Cartrack.
  */
 import { NextRequest, NextResponse, after } from "next/server";
 import { verifySession, NV_COOKIE } from "@/lib/driver-session";
 import { sbSelect, supabaseConfigured } from "@/lib/supabase-rest";
-import { masterDriverNames } from "@/lib/master-store";
 import {
-  summarize, summarizeLegs, MINS_PER_KM, LEG_BUFFER_MINS, type TatRollupRow, type TatSummary, type TatLeg,
+  summarize, summarizeLegs, MINS_PER_KM, LEG_BUFFER_MINS, type TatRollupRow, type TatLeg,
 } from "@/lib/tat";
 import { archiveDay } from "@/lib/tat-archive";
+import { ridesToday } from "@/lib/tat-today";
 import { vnDate, addDays } from "@/lib/time";
 import type { Env } from "@/lib/cartrack";
 
@@ -35,7 +35,7 @@ export const maxDuration = 60;
 export const preferredRegion = "sin1";
 
 /**
- * THE REPORT STOPS AT YESTERDAY.
+ * THE GRADED REPORT STOPS AT YESTERDAY. (?today=1 lists today's rides, ungraded.)
  *
  * It used to show today, refreshed whenever the stored rows were more than
  * fifteen minutes old. Every driver opening the tab could therefore trigger a
@@ -98,24 +98,7 @@ const hhmm = (iso: string | null): string | null => {
   return Number.isNaN(d.getTime()) ? null : timeFmt.format(d);
 };
 
-/** Monday of the week containing `date`. Date-only arithmetic in UTC so no timezone
- *  or DST shift can move the boundary. */
-function weekStart(date: string): string {
-  const dow = new Date(`${date}T00:00:00Z`).getUTCDay(); // 0 = Sunday
-  return addDays(date, -((dow + 6) % 7));
-}
-
 const monthStart = (date: string) => `${date.slice(0, 7)}-01`;
-/** Last day of the month containing `date` — day 0 of the next month. */
-function monthEnd(date: string): string {
-  const d = new Date(`${monthStart(date)}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + 1);
-  d.setUTCDate(0);
-  return d.toISOString().slice(0, 10);
-}
-/** Any day inside the previous month. */
-const prevMonthAnchor = (date: string) => addDays(monthStart(date), -1);
-
 function toCard(l: TatLeg): LegCard {
   return {
     seq: l.seq,
@@ -139,8 +122,6 @@ function toCard(l: TatLeg): LegCard {
     estimated: l.tat_basis === "completed",
   };
 }
-
-const emptySummary = (): TatSummary => summarize([]);
 
 const dayRow = (d: DailyRow) => ({
   date: d.trip_date,
@@ -177,15 +158,6 @@ async function dayArchived(date: string): Promise<boolean> {
 const visibleLegs = <T extends { unscored?: boolean }>(legs: T[]): T[] =>
   legs.filter((l) => !l.unscored);
 
-/** Newest archived_at across a day's rows, or 0 when the day has none. Read off the
- *  rows themselves rather than a separate marker, which could outlive what it
- *  claims to describe. */
-const archivedAtOf = (legs: { archived_at?: string }[]): number =>
-  legs.reduce<number>((max, l) => {
-    const ts = Date.parse(l.archived_at ?? "");
-    return Number.isFinite(ts) && ts > max ? ts : max;
-  }, 0);
-
 export async function GET(req: NextRequest) {
   const session = verifySession(req.cookies.get(NV_COOKIE)?.value);
   if (!session) {
@@ -208,6 +180,18 @@ export async function GET(req: NextRequest) {
   const today = vnDate();
   const latest = latestDayFor(today);
 
+  // ── Today's rides, ungraded ───────────────────────────────────────────────
+  if (sp.get("today")) {
+    const day = await ridesToday(driverId, today, env);
+    return NextResponse.json({
+      ok: true, date: today,
+      updated_at: day ? new Date(day.builtAt).toISOString() : null,
+      rides: (day?.rides ?? []).map(({ departed_ts, arrived_ts, ...r }) => ({
+        ...r, left_at: hhmm(departed_ts), arrived_at: hhmm(arrived_ts),
+      })),
+    });
+  }
+
   // ── Day-detail mode ───────────────────────────────────────────────────────
   const askedDate = sp.get("date");
   if (askedDate) {
@@ -216,7 +200,6 @@ export async function GET(req: NextRequest) {
     }
     try {
       const legs = await legsForDay(driverId, askedDate);
-      const archivedAt = archivedAtOf(legs);
       // A past day with no rows has simply never been archived (the nightly seal
       // only reaches back three days). Fetch it in the background so the same tap
       // a moment later finds it, rather than showing a permanent blank.
@@ -239,82 +222,21 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // ── Dashboard mode ────────────────────────────────────────────────────────
-  const wStart = weekStart(today);
-  const mStart = monthStart(today);
-  const prevWStart = addDays(wStart, -7);
-  const prevWEnd = addDays(wStart, -1);
-  const pmAnchor = prevMonthAnchor(today);
-  const pmStart = monthStart(pmAnchor);
-  const pmEnd = monthEnd(pmAnchor);
-
-  // One rollup query covering every span, sliced in memory. The earliest boundary
-  // is whichever of last month and last week starts first — ~60 rows for one driver.
-  const rangeStart = pmStart < prevWStart ? pmStart : prevWStart;
-
+  // ── This month ────────────────────────────────────────────────────────────
+  const from = monthStart(latest);
   try {
-    const [latestLegs, daily, names] = await Promise.all([
-      legsForDay(driverId, latest),
-      sbSelect<DailyRow>(
-        "v_tat_daily",
-        `select=*&driver_id=eq.${driverId}&trip_date=gte.${rangeStart}&trip_date=lte.${latest}&order=trip_date.asc`,
-      ),
-      masterDriverNames([driverId]),
-    ]);
-
-    const inRange = (from: string, to: string) => daily.filter((d) => d.trip_date >= from && d.trip_date <= to);
-    // Ranges end at yesterday: today has no sealed row, so including it would
-    // only ever add an absent day.
-    const weekDays = inRange(wStart, latest);
-    const monthDays = inRange(mStart, latest);
-    const prevMonthDays = inRange(pmStart, pmEnd);
-
-    const archivedAt = archivedAtOf(latestLegs);
-    // The ONLY remaining on-demand archive: yesterday has no rows at all, meaning
-    // the morning seal never ran or failed. Rare, self-healing, and it fires once
-    // — the moment the rows exist this stops being true. Everything else is read
-    // straight from sealed rows.
-    const missing = latestLegs.length === 0 && !(await dayArchived(latest));
-    if (missing) {
-      after(async () => {
-        try { await archiveDay(latest, env); }
-        catch (e) { console.error("[tat/me] background archive failed:", e instanceof Error ? e.message : e); }
-      });
-    }
-
+    const days = await sbSelect<DailyRow>("v_tat_daily",
+      `select=*&driver_id=eq.${driverId}&trip_date=gte.${from}&trip_date=lte.${latest}&order=trip_date.desc`);
     return NextResponse.json({
       ok: true,
-      driver_name: names.get(driverId) || session.driver_name,
       mins_per_km: MINS_PER_KM,
       buffer_mins: LEG_BUFFER_MINS,
-      updated_at: archivedAt ? new Date(archivedAt).toISOString() : null,
-      refreshing: missing,
-      // Named `latest`, not `today`, because it is not today — a field that lied
-      // about which day it held would be found out by whoever reads it next.
-      latest: { date: latest, summary: summarizeLegs(latestLegs), legs: visibleLegs(latestLegs).map(toCard) },
       // Days with no legs are absent rather than zero rows — a day off should not
       // render as a bad day.
-      week: { from: wStart, to: latest, summary: summarize(weekDays), days: weekDays.map(dayRow) },
-      prev_week: { from: prevWStart, to: prevWEnd, summary: summarize(inRange(prevWStart, prevWEnd)) },
-      month: { from: mStart, to: latest, summary: summarize(monthDays), days: monthDays.map(dayRow) },
-      prev_month: { from: pmStart, to: pmEnd, summary: summarize(prevMonthDays), days: prevMonthDays.map(dayRow) },
+      month: { from, to: latest, summary: summarize(days), days: days.map(dayRow) },
     });
   } catch (e) {
     console.error("[tat/me] error:", e instanceof Error ? e.message : e);
-    // Degrade to an empty-but-valid report rather than an error status: the tab
-    // should render its own explanation, not a broken screen.
-    const empty = { from: latest, to: latest, summary: emptySummary(), days: [] as ReturnType<typeof dayRow>[] };
-    return NextResponse.json({
-      ok: true,
-      driver_name: session.driver_name,
-      mins_per_km: MINS_PER_KM,
-      buffer_mins: LEG_BUFFER_MINS,
-      degraded: "Không tải được báo cáo. Vui lòng thử lại sau.",
-      updated_at: null,
-      refreshing: false,
-      latest: { date: latest, summary: emptySummary(), legs: [] },
-      week: empty, prev_week: { ...empty, summary: emptySummary() },
-      month: empty, prev_month: empty,
-    });
+    return NextResponse.json({ ok: false, error: "Không tải được báo cáo. Vui lòng thử lại sau." }, { status: 502 });
   }
 }

@@ -105,7 +105,7 @@ The fleet Supabase project holds `tat_legs`, `v_tat_daily`, payroll, shifts and 
 
 | Route | Use |
 | --- | --- |
-| [GET /api/tat/me](../dashboard/src/app/api/tat/me/route.ts) | Driver identity comes from the signed session. The latest day is yesterday in Vietnam. Dashboard mode returns summary periods. A date query selects a closed day. Missing, unarchived days can schedule a refresh after the response. |
+| [GET /api/tat/me](../dashboard/src/app/api/tat/me/route.ts) | Driver identity comes from the signed session. With no parameters it returns the month of the last sealed day (yesterday in Vietnam): totals and one row per day. A date query selects a closed day. `?today=1` lists today's finished rides (times, km, target) with no verdict: it reads the day the assign cycle stored and saved distances only, so it never calls Cartrack or a map provider ([tat-today.ts](../dashboard/src/lib/tat-today.ts)). It is empty once the stored day expires, about 15 minutes after the engine stops. Missing, unarchived days can schedule a refresh after the response. |
 | [GET /api/tat/daily](../dashboard/src/app/api/tat/daily/route.ts) and [GET /api/tat/team](../dashboard/src/app/api/tat/team/route.ts) | Dispatcher reports protected by the dashboard proxy. |
 | [GET /api/tat/archive](../dashboard/src/app/api/tat/archive/route.ts) | Operational write. The date ends a range of up to 31 days. Check environment, retention, authorization and the `only` option before use. |
 | [POST /api/tat/archive](../dashboard/src/app/api/tat/archive/route.ts) | Payroll reconciliation and restore. Inspect the request options and any backups before applying changes. |
