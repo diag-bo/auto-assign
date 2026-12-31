@@ -123,8 +123,13 @@ review "LOG 2000k"; check_review
 : > "$WORK/sent"; BOOK=yes TAPPED=no; book; is "no code after Book" "$?|$TAPPED|$WHY|$(grep -c 'input tap' "$WORK/sent")" "1|yes|$UNCLEAR|1"
 # How an order ended: the list and the order's own page must agree on it, under exactly this code.
 . ./follow.sh
-card() { node "$1" "g:id/tvHeaderSub" TextView "" "[10,$3][90,$(($3 + 20))]"; node "$2" "g:id/tvRecipientName" TextView "" "[10,$(($3 + 280))][90,$(($3 + 300))]"; }
+card() { node "$1" "g:id/tvHeaderSub" TextView "" "[10,$3][90,$(($3 + 20))]"; [ -z "${4:-}" ] || node "$4" "g:id/tvHeaderUpdateDate" TextView "" "[200,$3][290,$(($3 + 20))]"; node "$2" "g:id/tvRecipientName" TextView "" "[10,$(($3 + 280))][90,$(($3 + 300))]"; }
 past() { node Past "g:id/tvTitle" TextView "" "[10,400][90,420]"; node "Chị Mẫu" "g:id/tvRecipientName" TextView "" "[10,440][90,460]"; card Completed "Chị Mẫu" 500; card Completed "Người khác" 900; card "$1" "Chị Mẫu" 1300; }
+# Everybody is "Nhân viên y tế": only today's and yesterday's orders are worth opening.
+day() { LC_ALL=C date -d "$1" '+%-d %b'; }
+dated() { card Completed "Nhân viên" 500 "$(day today)"; card Cancelled "Nhân viên" 900 "$(day yesterday)"; card Completed "Nhân viên" 1300 "$(day '2 days ago')"; card Completed "Nhân viên" 1700 "Hôm nay"; }
+page dated > "$WORK/screen.xml"; ( adb() { case "$*" in *uiautomator*) cat "$WORK/screen.xml" ;; esac; }; read_screen; past_cards | cut -f1,2 | tr '\t\n' ' ,'; echo; ANY_DATE=yes past_cards | wc -l | tr -d ' ' ) > "$WORK/dated"
+is "old orders are not opened" "$(tr '\n' '|' < "$WORK/dated")" "Completed 50 790,Cancelled 50 1190,Completed 50 1990,|4|"
 order_page() { node "$1" "g:id/booking_code_value" TextView "" "[10,300][90,320]"; [ -z "$2" ] || node "$2" "" TextView "" "[10,400][90,420]"; node "$3" "g:id/tv_fare_price" TextView "" "[10,600][90,620]"; }
 ending() { # ending STATUS-IN-LIST TEXT-ON-PAGE PAID: the wanted order is the third card
   list() { page past "$1" > "$WORK/screen.xml"; read_screen; }; what=$1 text=$2 paid=$3; : > "$WORK/taps"

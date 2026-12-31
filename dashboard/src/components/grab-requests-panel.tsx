@@ -11,7 +11,7 @@ import { ArrowRight, Bike, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, C
 import { toast } from "sonner";
 import { D001_RECEIVERS, d001OnDuty } from "@/lib/d001-receivers";
 import { DIAG_LOCATIONS } from "@/lib/diag-locations";
-import { costOf, GRAB_OPEN, GRAB_STATUS_LABEL, isUnclear, PHONE_QUEUE_MIN, phoneOnline, type GrabExtras, type GrabPhone, type GrabPlaces, type GrabPrefill, type GrabReceipt, type GrabRequest, type GrabStatus, type JobPlace } from "@/lib/grab-request";
+import { costOf, GRAB_CONTACT, GRAB_OPEN, GRAB_STATUS_LABEL, isUnclear, missedByPhone, PHONE_QUEUE_MIN, phoneOnline, type GrabExtras, type GrabPhone, type GrabPlaces, type GrabPrefill, type GrabReceipt, type GrabRequest, type GrabStatus, type JobPlace } from "@/lib/grab-request";
 import { formatVnd } from "@/lib/ride-hail";
 import { vnDate } from "@/lib/time";
 
@@ -54,19 +54,19 @@ async function send(method: "POST" | "PATCH", body: unknown): Promise<GrabReques
 
 /** lat/lng: only from a job or a copied request; typing another address drops them. */
 interface Place { pick: string; name: string; address: string; contact: string; phone: string; lat: number | null; lng: number | null }
-const EMPTY: Place = { pick: "", name: "", address: "", contact: "", phone: "", lat: null, lng: null };
-/** A PSC from the list, with the D001 receiver on duty filled in when it is the lab. */
+const EMPTY: Place = { pick: "", name: "", address: "", contact: GRAB_CONTACT, phone: "", lat: null, lng: null };
+/** A PSC from the list, with the number of the D001 receiver on duty when it is the lab. */
 function pscPlace(name: string): Place {
   const loc = DIAG_LOCATIONS.find((l) => l.name === name);
   if (!loc) return { ...EMPTY, pick: name };
   const r = name === "D001" ? d001OnDuty() : undefined;
-  return { ...EMPTY, pick: name, name, address: loc.address, contact: r?.name ?? "", phone: r?.phone ?? "" };
+  return { ...EMPTY, pick: name, name, address: loc.address, phone: r?.phone ?? "" };
 }
-/** A job's stop. A PSC on our list takes our address and, for the lab, whoever is on duty. */
+/** A job's stop. A PSC on our list takes our address and, for the lab, the number of whoever is on duty. */
 function jobPlace(p: JobPlace): Place {
   const psc = p.branch && DIAG_LOCATIONS.some((l) => l.name === p.branch) ? pscPlace(p.branch) : null;
   const own = { name: p.name, address: p.address, contact: p.contact, phone: p.phone, lat: p.lat, lng: p.lng };
-  return psc ? { ...psc, contact: psc.contact || p.contact, phone: psc.phone || p.phone, lat: p.lat, lng: p.lng } : { pick: OTHER, ...own };
+  return psc ? { ...psc, phone: psc.phone || p.phone, lat: p.lat, lng: p.lng } : { pick: OTHER, ...own };
 }
 /** What a new request starts from: a job, an old request, or nothing. */
 interface Start { pickup: Place; dropoff: Place; note: string; jobId: number | null; receipt?: GrabReceipt }
@@ -101,7 +101,7 @@ function PlaceFields({ legend, value, onChange }: { legend: string; value: Place
       {value.pick === "D001" && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Người nhận mẫu tại D001">
           {D001_RECEIVERS.map((r) => (
-            <button key={r.phone} type="button" aria-pressed={value.phone === r.phone} title={r.hours.join(" · ")} onClick={() => set({ contact: r.name, phone: r.phone })}
+            <button key={r.phone} type="button" aria-pressed={value.phone === r.phone} title={r.hours.join(" · ")} onClick={() => set({ phone: r.phone })}
               className={`h-8 rounded-full border px-3 text-xs font-medium ${value.phone === r.phone ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
               {r.name}
             </button>
@@ -116,7 +116,7 @@ function PlaceFields({ legend, value, onChange }: { legend: string; value: Place
   );
 }
 
-function NewRequest({ start, phoneOn, onSaved, onClose }: { start: Start | null; phoneOn: boolean; onSaved: () => void; onClose: () => void }) {
+function NewRequest({ start, phoneOn, phoneLost, onSaved, onClose }: { start: Start | null; phoneOn: boolean; phoneLost: boolean; onSaved: () => void; onClose: () => void }) {
   const [pickup, setPickup] = useState<Place>(() => start?.pickup ?? EMPTY);
   const [dropoff, setDropoff] = useState<Place>(() => start?.dropoff ?? pscPlace("D001"));
   const [note, setNote] = useState(start?.note ?? "");
@@ -136,7 +136,8 @@ function NewRequest({ start, phoneOn, onSaved, onClose }: { start: Start | null;
         phone_on: phoneOn, job_id: start?.jobId ?? null, pickup_lat: pickup.lat, pickup_lng: pickup.lng, dropoff_lat: dropoff.lat, dropoff_lng: dropoff.lng,
         ...(placed ? { booked: { order_code: order.order_code, fare: order.fare, driver_name: order.driver_name, plate: order.plate, other_phone: order.placed_on !== "office" } } : {}),
       });
-      toast.success(placed ? "Đã ghi đơn Grab, không đặt thêm" : phoneOn ? "Đã gửi cho điện thoại đặt Grab" : "Đã thêm vào danh sách chờ đặt");
+      if (buys && phoneLost) toast.warning("Đã lưu, nhưng điện thoại đang mất kết nối: chưa đặt Grab");
+      else toast.success(placed ? "Đã ghi đơn Grab, không đặt thêm" : phoneOn ? "Đã gửi cho điện thoại đặt Grab" : "Đã thêm vào danh sách chờ đặt");
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -161,11 +162,14 @@ function NewRequest({ start, phoneOn, onSaved, onClose }: { start: Start | null;
           <Field label="Biển số (nếu có)"><input name="plate" maxLength={20} className={field} /></Field>
         </div>
       )}
+      {buys && phoneLost && (
+        <p role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0">Điện thoại đang mất kết nối nên chưa đặt được. Cần gấp thì tự đặt trong app Grab rồi đánh dấu ô ở trên. Nếu vẫn lưu, điện thoại chỉ đặt khi có kết nối lại trong {PHONE_QUEUE_MIN} phút.</span></p>
+      )}
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={busy} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : placed ? <CheckCircle2 aria-hidden className="size-4" /> : phoneOn ? <Smartphone aria-hidden className="size-4" /> : <Plus aria-hidden className="size-4" />} {placed ? "Ghi đơn đã đặt" : phoneOn ? "Đặt Grab ngay" : "Lưu yêu cầu"}</button>
+        <button type="submit" disabled={busy} className={primary}>{busy ? <Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> : placed ? <CheckCircle2 aria-hidden className="size-4" /> : phoneOn ? <Smartphone aria-hidden className="size-4" /> : <Plus aria-hidden className="size-4" />} {placed ? "Ghi đơn đã đặt" : buys && phoneLost ? "Lưu, chờ điện thoại" : phoneOn ? "Đặt Grab ngay" : "Lưu yêu cầu"}</button>
         <button type="button" onClick={onClose} disabled={busy} className={btn}>Đóng</button>
-        <span className="text-xs text-slate-600">{placed ? "Chỉ ghi lại. Điện thoại không đặt thêm đơn nào." : buys ? "Điện thoại sẽ đặt đơn này và công ty trả tiền thật." : "Chỉ lưu vào danh sách. Đơn vẫn phải đặt trong app Grab."}</span>
+        <span className="text-xs text-slate-600">{placed ? "Chỉ ghi lại. Điện thoại không đặt thêm đơn nào." : buys && phoneLost ? "" : buys ? "Điện thoại sẽ đặt đơn này và công ty trả tiền thật." : "Chỉ lưu vào danh sách. Đơn vẫn phải đặt trong app Grab."}</span>
       </div>
     </form>
   );
@@ -301,6 +305,7 @@ function RequestCard({ r, phoneOn, onChanged, onStale, onCopy }: { r: GrabReques
         </p>
       )}
       {r.status_note && <p className="break-words text-xs text-slate-800">Lý do: {r.status_note}{r.cancel_fee_vnd ? ` · Phí hủy ${formatVnd(r.cancel_fee_vnd)}` : ""}</p>}
+      {phoneOn && missedByPhone(r) && <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0">Chưa đặt Grab: đã chờ điện thoại quá {PHONE_QUEUE_MIN} phút, sẽ không tự đặt nữa. Tự đặt trong app Grab rồi bấm Nhập đơn đã đặt, hoặc bấm Hủy và tạo lại.</span></p>}
       {r.job_note && (look
         ? <p className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-sm font-semibold text-red-800"><TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{r.job_note}</span></p>
         : <p className="break-words text-xs text-slate-800">{r.job_note}</p>)}
@@ -362,7 +367,7 @@ function PhoneSwitch({ phone, onChanged }: { phone: GrabPhone; onChanged: () => 
       </div>
       <p className={`text-xs ${phone.enabled && !online ? "font-medium text-red-800" : "text-slate-700"}`}>
         {online ? "Điện thoại đang kết nối." : phone.last_seen_at ? `Mất kết nối với điện thoại từ ${when(phone.last_seen_at)}.` : "Điện thoại chưa kết nối lần nào."}
-        {phone.enabled ? (online ? " Yêu cầu mới sẽ được đặt ngay." : " Yêu cầu mới đang chờ, chưa được đặt.") : " Yêu cầu mới phải đặt tay trong app Grab."}
+        {phone.enabled ? (online ? " Yêu cầu mới sẽ được đặt ngay." : ` Yêu cầu mới chưa được đặt, và quá ${PHONE_QUEUE_MIN} phút sẽ không tự đặt nữa. Kiểm tra pin và Wi-Fi của điện thoại.`) : " Yêu cầu mới phải đặt tay trong app Grab."}
       </p>
       {asking && (
         <div className="flex flex-wrap items-center gap-2">
@@ -461,7 +466,7 @@ export function GrabRequestsPanel({ fromJob = null }: { fromJob?: number | null 
       {!month && phone?.set_up && <PhoneSwitch phone={phone} onChanged={refresh} />}
       {jobLoading && <p role="status" className="flex items-center gap-2 text-sm text-slate-600"><Loader2 aria-hidden className="size-4 motion-safe:animate-spin" /> Đang lấy thông tin job {fromJob}…</p>}
       {jobError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-800">{jobError}</p>}
-      {form && <NewRequest key={form.key} start={form.start} phoneOn={phoneOn} onClose={() => setForm(null)} onSaved={() => { setForm(null); if (month) show(null); else refresh(); }} />}
+      {form && <NewRequest key={form.key} start={form.start} phoneOn={phoneOn} phoneLost={phoneOn && !!phone && !phoneOnline(phone)} onClose={() => setForm(null)} onSaved={() => { setForm(null); if (month) show(null); else refresh(); }} />}
 
       {!month && receipts.length > 0 && (
         <section aria-label="Hóa đơn Grab chưa gắn với job" className="flex flex-col gap-2">

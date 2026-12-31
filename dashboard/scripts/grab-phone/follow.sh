@@ -2,8 +2,14 @@
 # "Rate" and "Report an Issue" are on the same page and are never touched. Anything unexpected
 # means "not known yet": the order is looked up again five minutes later.
 
-# past_cards: the Express orders on screen as "STATUS<TAB>x y<TAB>recipient"
-past_cards() { awk -F'\t' '$3 == "tvHeaderSub" { s = $5 } $3 == "tvRecipientName" { if (s != "") print s "\t" $1 " " $2 "\t" $5; s = "" }' "$WORK/s"; }
+# past_cards: the Express orders on screen as "STATUS<TAB>x y<TAB>recipient". Every order has the
+# same recipient ("Nhân viên y tế"), so cards dated before yesterday are left out ("29 Dec"): each
+# one left in is opened to read its code. A date that cannot be read stays in. ANY_DATE=yes: all.
+past_cards() {
+  awk -F'\t' -v days="|$(LC_ALL=C date '+%-d %b')|$(LC_ALL=C date -d yesterday '+%-d %b')|" -v any="${ANY_DATE:-}" '
+    $3 == "tvHeaderSub" { s = $5; d = "" } $3 == "tvHeaderUpdateDate" { d = $5 }
+    $3 == "tvRecipientName" { if (s != "" && (any == "yes" || d !~ /^[0-9]+ [A-Z][a-z][a-z]$/ || index(days, "|" d "|"))) print s "\t" $1 " " $2 "\t" $5; s = "" }' "$WORK/s"
+}
 
 open_past() {
   local i

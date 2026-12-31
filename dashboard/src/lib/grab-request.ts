@@ -22,11 +22,18 @@ export const PHONE_PLACING_MIN = 10;
 export const UNCLEAR_NOTE = "Không rõ đã đặt hay chưa: kiểm tra app Grab trước khi đặt lại.";
 export const isUnclear = (note: string | null) => !!note?.startsWith("Không rõ đã đặt");
 
+/** The sender's and recipient's name every new request starts with (user, 2026-12-31). Can be changed in the form. */
+export const GRAB_CONTACT = "Nhân viên y tế";
+
 /** The office phone, as the dashboard shows it. */
 export interface GrabPhone { enabled: boolean; set_up: boolean; last_seen_at: string | null; changed_by: string | null }
 /** Seen in the last 3 minutes: it asks for work every 20 seconds. */
 export const phoneOnline = (p: Pick<GrabPhone, "last_seen_at">, now = Date.now()) =>
   !!p.last_seen_at && now - Date.parse(p.last_seen_at) < 3 * 60_000;
+
+/** Waited too long for the phone: it will never order this one by itself any more. */
+export const missedByPhone = (r: Pick<GrabRequest, "status" | "queued_at">, now = Date.now()) =>
+  r.status === "waiting" && !!r.queued_at && now - Date.parse(r.queued_at) > PHONE_QUEUE_MIN * 60_000;
 
 /** from → to. "placing" belongs to the phone: an admin moving it could order the trip twice. booked → booked corrects the fare or driver; done → booked undoes a wrong
  *  "Đã giao". Cancelled is final (its fee is a cost already paid): "Tạo lại" copies it. */
@@ -109,7 +116,7 @@ export function placeFromStop(stop: Record<string, unknown> | undefined) {
   const point = parsePoint(c.latitude ?? stop?.latitude, c.longitude ?? stop?.longitude);
   return {
     name, branch: branch ?? null, address: text(c.address_line_1 ?? stop?.address_line_1, 300),
-    contact: name.slice(0, 80), phone: parsePhone(digits.length === 9 ? `0${digits}` : digits) ?? "",
+    contact: GRAB_CONTACT, phone: parsePhone(digits.length === 9 ? `0${digits}` : digits) ?? "",
     lat: point?.lat ?? null, lng: point?.lng ?? null,
   };
 }

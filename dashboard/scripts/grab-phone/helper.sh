@@ -61,7 +61,7 @@ if [ "$2" = try ]; then
   BOOK=no; take "$(cat "$3")"; place_order; echo "$WHY"; leave; exit
 fi
 
-if [ "$2" = look ]; then find_ending "$3" "$4"; echo "${ENDING:-not known} $PAID"; leave; exit; fi
+if [ "$2" = look ]; then ANY_DATE=yes find_ending "$3" "$4"; echo "${ENDING:-not known} $PAID"; leave; exit; fi
 
 [ -n "$TOKEN" ] || { echo "Thiếu file cấu hình ~/.grab/config"; exit 1; }
 # "again": watch.sh has just closed Termux. A frozen piece that is already marked to die still holds the lock.
