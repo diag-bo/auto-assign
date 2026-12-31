@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { runArmedCycle } from "@/lib/run-cycle";
-import { moreBatchLooks } from "@/lib/batch-trip-engine";
+import { bookBatchTripsOnly, moreBatchLooks } from "@/lib/batch-trip-engine";
 import {
   getArmState,
   acquireCycleLock,
@@ -9,7 +9,9 @@ import {
   primaryAlive,
   beatId,
 } from "@/lib/smart-log-kv";
-import { autoArmIfDue } from "@/lib/auto-arm";
+import { autoArmIfDue, inAutoArmWindow } from "@/lib/auto-arm";
+import { isOffDay } from "@/lib/off-days";
+import { vnDate } from "@/lib/time";
 import { maybeAlertHeldOff } from "@/lib/disarm-alert";
 import { archiveSealedDays } from "@/lib/tat-archive";
 import { restoreExpiredGeofences } from "@/lib/geofence-bypass";
@@ -103,6 +105,18 @@ export async function GET(req: NextRequest) {
     const auto = await autoArmIfDue();
     if (!auto) {
       after(archive);
+      // Off day: no cycle, but D015 / D048 batches still book their trips. Under the
+      // cycle lock, so it never books beside a cycle someone starts by hand.
+      if (isOffDay(vnDate()) && inAutoArmWindow()) after(async () => {
+        if (!(await acquireCycleLock(LOCK_SEC))) return;
+        try {
+          await bookBatchTripsOnly();
+        } catch (e) {
+          console.error("[cron] off-day batch booking failed:", e);
+        } finally {
+          await releaseCycleLock().catch(() => {});
+        }
+      });
       return NextResponse.json({ ran: false, skipped: "disarmed" });
     }
     if (auto.kind === "held") {

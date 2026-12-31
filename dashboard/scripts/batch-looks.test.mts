@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { BATCH_TRIP_PSCS } from "../src/lib/batch-trips";
-import { batchQuery, maybeBookBatchTrips, moreBatchLooks, recentBatches, takeUndrivenTrips, LOOKS_MS, type BatchTripDeps } from "../src/lib/batch-trip-engine";
+import { batchQuery, bookBatchTripsOnly, maybeBookBatchTrips, moreBatchLooks, recentBatches, takeUndrivenTrips, LOOKS_MS, type BatchTripDeps } from "../src/lib/batch-trip-engine";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
 import type { Job } from "../src/lib/types";
 
@@ -134,5 +134,30 @@ const pages = (sizes: (number | null)[]) => {
 assert.deepEqual(await pages([19]), [19, 1]);
 assert.deepEqual(await pages([100, 7]), [107, 2]);
 assert.deepEqual(await pages([100, null]), [null, 2]);
+
+// Off day (bookBatchTripsOnly): books from batches, never leaves a trip for an assign loop,
+// asks Cartrack only when there is a batch today, and never books without a job list.
+{
+  const offDay = async (time: string, o: { codes?: string[]; down?: boolean; jobs?: Job[] | null; at?: string }) => {
+    const now = new Date(`2027-01-01T${time}:00+07:00`);
+    const seen = { alive: 0, reads: 0, booked: [] as string[] };
+    const stamp = o.at ?? now.toISOString();
+    await bookBatchTripsOnly(now, {
+      alive: async () => { seen.alive++; },
+      batches: async () => o.down ? null : (o.codes ?? []).map((batch_code) => ({ batch_code, status: "transferred", created_at: stamp, transferred_at: stamp })) as never,
+      book: async (c) => { seen.booked.push(c); return 778; },
+    }, async () => { seen.reads++; return o.jobs === undefined ? [] : o.jobs; });
+    assert.deepEqual(takeUndrivenTrips(), [], "nothing is left for the next day's cycle");
+    return seen;
+  };
+  const D015 = "B015270101070000", D048 = "B048270101070000";
+  assert.deepEqual(await offDay("07:00", {}), { alive: 1, reads: 0, booked: [] });
+  assert.deepEqual(await offDay("08:00", { codes: [D015, D048] }), { alive: 1, reads: 1, booked: ["D015", "D048"] });
+  assert.deepEqual((await offDay("08:03", { codes: [D015, D048] })).booked, [], "not twice while Cartrack indexes the trip");
+  assert.deepEqual((await offDay("09:00", { codes: [D015], jobs: [trip(false)] })).booked, [], "the waiting trip takes the batch");
+  assert.deepEqual(await offDay("10:00", { codes: [D015], jobs: null }), { alive: 0, reads: 1, booked: [] });
+  assert.deepEqual(await offDay("11:00", { down: true }), { alive: 0, reads: 0, booked: [] });
+  assert.deepEqual((await offDay("12:00", { codes: [D015], at: "2026-12-31T18:00:00+07:00" })).booked, [], "yesterday's hand-over went yesterday");
+}
 
 console.log("batch-looks: ok");

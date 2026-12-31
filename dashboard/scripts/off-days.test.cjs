@@ -86,3 +86,46 @@ test('05:05 recovery: does not recreate Friday jobs or email about them; Saturda
     if (oldKey === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = oldKey;
   }
 });
+
+test('cron ping on Friday: books from Labcenter batches, runs no cycle, stops at 22:00', async () => {
+  const oldSecret = process.env.CRON_SECRET;
+  delete process.env.CRON_SECRET;
+  let books = 0, cycles = 0, armed = null, locked = false, tasks = [];
+  const { GET } = load('src/app/api/assign/cron/route.ts', new Proxy({
+    'next/server': { NextResponse: { json: (b) => b }, after: (fn) => { tasks.push(fn); } },
+    '@/lib/run-cycle': { runArmedCycle: async () => { cycles++; } },
+    '@/lib/batch-trip-engine': { moreBatchLooks: async () => {}, bookBatchTripsOnly: async () => { assert.equal(locked, true); books++; } },
+    '@/lib/smart-log-kv': {
+      getArmState: async () => armed, setCronHeartbeat: async () => {}, primaryAlive: async () => false, beatId: () => '',
+      acquireCycleLock: async () => !locked && (locked = true), releaseCycleLock: async () => { locked = false; },
+    },
+    '@/lib/auto-arm': { inAutoArmWindow: load('src/lib/auto-arm.ts', { './time': time, './off-days': offDays, './smart-log-kv': {} }).inAutoArmWindow,
+      autoArmIfDue: async () => null },
+    '@/lib/off-days': offDays, '@/lib/time': time,
+    '@/lib/pharmacy-sync': { maybePharmacySync: async () => {}, pharmacySyncDue: async () => false },
+  }, {
+    has: () => true,
+    // Everything else on the ping is somebody else's work: a stand-in that does nothing.
+    get: (known, id) => known[id] ?? new Proxy({}, { get: () => async () => null }),
+  }));
+  const ping = (t) => at(t, async () => {
+    tasks = [];
+    const res = await GET({ headers: new Headers() });
+    for (const run of tasks) await run();
+    assert.equal(locked, false);
+    return res;
+  });
+  try {
+    assert.equal((await ping('2027-01-01T07:00:00+07:00')).skipped, 'disarmed');
+    assert.deepEqual([books, cycles], [1, 0]);
+    await ping('2027-01-01T21:59:00+07:00');
+    assert.deepEqual([books, cycles], [2, 0]);
+    for (const t of ['2027-01-01T04:59:00+07:00', '2027-01-01T22:00:00+07:00', '2027-01-04T07:00:00+07:00']) await ping(t);
+    assert.deepEqual([books, cycles], [2, 0], 'not at night, not on an ordinary day');
+    armed = { env: 'prod' };
+    await ping('2027-01-01T08:00:00+07:00');
+    assert.deepEqual([books, cycles], [2, 1], 'switched on by hand: the normal cycle, not this');
+  } finally {
+    if (oldSecret !== undefined) process.env.CRON_SECRET = oldSecret;
+  }
+});

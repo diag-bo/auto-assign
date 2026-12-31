@@ -112,6 +112,37 @@ export async function maybeBookBatchTrips(jobs: Job[], now = new Date(), deps: B
 }
 
 /**
+ * Off day (lib/off-days.ts): the engine is off, but these PSCs still hand batches over and
+ * have no other way to call a driver (user, 2027-01-01). Books their trips and nothing else.
+ *
+ * Labcenter first: with no batch today there is nothing to book, so Cartrack is not asked.
+ * No job list, no booking — never blind. A trip the booking could not give a driver stays
+ * unassigned for a person: no assign loop runs today, so the list is emptied rather than
+ * left for the next day's first cycle.
+ */
+export async function bookBatchTripsOnly(now = new Date(), deps: BatchTripDeps = LIVE, loadJobs: () => Promise<Job[] | null> = todayJobs): Promise<void> {
+  const day = vnDate(now);
+  const rows = await deps.batches([...BATCH_TRIP_PSCS].map((c) => c.slice(1)), day);
+  if (!rows) { console.error("[batch-trip] Labcenter batch list unavailable (off day)"); return; }
+  if (!batchesOfDay(rows, day).length) { await deps.alive(); return; }
+  const jobs = await loadJobs();
+  if (!jobs) { console.error("[batch-trip] Cartrack job list unavailable (off day)"); return; }
+  await maybeBookBatchTrips(jobs, now, { ...deps, batches: async () => rows });
+  takeUndrivenTrips();
+}
+
+/** Today's jobs as the assign cycle reads them: on a driver's timeline, plus unassigned. */
+async function todayJobs(): Promise<Job[] | null> {
+  const { getTimelineRoutes, timelineRoutesToJobs, getUnassignedJobsFast, getJobsByStatusAndDate } = await import("./cartrack");
+  const day = vnDate();
+  const [routes, unassigned] = await Promise.all([
+    getTimelineRoutes(day, "prod"),
+    getUnassignedJobsFast(day, "prod").then((fast) => fast?.jobs ?? getJobsByStatusAndDate(2, day, "prod")),
+  ]);
+  return routes && [...timelineRoutesToJobs(routes), ...unassigned];
+}
+
+/**
  * The later looks of a cron ping. Waits only while a booking is possible at all: with a
  * batch-trip route that has no trip waiting and was not tried just now — so a
  * ping with nothing to gain ends as early as it always did.

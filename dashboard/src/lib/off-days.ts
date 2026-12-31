@@ -6,6 +6,9 @@
  * In code, not a Redis hold: a hold is deleted when Redis rotates to a backup
  * database (lib/redis.ts), and it never covered the fixed-schedule jobs.
  *
+ * The one thing that keeps running: trips booked from D015 / D048's Labcenter batches
+ * (bookBatchTripsOnly in lib/batch-trip-engine.ts) — those PSCs have no request button.
+ *
  * Deliberately NOT `pay_holidays`: that list decides pay, and drivers may still be
  * dispatched on a paid holiday. A person can still press the switch, or run
  * Lịch cố định by hand, on an off day.
