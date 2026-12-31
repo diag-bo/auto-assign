@@ -3,8 +3,8 @@
  * (D015, user 2026-12-16; D048, 2026-12-29). Those PSCs no longer tap "Đề Nghị Giao Mẫu": a batch
  * they make in Labcenter is the request.
  *
- * Each assign cycle, whatever the PSC's closing time (user, 2026-12-29): ONE Labcenter call (today's and yesterday's
- * batches of those PSCs only), then a decision per route off the jobs the cycle already holds — no
+ * Each assign cycle, whatever the PSC's closing time (user, 2026-12-29): ONE Labcenter call (the transferred
+ * batches of those PSCs, made today or yesterday), then a decision per route off the jobs the cycle already holds — no
  * Cartrack read of its own. A booking goes through the /api/psc-assign handler itself,
  * called in-process (no extra function invocation, no self-call hop), so it gets the
  * exact same duplicate guard, driver choice and run-log line as a tap did.
@@ -42,13 +42,15 @@ export const LOOKS_MS = [40_000, 80_000, 120_000];
 const PER_PAGE = 100;
 const MAX_PAGES = 5;
 
-/** Batches made today or yesterday (one made last night may be handed over this morning).
+/** TRANSFERRED batches made today or yesterday (one made last night may be handed over this
+ *  morning). Only that status can book a trip, and Labcenter filters it for us: all 40 PSCs
+ *  read 19 rows in 1 request instead of 434 in 5 (measured 2026-12-31).
  *  Every page: Labcenter's own page count reads 1 even with more, so a full page means ask on.
  *  All or nothing — a list with a hole in it would look like "no batch". */
-async function recentBatches(codes: string[], date: string): Promise<LisBatchRow[] | null> {
+export async function recentBatches(codes: string[], date: string, readPage = batchPage): Promise<LisBatchRow[] | null> {
   const rows: LisBatchRow[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const part = await batchPage(codes, date, page);
+    const part = await readPage(codes, date, page);
     if (!part) return null;
     rows.push(...part);
     if (part.length < PER_PAGE) return rows;
@@ -57,14 +59,19 @@ async function recentBatches(codes: string[], date: string): Promise<LisBatchRow
   return rows;
 }
 
-async function batchPage(codes: string[], date: string, page: number): Promise<LisBatchRow[] | null> {
+/** What one page asks Labcenter for. */
+export function batchQuery(codes: string[], date: string, page: number): URLSearchParams {
   const p = new URLSearchParams({
-    batch_code: "", status: "", per_page: String(PER_PAGE), page: String(page), order_direction: "desc",
+    batch_code: "", status: "transferred", per_page: String(PER_PAGE), page: String(page), order_direction: "desc",
     created_at_from: new Date(Date.parse(`${date}T00:00:00+07:00`) - 24 * 3_600_000).toISOString(),
     created_at_to: new Date(`${date}T23:59:59.999+07:00`).toISOString(),
   });
   for (const c of codes) p.append("source_location[]", c);
-  const res = await receptionistFetch(`https://api.labcenter.vn/spc-lis/api/v1/batch?${p}`, {
+  return p;
+}
+
+async function batchPage(codes: string[], date: string, page: number): Promise<LisBatchRow[] | null> {
+  const res = await receptionistFetch(`https://api.labcenter.vn/spc-lis/api/v1/batch?${batchQuery(codes, date, page)}`, {
     headers: { Accept: "application/json", Origin: "https://labcenter.vn", Referer: "https://labcenter.vn/" },
     cache: "no-store", signal: AbortSignal.timeout(8000),
   });

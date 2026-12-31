@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { BATCH_TRIP_PSCS } from "../src/lib/batch-trips";
-import { maybeBookBatchTrips, moreBatchLooks, takeUndrivenTrips, LOOKS_MS, type BatchTripDeps } from "../src/lib/batch-trip-engine";
+import { batchQuery, maybeBookBatchTrips, moreBatchLooks, recentBatches, takeUndrivenTrips, LOOKS_MS, type BatchTripDeps } from "../src/lib/batch-trip-engine";
 import { PSC_ROUTES } from "../src/lib/psc-routes-data";
 import type { Job } from "../src/lib/types";
 
@@ -119,5 +119,20 @@ r = await ping({ start: "21:50", jobs: [], transferredAfterSec: 20 });
 assert.deepEqual([r.looks[1], r.booked], [40, ["D015"]]);
 r = await ping({ start: "05:03", day: 24, jobs: [], transferredAfterSec: -30 });
 assert.deepEqual(r.booked, ["D015"]);
+
+// What Labcenter is asked: transferred batches only, of these PSCs, from yesterday 00:00 VN.
+const q = batchQuery(["015", "048"], "2026-12-23", 2);
+assert.deepEqual([q.get("status"), q.get("page"), q.getAll("source_location[]")], ["transferred", "2", ["015", "048"]]);
+assert.deepEqual([q.get("created_at_from"), q.get("created_at_to")], ["2026-12-21T17:00:00.000Z", "2026-12-23T16:59:59.999Z"]);
+
+// A full page means ask on; a page that fails spoils the whole list, never half of it.
+const pages = (sizes: (number | null)[]) => {
+  const asked: number[] = [];
+  const read = async (_c: string[], _d: string, page: number) => { asked.push(page); const n = sizes[page - 1]; return n == null ? null : Array.from({ length: n }, (_, i) => ({ batch_code: `${page}-${i}` })) as never; };
+  return recentBatches(["015"], "2026-12-23", read).then((rows) => [rows?.length ?? null, asked.length]);
+};
+assert.deepEqual(await pages([19]), [19, 1]);
+assert.deepEqual(await pages([100, 7]), [107, 2]);
+assert.deepEqual(await pages([100, null]), [null, 2]);
 
 console.log("batch-looks: ok");
