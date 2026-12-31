@@ -42,6 +42,9 @@ is "answer decoded" "$(call grab_phone_claim '{}' | sed -n 2,3p | tr '\n' '|')" 
 . ./order.sh; . ./forms.sh
 is "note for a PSC" "$(place_note D001 'Diag Laboratories, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10')" "Đến Diag Laboratories D001, 414, 420 Đ. Cao Thắng, Phường 12, Quận 10"
 is "note for a client" "$(place_note 'PK Kiểu Mẫu' '12 Đường Số 1, Phường 2')" "Đến PK Kiểu Mẫu, 12 Đường Số 1, Phường 2"
+is "note without the name twice" "$(place_note 'Phòng Khám Kiểu Mẫu Phía Nam' 'PHÒNG KHÁM KIỂU MẪU PHÍA NAM, 12c Đường Số 1 (ĐH1), Phường 2')" "Đến Phòng Khám Kiểu Mẫu Phía Nam, 12c Đường Số 1 (ĐH1), Phường 2"
+is "note, only part of a name" "$(place_note 'PK An' 'PK Anh Đào, 12 Đường Số 1')" "Đến PK An, PK Anh Đào, 12 Đường Số 1"
+is "note with only a name" "$(place_note 'PK Mẫu' 'PK Mẫu')" "Đến PK Mẫu"
 n=$(place_note D001 "$(printf 'Duong rat dai, %.0s' $(seq 12))"); is "note fits the box" "$([ ${#n} -le 120 ] && echo yes)" yes
 # Which place is taken, with pretend answers from Grab: the point decides.
 pick() ( log() { :; }; tap() { :; }; sleep() { :; }; read_screen() { :; }; touch_at() { :; }

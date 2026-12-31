@@ -116,14 +116,19 @@ person() { # person 1|2 NAME PHONE NOTE
   for p in 1 2 3; do
     read_screen; case "$(nth secondary_text "$n")" in *"$name"*"${phone#0}") return 0 ;; esac
   done
-  stop "Grab không nhận thông tin $side."
+  # Seen 2026-12-31: a 48-letter clinic name, "Please enter a valid name". The dump does not hold Grab's reason.
+  stop "Grab không nhận thông tin $side. Kiểm tra tên (ngắn, ví dụ Nhân viên y tế) và số điện thoại."
 }
 # What the driver reads at each stop, in the "Note to driver" box (120 characters): the map
 # point can be next door, this is the building.
 place_note() { # place_note NAME ADDRESS
   local name=$1 address=$2 n
   case "$name" in D[0-9][0-9][0-9]) name="Diag Laboratories $name"; address=${address#Diag Laboratories, } ;; esac
-  n=$(printf %s "Đến $name, $address" | tr '\000-\037' ' ' | sed 's/  */ /g; s/^ //; s/ $//'); while [ ${#n} -gt 120 ] && [ "${n%,*}" != "$n" ]; do n=${n%,*}; done
+  # Cartrack addresses often open with the client's name again, which pushed the street out of the box.
+  case "${address:${#name}:1}" in
+    ''|,) [ "$(clean "${address:0:${#name}}" | tr A-Z a-z)" != "$(clean "$name" | tr A-Z a-z)" ] || { address=${address:${#name}+1}; address=${address# }; } ;;
+  esac
+  n=$(printf %s "Đến $name${address:+, $address}" | tr '\000-\037' ' ' | sed 's/  */ /g; s/^ //; s/ $//'); while [ ${#n} -gt 120 ] && [ "${n%,*}" != "$n" ]; do n=${n%,*}; done
   n=${n:0:120}; echo "${n% }"
 }
 # Saving the sender makes Grab open the next form by itself: the recipient, or "Item details" if it
