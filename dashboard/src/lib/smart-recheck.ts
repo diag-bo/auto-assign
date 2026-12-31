@@ -24,6 +24,12 @@
  *    due at lunch is still relieved, unless they pressed start.
  *  - Re-checked only after RECHECK_MIN_AGE_MIN with its driver, counted again after
  *    every move. No cap on the number of moves.
+ *  - A job goes BACK to a driver it was taken from only for RECHECK_RETURN_GAIN_MIN
+ *    (supervisor, 2026-12-31). 33 of the 169 jobs moved on 24-31/12 bounced back: the
+ *    holder starts another stop, looks busy and loses it to a "free" driver, who then
+ *    starts something else. Never returning was tried on those days and is worse: one
+ *    job would have waited 71 minutes longer. A lunch hand-over does not count as
+ *    taken away, and ignores the bar.
  *  - Both drivers are measured the way the first assignment measures them (from
  *    their reference stop), the holder with this job taken off their route —
  *    otherwise they are anchored on its own pickup and can never lose it.
@@ -41,9 +47,8 @@
 import type { Driver, Job } from "./types";
 import type { JobActivity } from "./cartrack";
 import { isStopStarted } from "./job-filters";
-import { haversineKm } from "./distance";
+import { RECENT_FIX_MIN, recentFixKm } from "./smart-rank";
 import { sharedRedis } from "./redis";
-import { parseVnTimestamp } from "./time";
 
 export type RecheckMode = "off" | "log" | "live";
 
@@ -54,11 +59,13 @@ export function recheckMode(): RecheckMode {
 
 export const RECHECK_MIN_AGE_MIN = 10;
 export const RECHECK_MIN_GAIN_MIN = 5;
+export const RECHECK_RETURN_GAIN_MIN = 10;
 export const AT_PICKUP_M = 200;
-export const AT_PICKUP_FIX_MIN = 5;
+export const AT_PICKUP_FIX_MIN = RECENT_FIX_MIN;
 
-/** Who the engine last gave the job to (`d`), and when (`t`, epoch ms). */
-export interface SmartAssignRecord { d: string; t: number }
+/** Who the engine last gave the job to (`d`), when (`t`, epoch ms), and the drivers the
+ *  re-check has taken it from today (`p`, absent until the first move). */
+export interface SmartAssignRecord { d: string; t: number; p?: string[] }
 
 /** Has a pickup, and the driver has not touched any stop. */
 export function isWaitingToStart(job: Job): boolean {
@@ -78,10 +85,8 @@ export function isAtPickup(
   pickup: { lat: number; lon: number },
   nowMs: number,
 ): boolean {
-  if (driver?.latitude == null || driver.longitude == null || !driver.position_ts) return false;
-  const at = parseVnTimestamp(driver.position_ts).getTime();
-  if (!Number.isFinite(at) || nowMs - at > AT_PICKUP_FIX_MIN * 60_000) return false;
-  return haversineKm(driver.latitude, driver.longitude, pickup.lat, pickup.lon) * 1000 <= AT_PICKUP_M;
+  const km = recentFixKm(driver, pickup, nowMs);
+  return km != null && km * 1000 <= AT_PICKUP_M;
 }
 
 /** True when the engine may re-rank this assigned job now, and, asked again of a
@@ -99,6 +104,33 @@ export function moveGain(holderId: string, holderEta: number, winnerId: string, 
   return gain >= RECHECK_MIN_GAIN_MIN ? gain : null;
 }
 
+/**
+ * Who takes the job from `holderId`, or null when it stays. `ranked` is best first.
+ * A driver it was taken from (`past`) needs the bigger gain; when they fall short of it
+ * the next in line is judged instead, so a third driver can still take it.
+ * `draining`: the holder is due at lunch, so the best other driver takes it whatever
+ * the gain and whoever had it before.
+ */
+export function pickMove<T extends { etaMin: number }>(
+  ranked: T[],
+  idOf: (x: T) => string,
+  holderId: string,
+  opts: { past?: string[]; draining?: boolean; canTake: (id: string) => boolean },
+): { winner: T; holder: T; gain: number } | null {
+  const holder = ranked.find((x) => idOf(x) === holderId);
+  if (!holder) return null;
+  for (const winner of ranked) {
+    const id = idOf(winner);
+    if ((opts.draining && id === holderId) || !opts.canTake(id)) continue;
+    if (opts.draining) return { winner, holder, gain: holder.etaMin - winner.etaMin };
+    const gain = moveGain(holderId, holder.etaMin, id, winner.etaMin);
+    if (gain == null) return null;
+    if (gain < RECHECK_RETURN_GAIN_MIN && opts.past?.includes(id)) continue;
+    return { winner, holder, gain };
+  }
+  return null;
+}
+
 const recKey = (env: string, date: string) => `smart:recheck:${env}:${date}`;
 const logKey = (env: string, date: string) => `smart:recheck:log:${env}:${date}`;
 const REC_TTL_S = 2 * 86_400;
@@ -106,13 +138,13 @@ const LOG_TTL_S = 14 * 86_400;
 
 /** Note that the engine (re)assigned `jobId` to `driverId`. Best-effort: a missed
  *  write only means the job is never re-checked, which is today's behaviour. */
-export async function recordSmartAssign(env: string, date: string, jobId: number, driverId: string, nowMs = Date.now()): Promise<void> {
+export async function recordSmartAssign(env: string, date: string, jobId: number, driverId: string, past: string[] = [], nowMs = Date.now()): Promise<void> {
   const redis = sharedRedis();
   if (!redis) return;
   try {
     const key = recKey(env, date);
     // HSET answers how many fields were NEW; the expiry is set with the first only.
-    const added = await redis.hset(key, { [String(jobId)]: JSON.stringify({ d: driverId, t: nowMs }) });
+    const added = await redis.hset(key, { [String(jobId)]: JSON.stringify({ d: driverId, t: nowMs, ...(past.length ? { p: past } : {}) }) });
     if (added > 0) await redis.expire(key, REC_TTL_S);
   } catch { /* best-effort */ }
 }
@@ -131,7 +163,7 @@ export async function readSmartAssigns(env: string, date: string): Promise<Map<n
     for (const [id, raw] of Object.entries(all ?? {})) {
       // The SDK hands back JSON already parsed; a plain string is parsed here.
       const v = (typeof raw === "string" ? JSON.parse(raw) : raw) as Partial<SmartAssignRecord> | null;
-      if (v && typeof v.d === "string" && typeof v.t === "number") out.set(Number(id), { d: v.d, t: v.t });
+      if (v && typeof v.d === "string" && typeof v.t === "number") out.set(Number(id), { d: v.d, t: v.t, ...(Array.isArray(v.p) ? { p: v.p } : {}) });
     }
   } catch { /* unreadable → nothing is re-checked this cycle */ }
   return out;

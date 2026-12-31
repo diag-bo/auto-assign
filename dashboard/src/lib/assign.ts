@@ -44,7 +44,7 @@ import { kqvtCycle, rankWithHolderFirst, type KqvtCycle } from "./kqvt";
 import { sendoutSplitCycle, isSplitOriginal, SENDOUT_LEG_LABEL } from "./sendout-split";
 import { placeLabel } from "./place-label";
 import { stripDriverCode } from "./job-detail";
-import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, hasFreshFix, OLD_GPS_NAME, smartRideMins, owedMinsBeforeAnchor, ROAD_PER_STRAIGHT_KM, type RefStop, type RefLabel } from "./smart-rank";
+import { selectReferenceStop, computeStopStats, rankingComparator, ROUTE_STATE_PRIORITY, idleBand, isUnreachedAnchor, liveGpsRef, lastRealPositionRef, openTasks, withoutFullDrivers, MAX_OPEN_TASKS, hasFreshFix, OLD_GPS_NAME, smartRideMins, recentFixKm, roadKmFromFix, owedMinsBeforeAnchor, ROAD_PER_STRAIGHT_KM, type RefStop, type RefLabel } from "./smart-rank";
 import { loadLeaveEntries, isDriverOnLeave, resolveSubstitute, type LeaveEntry } from "./leave-config";
 import { publishNoDriverRoutes } from "./psc-no-driver";
 import { getDriversOnDuty, resolveFixedDriver, findSmartMapping } from "./fixed-driver";
@@ -53,7 +53,7 @@ import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, 
 import type { WeekHours } from "./location-hours";
 import { MORNING_PASS_FROM_MIN } from "./auto-arm";
 import { noteFingerprint } from "./engine-trial";
-import { recheckMode, isRecheckable, isWaitingToStart, isAtPickup, startedInHistory, lockStarted, moveGain, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
+import { recheckMode, isRecheckable, isWaitingToStart, isAtPickup, startedInHistory, lockStarted, pickMove, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
 
 
 const DUPLICATE_REJECT_REASON =
@@ -2259,7 +2259,7 @@ export function buildSmartPool(
 
 // Each candidate's straight-line distance to the pickup and the reference
 // point(s) its road distance is measured from, nearest first.
-function smartRankInputs(
+export function smartRankInputs(
   candidates: Driver[],
   phase1Coords: Map<string, { lat: number; lon: number }>,
   routeData: Record<string, DriverRouteInfo>,
@@ -2304,13 +2304,14 @@ function smartRankInputs(
 // NOT used — see SMART_RIDE_CURVE for why (2026-12-14). The curve is monotone, so
 // between two drivers owing nothing the nearer by road always wins, as in km mode;
 // whole minutes, so a near-tie falls through to route state (idle beats busy).
-function scoreSmartCandidates(
+export function scoreSmartCandidates(
   prepped: ReturnType<typeof smartRankInputs>,
   flatRoads: ({ distance_km: number; eta_mins: number | null } | null)[],
   pickupPt: { lat: number; lon: number },
 ) {
   let ptCursor = 0;
   const nowMin = vnMinutesSinceMidnight();
+  const nowMs = Date.now();
   const withGoong = prepped.map(({ d, hkm, info, ref, refPts, fixToRefKm }) => {
     const workload = info?.workload ?? 0;
     const tiebreakTs = ref?.tiebreakTs ?? null;
@@ -2334,7 +2335,12 @@ function scoreSmartCandidates(
     // straight line as road km. bestIdx = the nearer point.
     const kmPerPoint = refPts.map((_, i) => roads[i] ?? straights[i] * ROAD_PER_STRAIGHT_KM);
     const bestIdx = kmPerPoint.reduce((bi, k, i) => (k < kmPerPoint[bi] ? i : bi), 0);
-    const rideMin = smartRideMins(kmPerPoint[bestIdx]);
+    // Between stops and already nearer the pickup than the stop they are measured from:
+    // count the ride from the live fix (roadKmFromFix, no lookup).
+    const best = refPts[bestIdx];
+    const fixKm = roadKmFromFix(ref.label, kmPerPoint[bestIdx],
+      haversineKm(best.lat, best.lon, pickupPt.lat, pickupPt.lon), recentFixKm(d, pickupPt, nowMs));
+    const rideMin = smartRideMins(fixKm ?? kmPerPoint[bestIdx]);
     // Only the primary anchor can be a stop still being ridden to; the alt point
     // ("via prev") is a stop already completed.
     const owed = bestIdx === 0 ? owedMinsBeforeAnchor(ref.label, fixToRefKm, straights[0]) : 0;
@@ -2344,7 +2350,8 @@ function scoreSmartCandidates(
     const kmTag    = roads[bestIdx] != null ? `${roads[bestIdx]}km road` : `${straights[bestIdx]}km straight`;
     const owedTag  = owed > 0
       ? ` + ${Math.round(owed)}min ${ref.label === "Arrived" ? "xong điểm hiện tại" : "tới & xong điểm đang đi"}` : "";
-    const distLabel = `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${kmTag} ≈ ${Math.round(rideMin)}min${owedTag} = ${sortDist}min (load ${workload})`;
+    const fixTag   = fixKm != null ? `, GPS gần hơn: ~${Math.round(fixKm * 10) / 10}km` : "";
+    const distLabel = `${labelTag}${hkm}km GPS, ${minTag}${refName}→ ${kmTag}${fixTag} ≈ ${Math.round(rideMin)}min${owedTag} = ${sortDist}min (load ${workload})`;
     return { d, sortDist, etaMin: sortDist, priority, label: ref.label, gpsKm: hkm, idleBand: idleBand(tiebreakTs, nowMin), workload, tiebreakTs, jobsDone, name, distLabel };
   });
   withGoong.sort(rankingComparator);
@@ -2414,13 +2421,14 @@ async function recheckSmartJobs(
     // it goes to the best OTHER driver, however small the gain (lib/lunch-break.ts).
     const draining = lunch.draining.has(p.holderId);
     // As in the assign loop, an on-leave driver nobody covers for cannot take it.
-    const winner = ranked.find((x) => (!draining || x.d.delivery_driver_id !== p.holderId) && (
-      p.pool.subForByDriverId.has(x.d.delivery_driver_id) || !isDriverOnLeave(x.d.delivery_driver_id, leaveEntries).onLeave));
-    const holder = ranked.find((x) => x.d.delivery_driver_id === p.holderId);
-    if (!winner || !holder) continue;
-    const gain = draining ? holder.etaMin - winner.etaMin
-      : moveGain(p.holderId, holder.etaMin, winner.d.delivery_driver_id, winner.etaMin);
-    if (gain == null) continue;
+    // A driver the job was taken from earlier needs a bigger gain to get it back.
+    const past = records.get(jobId)?.p ?? [];
+    const move = pickMove(ranked, (x) => x.d.delivery_driver_id, p.holderId, {
+      past, draining,
+      canTake: (id) => p.pool.subForByDriverId.has(id) || !isDriverOnLeave(id, leaveEntries).onLeave,
+    });
+    if (!move) continue;
+    const { winner, holder, gain } = move;
 
     const route = `${p.job.stops.find((s) => s.stop_type_id === 1)?.customer_name ?? p.customerId} → ${
       p.job.stops.find((s) => s.stop_type_id === 2)?.customer_name ?? "—"}`;
@@ -2433,7 +2441,7 @@ async function recheckSmartJobs(
       log(`Job ${jobId} - RECHECK (chỉ ghi log, chưa chuyển): ${detail} | ${route}`, "INFO");
       await logRecheck(env, today, `${vnTimestamp()} job ${jobId} would move: ${detail} | ${route}`);
       // Looked at again in 10 minutes, as it would be after a real move.
-      await recordSmartAssign(env, today, jobId, p.holderId);
+      await recordSmartAssign(env, today, jobId, p.holderId, past);
       continue;
     }
     const winnerId = winner.d.delivery_driver_id;
@@ -2443,7 +2451,7 @@ async function recheckSmartJobs(
     // At the door without having pressed start: they keep it. Not for a lunch hand-over.
     if (!draining && isAtPickup(prep.allGpsDrivers.find((d) => d.delivery_driver_id === p.holderId), p.pickupPt, Date.now())) {
       log(`Job ${jobId} - RECHECK không chuyển: ${driverDisplayName(holder.name)} đang ở điểm lấy (GPS) | ${route}`, "INFO");
-      await recordSmartAssign(env, today, jobId, p.holderId); // looked at again in 10 minutes
+      await recordSmartAssign(env, today, jobId, p.holderId, past); // looked at again in 10 minutes
       continue;
     }
     // Asked only for a job about to move. The fresh read catches a start or a person's
@@ -2469,17 +2477,17 @@ async function recheckSmartJobs(
     if (r.status === 200) {
       log(`Job ${jobId} - RECHECK chuyển: ${detail} | ${route}`, "OK");
       await logRecheck(env, today, `${vnTimestamp()} job ${jobId} moved: ${detail} | ${route}`);
-      await recordSmartAssign(env, today, jobId, winnerId);
+      await recordSmartAssign(env, today, jobId, winnerId, draining ? past : [...new Set([...past, p.holderId])]);
       prep.openTaskCount.set(winnerId, (prep.openTaskCount.get(winnerId) ?? 0) + 1);
       prep.openTaskCount.set(p.holderId, Math.max(0, (prep.openTaskCount.get(p.holderId) ?? 0) - 1));
       await kqvt.afterAssign(p.job, winnerId);
     } else if (isDriverUnavailable(r.body) || isDriverDeactivated(r.body)) {
       // On a break or switched off: the job simply stays where it is. Nothing to
       // report — it is looked at again in 10 minutes.
-      await recordSmartAssign(env, today, jobId, p.holderId);
+      await recordSmartAssign(env, today, jobId, p.holderId, past);
     } else {
       log(`Job ${jobId} - RECHECK failed: ${friendlyError(r.body)} | ${route}`, "WARN");
-      await recordSmartAssign(env, today, jobId, p.holderId); // not retried every cycle
+      await recordSmartAssign(env, today, jobId, p.holderId, past); // not retried every cycle
     }
   }
 }

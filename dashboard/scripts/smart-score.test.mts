@@ -10,8 +10,10 @@
  *
  *   npx tsx scripts/smart-score.test.mts
  */
-import { smartRideMins, owedMinsBeforeAnchor, hasFreshFix, SMART_RIDE_CURVE } from "../src/lib/smart-rank";
+import { smartRideMins, owedMinsBeforeAnchor, hasFreshFix, roadKmFromFix, SMART_RIDE_CURVE, type RefLabel } from "../src/lib/smart-rank";
 import { haversineKm } from "../src/lib/distance";
+import { smartRankInputs, scoreSmartCandidates } from "../src/lib/assign";
+import type { Driver } from "../src/lib/types";
 
 let failures = 0;
 function ok(label: string, cond: boolean) {
@@ -62,6 +64,33 @@ ok("a fix from 31 minutes ago is not live", !hasFreshFix(fix("2026-12-14 08:30:0
 ok("RPC row with no stamp is not live", !hasFreshFix(fix(null), now));
 ok("REST row (no age at all) is trusted as before", hasFreshFix(fix(undefined), now));
 ok("no position is not a fix", !hasFreshFix({ latitude: null, longitude: 1, position_ts: "2026-12-14 09:00:00+07" }, now));
+
+console.log("live fix nearer than the last stop");
+ok("halfway there → half the road km", roadKmFromFix("Available", 8, 6, 3) === 4);
+ok("has not moved → same as before", roadKmFromFix("Available", 8, 6, 6) === null);
+ok("riding away → same as before", roadKmFromFix("Next Stop", 8, 6, 9) === null);
+ok("no recent fix → same as before", roadKmFromFix("Available", 8, 6, null) === null);
+for (const l of ["En Route", "Arrived", "First Stop", "Start Location", null] as const) {
+  ok(`${l ?? "no route"} → never`, roadKmFromFix(l, 8, 6, 1) === null);
+}
+// Through the engine's own scoring: last stop 0.09° north of the pickup (10 km), 12 km by road.
+const pickup = { lat: 10.7, lon: 106.7 };
+const ago = (min: number) => new Date(Date.now() + 7 * 3_600_000 - min * 60_000).toISOString().replace("T", " ").replace("Z", "+07");
+const score = (label: RefLabel, lat: number, ts: string | null | undefined) => {
+  const d = { delivery_driver_id: "K", first_name: "F - C - DC1 K", last_name: "", latitude: lat, longitude: 106.7, position_ts: ts } as unknown as Driver;
+  const ref = { lat: 10.79, lon: 106.7, label, customerName: "last stop", tiebreakTs: null };
+  const info = { ref, label, workload: 1, lastCompletedTs: null, jobsDone: 1 };
+  const prepped = smartRankInputs([d], new Map([["K", { lat, lon: 106.7 }]]), { K: info }, pickup);
+  return scoreSmartCandidates(prepped, [{ distance_km: 12, eta_mins: null }], pickup)[0];
+};
+const before = Math.round(smartRideMins(12));
+const near = score("Available", 10.718, ago(1));
+ok(`fix 1 min old, 2 km away → ${near.etaMin} min instead of ${before}`, near.etaMin === Math.round(smartRideMins(2.4)));
+ok("the log line says so", near.distLabel.includes("GPS gần hơn: ~2.4km"));
+ok("same fix 6 min old → from the last stop", score("Available", 10.718, ago(6)).etaMin === before);
+ok("fix with no age → from the last stop", score("Available", 10.718, undefined).etaMin === before);
+ok("still at the last stop → unchanged", score("Available", 10.79, ago(1)).etaMin === before);
+ok("en route elsewhere, passing by → not shortened", score("En Route", 10.718, ago(1)).etaMin > before);
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

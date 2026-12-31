@@ -11,7 +11,7 @@
  *
  *   npx tsx scripts/smart-recheck.test.mts
  */
-import { isRecheckable, isAtPickup, startedInHistory, moveGain, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN } from "../src/lib/smart-recheck";
+import { isRecheckable, isAtPickup, startedInHistory, moveGain, pickMove, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN, RECHECK_RETURN_GAIN_MIN } from "../src/lib/smart-recheck";
 import { selectReferenceStop, openTasks, withoutFullDrivers, MAX_OPEN_TASKS } from "../src/lib/smart-rank";
 import type { Job, TimelineStop } from "../src/lib/types";
 
@@ -83,6 +83,23 @@ ok(`${RECHECK_MIN_GAIN_MIN} min sooner → moves, gain ${RECHECK_MIN_GAIN_MIN}`,
 ok("4 min sooner → stays", moveGain("A", 11, "B", 7) === null);
 ok("winner IS the holder → stays", moveGain("A", 30, "A", 0) === null);
 ok("winner slower → stays", moveGain("A", 5, "B", 20) === null);
+
+console.log("Going back to a driver it was taken from");
+const eta = (...xs: [string, number][]) => xs.map(([id, etaMin]) => ({ id, etaMin }));
+const goes = (r: { id: string; etaMin: number }[], o: { past?: string[]; draining?: boolean; leave?: string[] } = {}) =>
+  pickMove(r, (x) => x.id, "A", { past: o.past, draining: o.draining, canTake: (id) => !o.leave?.includes(id) })?.winner.id ?? null;
+ok(`the bar for a return is ${RECHECK_RETURN_GAIN_MIN} min`, RECHECK_RETURN_GAIN_MIN === 10);
+ok("never had it, 5 min sooner → moves", goes(eta(["B", 15], ["A", 20])) === "B");
+ok("had it before, 9 min sooner → stays", goes(eta(["B", 11], ["A", 20]), { past: ["B"] }) === null);
+ok("had it before, 10 min sooner → goes back", goes(eta(["B", 10], ["A", 20]), { past: ["B"] }) === "B");
+ok("had it before and short of the bar, a third driver 6 min sooner → the third", goes(eta(["B", 12], ["C", 14], ["A", 20]), { past: ["B"] }) === "C");
+ok("the third is only 4 min sooner → stays", goes(eta(["B", 12], ["C", 16], ["A", 20]), { past: ["B"] }) === null);
+ok("holder due at lunch → goes back even 1 min sooner", goes(eta(["B", 19], ["A", 20]), { past: ["B"], draining: true }) === "B");
+ok("holder due at lunch and fastest → the best other driver", goes(eta(["A", 5], ["B", 19]), { draining: true }) === "B");
+ok("on leave → skipped, next in line taken", goes(eta(["B", 5], ["C", 14], ["A", 20]), { leave: ["B"] }) === "C");
+ok("holder is fastest → stays", goes(eta(["A", 5], ["B", 19])) === null);
+ok("KQ/VT holder ranked first though slower → stays", goes(eta(["A", 30], ["B", 5])) === null);
+ok("holder not in the ranking → stays", goes(eta(["B", 5])) === null);
 
 console.log("Holder measured without the job");
 const stop = (jobId: number, status: number, lat: number, completed: string | null = null): TimelineStop =>

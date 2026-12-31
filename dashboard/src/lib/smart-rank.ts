@@ -6,6 +6,7 @@
 import type { TimelineStop } from "./types";
 import { isFarWindowPickup } from "./job-filters";
 import { GPS_MAX_AGE_MS } from "./far-assign";
+import { haversineKm } from "./distance";
 import { parseVnTimestamp } from "./time";
 
 export type RefLabel =
@@ -445,6 +446,44 @@ export function hasFreshFix(
   if (!d.position_ts) return false;
   const at = parseVnTimestamp(d.position_ts).getTime();
   return Number.isFinite(at) && nowMs - at <= GPS_MAX_AGE_MS;
+}
+
+/** A fix this recent says where a driver is standing or riding NOW. */
+export const RECENT_FIX_MIN = 5;
+
+/** Straight km from the driver's live fix to a point, or null when the fix is older than
+ *  RECENT_FIX_MIN or carries no age (the REST list): that proves nothing. */
+export function recentFixKm(
+  d: { latitude: number | null; longitude: number | null; position_ts?: string | null } | undefined,
+  to: { lat: number; lon: number },
+  nowMs: number,
+): number | null {
+  if (d?.latitude == null || d.longitude == null || !d.position_ts) return null;
+  const at = parseVnTimestamp(d.position_ts).getTime();
+  if (!Number.isFinite(at) || nowMs - at > RECENT_FIX_MIN * 60_000) return null;
+  return haversineKm(d.latitude, d.longitude, to.lat, to.lon);
+}
+
+/**
+ * Road km left for a driver between stops whose live fix is already nearer the pickup
+ * than the stop they are measured from; null = keep that stop. Many drivers seem to
+ * press Start late (61% of 1,764 pickup legs over 1.5 km on 24-31/12 took under 40% of
+ * the usual ride after it). Until they do they are scored as still standing at their
+ * last stop, and lose a job they are riding to. It only ever SHORTENS the ride: a fix further away changes nothing.
+ *
+ * The anchor's road km is scaled by the straight lines, so no distance is looked up
+ * (they are billed per request) and a driver who has not moved scores what they did.
+ * "En Route" and "Arrived" drivers owe a stop first and keep owedMinsBeforeAnchor.
+ */
+export function roadKmFromFix(
+  label: RefLabel | null,
+  anchorRoadKm: number,
+  anchorStraightKm: number,
+  fixStraightKm: number | null,
+): number | null {
+  if (label !== "Available" && label !== "Next Stop") return null;
+  if (fixStraightKm == null || fixStraightKm >= anchorStraightKm) return null;
+  return anchorRoadKm * (fixStraightKm / anchorStraightKm);
 }
 
 /** Name shown in the log where the only anchor left is a fix older than 30 min. */

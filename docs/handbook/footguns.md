@@ -280,6 +280,11 @@ These are the things most likely to burn a future agent working on this codebase
     drivers at D001. `SMART_RANK_BY_DURATION` is no longer read. A GPS fix counts as live
     only if under 30 min old (`hasFreshFix`, `position_ts` from the RPC list); an older
     one is the last-resort anchor after the last stop and start_location.
+    A driver BETWEEN stops ("Available", "Next Stop") whose fix is under 5 min old and
+    nearer the pickup than their anchor is scored from the fix (`roadKmFromFix`,
+    2026-12-31): many seem to press Start late, and until then they look parked at their last
+    stop. It only shortens the ride and looks no distance up. The `/smart-assign` preview
+    reads the REST list, which has no fix age, so it does not apply this.
     `scripts/smart-score.test.mts`.
 
 **Exact pickup time ("Hẹn giờ", 2026-12-22).** An exact time in Cartrack is a window whose
