@@ -16,6 +16,7 @@ Selected behavior notes follow. For the full route list, look under `dashboard/s
 | `POST /api/config/bulk-update` / `bulk-delete` | Config tab's bulk "Đổi tài xế" / "Đổi ca" / "Xoá" on ticked rules. One write for the whole selection (`bulkMasterConfig`); a rule whose revision moved is skipped and listed, not written. Weekday only |
 | `GET /api/drivers` | Proxy to Cartrack drivers list |
 | `POST /api/psc-assign` | PSC sample-transport job creation (creates unassigned job; auto-assign picks it up) |
+| `GET\|POST\|DELETE /api/ao` | /ao "Lấy kết quả giấy": trips fetching paper results or samples back from an outside lab. Each vendor has ONE fixed drop-off, set in the route: D001, except Trung tâm Pháp Y and BV Truyền Máu Huyết Học (Bình Chánh, SENDOUT15) → D010. The list is held twice, in the route and in `ao/page.tsx`: add a vendor to both. Trips are created unassigned, so a new vendor also needs a config rule for its pickup |
 | `GET /api/psc-routes` | PSC routes (pickup→dropoff pairs with GPS coords) from the hard-coded `psc-routes-data.ts` |
 | `GET /api/psc-tinh` | Provincial PSC route lookup; `?psc=D021` for 3PL options, `?psc=D021&mode=orders` for today's orders; `DELETE` cancels a job |
 | `POST /api/smart-assign` | Smart-assign dry-run — returns ranked driver suggestions without assigning |

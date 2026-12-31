@@ -59,6 +59,12 @@ const VENDORS: Vendor[] = [
     uuid: "5c8efb94-38ad-11ed-b146-506b8dbc8dfb",
     dropoff_uuid: D001_UUID,
   },
+  {
+    // SENDOUT15, the Bình Chánh campus. Its twin SENDOUT20 is inactive; SENDOUT14 is the Quận 5 campus.
+    name: "Bệnh Viện Truyền Máu Huyết Học",
+    uuid: "b01bef9c-f968-11ee-a2e8-506b8d9879b5",
+    dropoff_uuid: D010_UUID,
+  },
 ];
 
 const VENDOR_BY_UUID = new Map(VENDORS.map((v) => [v.uuid, v]));
