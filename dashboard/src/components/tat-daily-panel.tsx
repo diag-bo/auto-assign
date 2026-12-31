@@ -38,11 +38,14 @@ type Count = { total: number; pass: number; fail: number };
  *  table counts as completed trips (null when Cartrack could not be read). */
 type DriverTat = Count & { driver_id: string; driver_name: string; jobs: number[]; trips: number | null };
 type Person = { driver_id: string; name: string; code: string; type: "FT" | "PT"; s: string; p?: string; a?: string; t?: string[] };
+/** "Không chấm" legs only: the result they would have had under the ordinary rule.
+ *  For reference; no count includes it. Null when the time or the km is missing. */
+type RefVerdict = { target_mins: number; benchmark_mins: number; pass: boolean } | null;
 type Leg = {
   seq: number; from_job_id: number | null; to_job_id: number | null; from_name: string | null; to_name: string | null; departed_ts: string | null; arrived_ts: string | null;
   available_at: string | null; tat_mins: number | null; idle_mins: number; distance_km: number | null;
   target_mins: number | null; eta_mins: number | null; benchmark_mins: number | null;
-  on_time: boolean | null; long_gap: boolean; unscored: boolean;
+  on_time: boolean | null; long_gap: boolean; unscored: boolean; ref?: RefVerdict;
 };
 
 /** Bảng ca's statuses, in the report's order. */
@@ -51,7 +54,7 @@ const GROUPS: [string, string][] = [
   ["PSC", "PSC"], ["C&H", "C&H"], ["AHC", "AHC"], ["KQ/VT", "Giao kết quả + Vật tư + Trả mẫu"], ["Khác", "Khác"],
 ];
 
-type LegVerdict = { seq: number; on_time: boolean | null; unscored: boolean; tat_mins: number | null; benchmark_mins: number | null };
+type LegVerdict = { seq: number; on_time: boolean | null; unscored: boolean; tat_mins: number | null; benchmark_mins: number | null; ref?: RefVerdict };
 type Traffic = TrafficReport & { leg: LegVerdict | null };
 
 interface DayReport {
@@ -137,8 +140,22 @@ function OpenCell({ open, onClick, children }: { open: boolean; onClick: () => v
   );
 }
 
+/** "Không chấm" with the result the leg would have had. Lighter than a real verdict,
+ *  because it is not in the driver's Đạt/Trễ. */
+function UnscoredVerdict({ tat, r }: { tat: number | null; r: RefVerdict | undefined }) {
+  const why = "Chặng từ D001 ra chi nhánh: tính km, không chấm giờ.";
+  if (!r) return <span className="text-slate-400" title={`${why} Thiếu giờ hoặc km nên không có kết quả tham khảo.`}>Không chấm</span>;
+  return (
+    <span className="text-slate-400" title={`${why} Đạt/Trễ ở đây chỉ để tham khảo, không tính vào tỷ lệ của tài xế.`}>
+      Không chấm · {r.pass
+        ? <span className="text-green-700">Đạt</span>
+        : <span className="text-red-600">Trễ{tat != null ? ` ${tat - r.benchmark_mins}'` : ""}</span>}
+    </span>
+  );
+}
+
 function Verdict({ l }: { l: Leg }) {
-  if (l.unscored) return <span className="text-slate-400" title="Chặng từ D001 ra chi nhánh: tính km, không chấm giờ">Không chấm</span>;
+  if (l.unscored) return <UnscoredVerdict tat={l.tat_mins} r={l.ref} />;
   if (l.on_time == null) return <span className="text-slate-400" title="Thiếu giờ hoặc chưa tính được km">—</span>;
   if (l.on_time) return <span className="font-semibold text-green-700">Đạt</span>;
   const over = l.tat_mins != null && l.benchmark_mins != null ? l.tat_mins - l.benchmark_mins : null;
@@ -146,7 +163,7 @@ function Verdict({ l }: { l: Leg }) {
 }
 
 function verdictText(l: Leg): string {
-  if (l.unscored) return "Không chấm";
+  if (l.unscored) return l.ref ? `Không chấm (${l.ref.pass ? "Đạt" : "Trễ"})` : "Không chấm";
   if (l.on_time == null) return "";
   if (l.on_time) return "Đạt";
   return l.long_gap ? "Trễ (lâu)" : "Trễ";
@@ -159,7 +176,7 @@ function legRow(date: string, driverName: string, l: Leg): unknown[] {
   const { code, name } = splitDriverName(driverName);
   return [dmy(date), code ?? "", name, groupOf(driverName) ?? "", l.seq, l.from_name, l.to_name, l.from_job_id, l.to_job_id,
     l.departed_ts ? hm(l.departed_ts) : "", l.arrived_ts ? hm(l.arrived_ts) : "", l.distance_km, l.tat_mins, l.idle_mins || "",
-    l.benchmark_mins, l.target_mins, l.eta_mins, verdictText(l)];
+    l.benchmark_mins ?? l.ref?.benchmark_mins, l.target_mins ?? l.ref?.target_mins, l.eta_mins, verdictText(l)];
 }
 
 /** A Job_id on a leg: tap it to show only that job's legs, tap again to show all. */
@@ -228,7 +245,10 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
-        {shown.map((l) => (
+        {shown.map((l) => {
+          const target = l.target_mins ?? l.ref?.target_mins;
+          const bench = l.benchmark_mins ?? l.ref?.benchmark_mins;
+          return (
           <tr key={l.seq} className={l.on_time === false ? "bg-red-50/60" : undefined}>
             <td className="px-2 py-1.5 text-slate-700">
               <span className="text-slate-400 mr-1">{l.seq}</span>
@@ -252,8 +272,8 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
               )}
             </td>
             <td className="px-2 py-1.5 text-right text-slate-600 whitespace-nowrap"
-                title={`Quy tắc km: ${l.target_mins ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 4'`}>
-              {l.benchmark_mins == null ? "—" : `${l.benchmark_mins}'`}
+                title={`Quy tắc km: ${target ?? "—"}' · Bản đồ: ${l.eta_mins ?? "—"}' · cộng 4'`}>
+              {bench == null ? "—" : `${bench}'`}
             </td>
             <td className="px-2 py-1.5 text-right whitespace-nowrap">
               {jams.has(l.seq) && (
@@ -264,7 +284,8 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
               <Verdict l={l} />
             </td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
     </>
@@ -274,7 +295,7 @@ function DriverLegs({ driverId, driverName, date, job, onPickJob, reports }: {
 /** The TAT verdict of the leg a traffic report fell on. */
 function TrafficVerdict({ leg }: { leg: LegVerdict | null }) {
   if (!leg) return <span className="text-slate-400" title="Chưa có chặng TAT khớp giờ báo (hôm nay chưa chốt, hoặc chặng không được lưu)">Chưa có TAT</span>;
-  if (leg.unscored) return <span className="text-slate-400">Không chấm</span>;
+  if (leg.unscored) return <UnscoredVerdict tat={leg.tat_mins} r={leg.ref} />;
   if (leg.on_time == null) return <span className="text-slate-400">—</span>;
   if (leg.on_time) return <span className="font-semibold text-green-700">Đạt</span>;
   const over = leg.tat_mins != null && leg.benchmark_mins != null ? leg.tat_mins - leg.benchmark_mins : null;

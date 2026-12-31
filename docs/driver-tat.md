@@ -85,7 +85,7 @@ target_mins    = max(1, ceil(distance_km)) × 4
 benchmark_mins = max(target_mins, eta_mins or 0) + 4
 ```
 
-At 7 km, the base target is 28 minutes. With a 30-minute road ETA the graded benchmark is 34 minutes. With no ETA it is 32. The four-minute `LEG_BUFFER_MINS` applies to the benchmark only. A missing distance leaves the leg ungraded. The central lab to branch outbound defined by `isUnmeasuredOutbound` is excluded from grading. The reverse sample-carrying direction remains eligible.
+At 7 km, the base target is 28 minutes. With a 30-minute road ETA the graded benchmark is 34 minutes. With no ETA it is 32. The four-minute `LEG_BUFFER_MINS` applies to the benchmark only. A missing distance leaves the leg ungraded. The central lab to branch outbound defined by `isUnmeasuredOutbound` is excluded from grading. For admins only, Hiệu suất → Theo ngày shows the result that leg would have had (`unscoredVerdict`, "Không chấm · Đạt" or "Không chấm · Trễ 5'"); it is worked out on read, never stored, and no count or driver page includes it. The reverse sample-carrying direction remains eligible.
 
 ### Long gaps
 

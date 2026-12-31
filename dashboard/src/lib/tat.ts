@@ -277,6 +277,24 @@ export function benchmarkMinsFor(targetMins: number | null, etaMins: number | nu
   return Math.max(targetMins, etaMins ?? 0) + LEG_BUFFER_MINS;
 }
 
+/**
+ * What an unscored leg WOULD have got under the ordinary rule, for admins only.
+ *
+ * Worked out on read from the time, km and map estimate the row already stores.
+ * It is never written to on_time / benchmark_mins: those staying null is what keeps
+ * the leg out of every count, the driver's own page and the idle report.
+ * Null when the leg is scored (it has a real verdict) or has no time or no km.
+ */
+export function unscoredVerdict(
+  leg: Pick<TatLeg, "unscored" | "tat_mins" | "distance_km" | "eta_mins">,
+): { target_mins: number; benchmark_mins: number; pass: boolean } | null {
+  if (!leg.unscored || leg.tat_mins == null) return null;
+  const target = targetMinsFor(leg.distance_km);
+  const bench = benchmarkMinsFor(target, leg.eta_mins);
+  if (target == null || bench == null) return null;
+  return { target_mins: target, benchmark_mins: bench, pass: leg.tat_mins <= bench };
+}
+
 const driverIdOf = (route: TimelineRoute): string | null => {
   // routeId is "driver_<uuid>"; the stops carry the same id, and either is fine.
   // Reading it off the route survives a route whose stops were all filtered out.

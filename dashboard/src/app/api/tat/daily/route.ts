@@ -7,6 +7,10 @@
  * behind a row of the per-driver table, fetched on click. &driver=all returns
  * every driver's legs, for the per-leg CSV: one read, on the export click only.
  *
+ * A "Không chấm" leg (lab → branch) also carries `ref`: the result it would have had
+ * under the ordinary rule, worked out here and shown to admins for reference. Its
+ * on_time stays null, so no count moves.
+ *
  * Same no-auth posture as /api/tat/team (the dashboard has none).
  *
  * Attendance is Bảng ca's verdict for the day, from the same code Bảng ca runs.
@@ -27,10 +31,14 @@ import { tatByGroup, tatByDriver, jobsByDriver, tripGroupOf, TRIP_GROUPS, type T
 import { shiftGridRows } from "@/lib/shift-grid-data";
 import { matchLeg, type TrafficReport } from "@/lib/traffic-report";
 import { proxyKind } from "@/lib/proxy-drivers";
+import { unscoredVerdict, type TatLeg } from "@/lib/tat";
 
 /** Proxy accounts (Grab 3PL, queue, reject, supply) are not people: left out of Hiệu suất. */
 const isPerson = (l: { driver_id?: unknown; driver_name?: unknown }) =>
   proxyKind(typeof l.driver_name === "string" ? l.driver_name : null, typeof l.driver_id === "string" ? l.driver_id : null) == null;
+
+type Gradable = Pick<TatLeg, "unscored" | "tat_mins" | "distance_km" | "eta_mins"> & { driver_id?: string; driver_name?: string | null };
+const withRef = <T extends Gradable>(l: T) => ({ ...l, ref: unscoredVerdict(l) });
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -56,9 +64,9 @@ export async function GET(req: NextRequest) {
   const driver = sp.get("driver");
   if (driver === "all") {
     try {
-      const legs = await sbSelectAll<Record<string, unknown>>(
+      const legs = await sbSelectAll<Gradable>(
         "tat_legs", `select=driver_id,driver_name,${LEG_COLS}&trip_date=eq.${date}`, "driver_id.asc,seq.asc");
-      return NextResponse.json({ ok: true, date, legs: legs.filter(isPerson) });
+      return NextResponse.json({ ok: true, date, legs: legs.filter(isPerson).map(withRef) });
     } catch (e) {
       console.error("[tat/daily] all legs:", e instanceof Error ? e.message : e);
       return NextResponse.json({ ok: false, error: "Không tải được các chặng." }, { status: 502 });
@@ -67,9 +75,9 @@ export async function GET(req: NextRequest) {
   if (driver != null) {
     if (!UUID.test(driver)) return NextResponse.json({ ok: false, error: "driver không hợp lệ" }, { status: 400 });
     try {
-      const legs = await sbSelectAll<Record<string, unknown>>(
+      const legs = await sbSelectAll<Gradable>(
         "tat_legs", `select=${LEG_COLS}&driver_id=eq.${driver}&trip_date=eq.${date}`, "seq.asc");
-      return NextResponse.json({ ok: true, date, driver, legs });
+      return NextResponse.json({ ok: true, date, driver, legs: legs.map(withRef) });
     } catch (e) {
       console.error("[tat/daily] legs:", e instanceof Error ? e.message : e);
       return NextResponse.json({ ok: false, error: "Không tải được các chặng." }, { status: 502 });
@@ -80,10 +88,11 @@ export async function GET(req: NextRequest) {
     type DayLeg = {
       driver_id: string; driver_name: string | null; on_time: boolean | null; from_job_id: number | null; to_job_id: number | null;
       seq: number; departed_ts: string | null; arrived_ts: string | null; tat_mins: number | null; benchmark_mins: number | null; unscored: boolean;
+      distance_km: number | null; eta_mins: number | null;
     };
     const [allLegs, grid, jobs, reports] = await Promise.all([
       sbSelectAll<DayLeg>(
-        "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id,seq,departed_ts,arrived_ts,tat_mins,benchmark_mins,unscored&trip_date=eq.${date}`, "id.asc"),
+        "tat_legs", `select=driver_id,driver_name,on_time,from_job_id,to_job_id,seq,departed_ts,arrived_ts,tat_mins,benchmark_mins,unscored,distance_km,eta_mins&trip_date=eq.${date}`, "id.asc"),
       shiftGridRows(date, date, vnDate()),
       // A Cartrack failure costs the trips table, not the whole report.
       getJobsByDate(date).catch((e) => {
@@ -106,7 +115,7 @@ export async function GET(req: NextRequest) {
     const trafficUnsent = reports.length - sent.length;
     const traffic = sent.map((r) => {
       const l = matchLeg(r, legsOf.get(r.driver_id) ?? []);
-      return { ...r, leg: l ? { seq: l.seq, on_time: l.on_time, unscored: l.unscored, tat_mins: l.tat_mins, benchmark_mins: l.benchmark_mins } : null };
+      return { ...r, leg: l ? { seq: l.seq, on_time: l.on_time, unscored: l.unscored, tat_mins: l.tat_mins, benchmark_mins: l.benchmark_mins, ref: unscoredVerdict(l) } : null };
     });
 
     let trips: Record<TripGroup, number> | null = null;

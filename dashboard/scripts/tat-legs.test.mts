@@ -17,7 +17,7 @@
  */
 import type { TimelineRoute, TimelineStop } from "../src/lib/types";
 
-const { legsForRoute, benchmarkMinsFor, targetMinsFor, summarizeLegs } = await import("../src/lib/tat");
+const { legsForRoute, benchmarkMinsFor, targetMinsFor, summarizeLegs, unscoredVerdict } = await import("../src/lib/tat");
 
 const DATE = "2026-08-19";
 let failures = 0;
@@ -321,6 +321,17 @@ check("the 1.8 km case loosens from 8 to 14", benchmarkMinsFor(targetMinsFor(1.8
   check("an unscored leg is not counted as a chặng", s.trips_total === 1, String(s.trips_total));
   check("nor graded", s.trips_graded === 1, String(s.trips_graded));
   check("but its kilometres still count", s.total_km === 20, String(s.total_km));
+}
+
+// Admins still see what the unscored leg would have got: 6.2 km → 28', map 30' → 34'.
+{
+  const leg = { unscored: true, tat_mins: 34 as number | null, distance_km: 6.2 as number | null, eta_mins: 30 as number | null };
+  const v = unscoredVerdict(leg);
+  check("unscored leg on the target would pass", v?.pass === true && v.benchmark_mins === 34 && v.target_mins === 28, JSON.stringify(v));
+  check("one minute over would fail", unscoredVerdict({ ...leg, tat_mins: 35 })?.pass === false);
+  check("no km → no reference result", unscoredVerdict({ ...leg, distance_km: null }) === null);
+  check("no time → no reference result", unscoredVerdict({ ...leg, tat_mins: null }) === null);
+  check("a scored leg gets none, it has its own verdict", unscoredVerdict({ ...leg, unscored: false }) === null);
 }
 
 // A clinic sits between the lab and the branch: nothing is dropped, because the
