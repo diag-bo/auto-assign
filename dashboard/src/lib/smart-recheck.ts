@@ -37,7 +37,9 @@
  *
  * It moves jobs on its own and asks nobody: each move is a line in the run log
  * and the 14-day list, never a row for a supervisor to act on (supervisor,
- * 2026-11-10). Replayed on job 34526718 that day: assigned 08:39, its driver then
+ * 2026-11-10). A job's SECOND move is also one Zalo message to the admin group, for
+ * information (supervisor, 2026-12-31): there the back-and-forth starts. Every move
+ * would have been about 37 messages a day, the second one about 8. Replayed on job 34526718 that day: assigned 08:39, its driver then
  * held 78 minutes at a hospital, collected 11:08 — the re-check moves it at 09:24
  * to a driver who was free two minutes away.
  *
@@ -49,6 +51,8 @@ import type { JobActivity } from "./cartrack";
 import { isStopStarted } from "./job-filters";
 import { RECENT_FIX_MIN, recentFixKm } from "./smart-rank";
 import { sharedRedis } from "./redis";
+import { driverDisplayName } from "./display-names";
+import { vnTimestamp } from "./time";
 
 export type RecheckMode = "off" | "log" | "live";
 
@@ -63,9 +67,40 @@ export const RECHECK_RETURN_GAIN_MIN = 10;
 export const AT_PICKUP_M = 200;
 export const AT_PICKUP_FIX_MIN = RECENT_FIX_MIN;
 
-/** Who the engine last gave the job to (`d`), when (`t`, epoch ms), and the drivers the
- *  re-check has taken it from today (`p`, absent until the first move). */
-export interface SmartAssignRecord { d: string; t: number; p?: string[] }
+/** Who the engine last gave the job to (`d`), and when it was last given or looked at
+ *  (`t`, epoch ms). Absent until they mean something: `s` when `d` really got it, once
+ *  `t` has moved on; `p` the drivers it was taken from; `h` everyone who held it before,
+ *  lunch hand-overs included, as [name, since]. */
+export interface SmartAssignRecord { d: string; t: number; s?: number; p?: string[]; h?: [string, number][] }
+
+/** The job stays with its driver and is looked at again in 10 minutes. */
+export const relooked = (rec: SmartAssignRecord, nowMs: number): SmartAssignRecord => ({ ...rec, t: nowMs, s: rec.s ?? rec.t });
+
+/** The record after moving the job from `rec.d` to `winnerId`. A lunch hand-over is not
+ *  "taken from" (`p`), but it is a move (`h`). */
+export function afterMove(rec: SmartAssignRecord, holderName: string, winnerId: string, draining: boolean, nowMs: number): SmartAssignRecord {
+  const past = draining ? rec.p : [...new Set([...(rec.p ?? []), rec.d])];
+  return { d: winnerId, t: nowMs, ...(past?.length ? { p: past } : {}), h: [...(rec.h ?? []), [holderName, rec.s ?? rec.t]] };
+}
+
+/** Moves after which the admin group is told, once per job. */
+export const ALERT_AT_MOVES = 2;
+
+/** The admin group's message for a job that has just been moved, or null when this is
+ *  not the move that is announced. Names keep two words: several drivers share a given name. */
+export function moveAlert(rec: SmartAssignRecord, jobId: number, winnerName: string, route: string, why: string): string | null {
+  if (rec.h?.length !== ALERT_AT_MOVES) return null;
+  const chain = [...rec.h, [winnerName, rec.t] as [string, number]]
+    .map(([name, since]) => `${vnTimestamp(new Date(since)).slice(11, 16)} ${driverDisplayName(name).split(/\s+/).slice(-2).join(" ")}`);
+  return [
+    `⚠️ Chuyến bị chuyển tài xế ${ALERT_AT_MOVES} lần`,
+    route,
+    chain.join(" → "),
+    `Lần này: ${why}`,
+    "Muốn giữ cố định: gán tài xế khác trong Cartrack, hệ thống sẽ không chuyển nữa.",
+    `https://fleetweb-vn.cartrack.com/delivery/map?job=${jobId}`,
+  ].join("\n");
+}
 
 /** Has a pickup, and the driver has not touched any stop. */
 export function isWaitingToStart(job: Job): boolean {
@@ -136,15 +171,18 @@ const logKey = (env: string, date: string) => `smart:recheck:log:${env}:${date}`
 const REC_TTL_S = 2 * 86_400;
 const LOG_TTL_S = 14 * 86_400;
 
-/** Note that the engine (re)assigned `jobId` to `driverId`. Best-effort: a missed
- *  write only means the job is never re-checked, which is today's behaviour. */
-export async function recordSmartAssign(env: string, date: string, jobId: number, driverId: string, past: string[] = [], nowMs = Date.now()): Promise<void> {
+/** Note that the engine smart-assigned `jobId` to `driverId`. */
+export const recordSmartAssign = (env: string, date: string, jobId: number, driverId: string) =>
+  saveSmartRecord(env, date, jobId, { d: driverId, t: Date.now() });
+
+/** Best-effort: a missed write only means the job is never re-checked. */
+export async function saveSmartRecord(env: string, date: string, jobId: number, rec: SmartAssignRecord): Promise<void> {
   const redis = sharedRedis();
   if (!redis) return;
   try {
     const key = recKey(env, date);
     // HSET answers how many fields were NEW; the expiry is set with the first only.
-    const added = await redis.hset(key, { [String(jobId)]: JSON.stringify({ d: driverId, t: nowMs, ...(past.length ? { p: past } : {}) }) });
+    const added = await redis.hset(key, { [String(jobId)]: JSON.stringify(rec) });
     if (added > 0) await redis.expire(key, REC_TTL_S);
   } catch { /* best-effort */ }
 }
@@ -163,7 +201,7 @@ export async function readSmartAssigns(env: string, date: string): Promise<Map<n
     for (const [id, raw] of Object.entries(all ?? {})) {
       // The SDK hands back JSON already parsed; a plain string is parsed here.
       const v = (typeof raw === "string" ? JSON.parse(raw) : raw) as Partial<SmartAssignRecord> | null;
-      if (v && typeof v.d === "string" && typeof v.t === "number") out.set(Number(id), { d: v.d, t: v.t, ...(Array.isArray(v.p) ? { p: v.p } : {}) });
+      if (v && typeof v.d === "string" && typeof v.t === "number") out.set(Number(id), v as SmartAssignRecord);
     }
   } catch { /* unreadable → nothing is re-checked this cycle */ }
   return out;

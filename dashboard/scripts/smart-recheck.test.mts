@@ -11,7 +11,7 @@
  *
  *   npx tsx scripts/smart-recheck.test.mts
  */
-import { isRecheckable, isAtPickup, startedInHistory, moveGain, pickMove, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN, RECHECK_RETURN_GAIN_MIN } from "../src/lib/smart-recheck";
+import { isRecheckable, isAtPickup, startedInHistory, moveGain, pickMove, relooked, afterMove, moveAlert, recheckMode, RECHECK_MIN_AGE_MIN, RECHECK_MIN_GAIN_MIN, RECHECK_RETURN_GAIN_MIN } from "../src/lib/smart-recheck";
 import { selectReferenceStop, openTasks, withoutFullDrivers, MAX_OPEN_TASKS } from "../src/lib/smart-rank";
 import type { Job, TimelineStop } from "../src/lib/types";
 
@@ -100,6 +100,26 @@ ok("on leave → skipped, next in line taken", goes(eta(["B", 5], ["C", 14], ["A
 ok("holder is fastest → stays", goes(eta(["A", 5], ["B", 19])) === null);
 ok("KQ/VT holder ranked first though slower → stays", goes(eta(["A", 30], ["B", 5])) === null);
 ok("holder not in the ranking → stays", goes(eta(["B", 5])) === null);
+
+console.log("Telling the admin group");
+const t0 = Date.parse("2026-12-30T14:09:00+07:00");
+const K = "F - C - DC100001 Nguyễn Văn Khang", N = "F - C - DC100002 Trần Nghĩa";
+const first = { d: "K", t: t0 };
+const looked = relooked(first, t0 + 11 * MIN);
+ok("looked at and kept → the wait restarts, the real start is remembered", looked.t === t0 + 11 * MIN && looked.s === t0 && relooked(looked, t0 + 22 * MIN).s === t0);
+const move1 = afterMove(looked, K, "N", false, t0 + 12 * MIN);
+const move2 = afterMove(move1, N, "K", false, t0 + 27 * MIN);
+const move3 = afterMove(relooked(move2, t0 + 50 * MIN), K, "N", false, t0 + 60 * MIN);
+const say = (r: typeof move1, who: string) => moveAlert(r, 7, who, "X → D001", "sớm hơn 12 phút");
+ok("first move → no message", say(move1, N) === null);
+ok("second move → one message with every hand-over and its time", !!say(move2, K)?.includes("14:09 Văn Khang → 14:21 Trần Nghĩa → 14:36 Văn Khang"));
+ok("it carries the route, the reason and the job link", ["X → D001", "Lần này: sớm hơn 12 phút", "job=7"].every((w) => say(move2, K)!.includes(w)));
+ok("third move → no second message", say(move3, N) === null);
+ok("both drivers count as having lost it, each once", move3.p?.join() === "K,N");
+const lunchMove = afterMove(first, K, "N", true, t0 + 12 * MIN);
+ok("lunch hand-over: a move, but not taken from them", lunchMove.p === undefined && lunchMove.h?.length === 1);
+ok("a record from before this change still works", afterMove({ d: "K", t: t0, p: ["N"] }, K, "Z", false, t0).p?.join() === "N,K");
+ok("survives the trip through Redis", JSON.stringify(JSON.parse(JSON.stringify(move2))) === JSON.stringify(move2));
 
 console.log("Holder measured without the job");
 const stop = (jobId: number, status: number, lat: number, completed: string | null = null): TimelineStop =>

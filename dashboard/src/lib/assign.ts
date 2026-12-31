@@ -53,7 +53,7 @@ import { earlyPlan, isBookedAhead, fmtClock, DAY_START_MIN, MORNING_CUTOFF_MIN, 
 import type { WeekHours } from "./location-hours";
 import { MORNING_PASS_FROM_MIN } from "./auto-arm";
 import { noteFingerprint } from "./engine-trial";
-import { recheckMode, isRecheckable, isWaitingToStart, isAtPickup, startedInHistory, lockStarted, pickMove, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
+import { recheckMode, isRecheckable, isWaitingToStart, isAtPickup, startedInHistory, lockStarted, pickMove, relooked, afterMove, moveAlert, saveSmartRecord, recordSmartAssign, readSmartAssigns, logRecheck } from "./smart-recheck";
 
 
 const DUPLICATE_REJECT_REASON =
@@ -2408,6 +2408,7 @@ async function recheckSmartJobs(
     plans.flatMap((p) => p.prepped.flatMap((c) => c.refPts.map((from) => ({ from, to: p.pickupPt })))),
   );
   let cursor = 0;
+  const alerts: { jobId: number; text: string }[] = [];
   for (const p of plans) {
     const n = p.prepped.reduce((k, c) => k + c.refPts.length, 0);
     const flat = roads.slice(cursor, (cursor += n));
@@ -2422,9 +2423,9 @@ async function recheckSmartJobs(
     const draining = lunch.draining.has(p.holderId);
     // As in the assign loop, an on-leave driver nobody covers for cannot take it.
     // A driver the job was taken from earlier needs a bigger gain to get it back.
-    const past = records.get(jobId)?.p ?? [];
+    const rec = records.get(jobId)!; // `due` holds only recorded jobs
     const move = pickMove(ranked, (x) => x.d.delivery_driver_id, p.holderId, {
-      past, draining,
+      past: rec.p, draining,
       canTake: (id) => p.pool.subForByDriverId.has(id) || !isDriverOnLeave(id, leaveEntries).onLeave,
     });
     if (!move) continue;
@@ -2435,13 +2436,14 @@ async function recheckSmartJobs(
     // Everyone ranked, as the first-assignment line lists them, plus who sat out as
     // full — or the line reads as though only two drivers were ever considered.
     const rankStr = ranked.map((x, i) => `${i + 1}. ${driverDisplayName(x.name)} ${x.etaMin}min (${x.distLabel})`).join(" | ");
+    const why = draining ? "để tài xế nghỉ trưa" : `sớm hơn ${gain} phút`;
     const detail = `${driverDisplayName(holder.name)} ${holder.etaMin}min → ${
-      driverDisplayName(winner.name)} ${winner.etaMin}min, ${draining ? "để tài xế nghỉ trưa" : `sớm hơn ${gain} phút`}${p.pool.fullTag} | ${rankStr}`;
+      driverDisplayName(winner.name)} ${winner.etaMin}min, ${why}${p.pool.fullTag} | ${rankStr}`;
     if (mode === "log") {
       log(`Job ${jobId} - RECHECK (chỉ ghi log, chưa chuyển): ${detail} | ${route}`, "INFO");
       await logRecheck(env, today, `${vnTimestamp()} job ${jobId} would move: ${detail} | ${route}`);
       // Looked at again in 10 minutes, as it would be after a real move.
-      await recordSmartAssign(env, today, jobId, p.holderId, past);
+      await saveSmartRecord(env, today, jobId, relooked(rec, Date.now()));
       continue;
     }
     const winnerId = winner.d.delivery_driver_id;
@@ -2451,7 +2453,7 @@ async function recheckSmartJobs(
     // At the door without having pressed start: they keep it. Not for a lunch hand-over.
     if (!draining && isAtPickup(prep.allGpsDrivers.find((d) => d.delivery_driver_id === p.holderId), p.pickupPt, Date.now())) {
       log(`Job ${jobId} - RECHECK không chuyển: ${driverDisplayName(holder.name)} đang ở điểm lấy (GPS) | ${route}`, "INFO");
-      await recordSmartAssign(env, today, jobId, p.holderId, past); // looked at again in 10 minutes
+      await saveSmartRecord(env, today, jobId, relooked(rec, Date.now())); // looked at again in 10 minutes
       continue;
     }
     // Asked only for a job about to move. The fresh read catches a start or a person's
@@ -2477,19 +2479,33 @@ async function recheckSmartJobs(
     if (r.status === 200) {
       log(`Job ${jobId} - RECHECK chuyển: ${detail} | ${route}`, "OK");
       await logRecheck(env, today, `${vnTimestamp()} job ${jobId} moved: ${detail} | ${route}`);
-      await recordSmartAssign(env, today, jobId, winnerId, draining ? past : [...new Set([...past, p.holderId])]);
+      const moved = afterMove(rec, holder.name, winnerId, draining, Date.now());
+      await saveSmartRecord(env, today, jobId, moved);
+      const alert = moveAlert(moved, jobId, winner.name, route, why);
+      if (alert) alerts.push({ jobId, text: alert });
       prep.openTaskCount.set(winnerId, (prep.openTaskCount.get(winnerId) ?? 0) + 1);
       prep.openTaskCount.set(p.holderId, Math.max(0, (prep.openTaskCount.get(p.holderId) ?? 0) - 1));
       await kqvt.afterAssign(p.job, winnerId);
     } else if (isDriverUnavailable(r.body) || isDriverDeactivated(r.body)) {
       // On a break or switched off: the job simply stays where it is. Nothing to
       // report — it is looked at again in 10 minutes.
-      await recordSmartAssign(env, today, jobId, p.holderId, past);
+      await saveSmartRecord(env, today, jobId, relooked(rec, Date.now()));
     } else {
       log(`Job ${jobId} - RECHECK failed: ${friendlyError(r.body)} | ${route}`, "WARN");
-      await recordSmartAssign(env, today, jobId, p.holderId, past); // not retried every cycle
+      await saveSmartRecord(env, today, jobId, relooked(rec, Date.now())); // not retried every cycle
     }
   }
+
+  // After every move is made and recorded: a slow or failed message holds up nothing
+  // and is not sent again. Quiet after 21:30 like the other admin alerts.
+  if (env !== "prod" || alerts.length === 0 || !isLateAlertHour()) return;
+  await Promise.all(alerts.map(async ({ jobId, text }) => {
+    const sent = await Promise.race([
+      sendZaloMessage(process.env.ZALO_ADMIN_BOT_TOKEN ?? "", process.env.ZALO_ADMIN_CHAT_ID ?? "", text),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 8_000)),
+    ]);
+    log(`Job ${jobId} - RECHECK: ${sent ? "đã báo" : "chưa báo được"} nhóm admin (chuyển lần 2)`, sent ? "INFO" : "WARN");
+  }));
 }
 
 export async function autoAssignCycle(
