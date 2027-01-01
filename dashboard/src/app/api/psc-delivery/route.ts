@@ -37,6 +37,7 @@ import { acquireCreateLock, releaseCreateLock, pushRunLog } from "@/lib/smart-lo
 import { uploadToCartrack, proofUploadConfigured } from "@/lib/cartrack-files";
 import { KINDS, parseBooking } from "@/lib/kqvt-request";
 import { LAB_CUSTOMER_ID } from "@/lib/job-filters";
+import { isOffDay } from "@/lib/off-days";
 import { repClients, salesUser, type SalesUser } from "@/lib/sales-session";
 import { adminUser } from "@/lib/admin-session";
 import { sbSelect, sbSelectAll } from "@/lib/supabase-rest";
@@ -320,7 +321,8 @@ export async function POST(req: NextRequest) {
         // Only a direct job is given at booking. Every one-stop collect job is parked
         // (supervisor, 2026-11-16 — fixed clients too): the cycle hands it to the driver
         // of the client's pickup, or one nearby, once they are at the PSC (lib/kqvt.ts).
-        const who = near && plan.autoAssign && config && leave ? await pickCollector(config, leave, d.customer_id, route, "prod", true).catch(() => null) : null;
+        // On an off day not even that one: dispatch hands out every trip (user, 2027-01-01).
+        const who = near && !isOffDay(vnDate()) && plan.autoAssign && config && leave ? await pickCollector(config, leave, d.customer_id, route, "prod", true).catch(() => null) : null;
         const res = await createCollectJob(base, "", who, "prod", near);
         if (!res.jobId) {
           console.error("[psc-delivery] create failed:", res.status, JSON.stringify(res.body).slice(0, 300));

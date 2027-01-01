@@ -4,6 +4,7 @@ import { isCompletedOrRejectedStop } from "@/lib/job-filters";
 import { driverChoices, loadChoiceInputs, type PickerResult } from "@/lib/psc-driver-choices";
 import { pushRunLog } from "@/lib/smart-log-kv";
 import { storedDriversJobs } from "@/lib/day-snapshot";
+import { isOffDay } from "@/lib/off-days";
 import { driverLast } from "@/lib/psc-wait";
 import { parseVnTimestamp, vnDate, vnTimestamp } from "@/lib/time";
 import type { Stop } from "@/lib/types";
@@ -68,6 +69,12 @@ async function choicesForJob(jobId: number, env: Env): Promise<NextResponse | { 
   return { job, choices };
 }
 
+/** Off day: only dispatch hands out drivers (user, 2027-01-01). The page hides its buttons;
+ *  this also stops one that was already open. */
+const offDayRefusal = () => isOffDay(vnDate())
+  ? NextResponse.json({ error: "Hôm nay đội điều phối chỉ định Giao Nhận Mẫu. Vui lòng liên hệ đội điều phối nếu cần đổi.", code: "off_day" }, { status: 409 })
+  : null;
+
 const badId = (v: number) => !Number.isInteger(v) || v <= 0;
 
 /**
@@ -77,6 +84,8 @@ const badId = (v: number) => !Number.isInteger(v) || v <= 0;
  * The page leaves out the driver the trip already has.
  */
 export async function GET(req: NextRequest) {
+  const refused = offDayRefusal();
+  if (refused) return refused;
   const sp = req.nextUrl.searchParams;
   const env = (sp.get("env") ?? "prod") as Env;
   const pickup = sp.get("pickup") ?? "";
@@ -94,6 +103,8 @@ export async function GET(req: NextRequest) {
 
 /** POST { job_id, driver_id } — hand this trip to that driver. */
 export async function POST(req: NextRequest) {
+  const refused = offDayRefusal();
+  if (refused) return refused;
   const env = (req.nextUrl.searchParams.get("env") ?? "prod") as Env;
 
   try {

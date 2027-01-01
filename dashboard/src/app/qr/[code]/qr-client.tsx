@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { PSC_ROUTES } from "@/lib/psc-routes-data";
 import { isBatchTripPsc } from "@/lib/batch-trips";
+import { isOffDay } from "@/lib/off-days";
 import { placeLabel } from "@/lib/place-label";
 import { Photos, Timeline, TodoNotes, TODO_ICON, type TlEvent } from "@/components/trip-sheet";
 import type { StopNotes } from "@/lib/stop-notes";
@@ -121,6 +122,10 @@ function readLastList(code: string, date: string): LastList | null {
     return v && v.date === date && Array.isArray(v.jobs) && typeof v.at === "number" ? { ...v, notes: v.notes ?? {}, eta: v.eta ?? {}, noDriver: v.noDriver ?? [] } : null;
   } catch { return null; }
 }
+
+/** Off day (lib/off-days.ts): only dispatch hands out drivers, so no button offers one.
+ *  /api/psc-assign/reassign refuses it as well. */
+const officePicks = () => isOffDay(todayVN());
 
 function todayVN(): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date()).slice(0, 10);
@@ -833,7 +838,7 @@ function NoDriverBlock({ onGrab, onPick }: { onGrab: () => void; onPick: () => v
       <button onClick={onGrab} className={PICK_CTA}>
         <Bike aria-hidden className="w-4 h-4" />Gửi mẫu qua Grab
       </button>
-      <button onClick={onPick} className="w-full min-h-11 rounded-xl border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-700">Chỉ định GNM</button>
+      {!officePicks() && <button onClick={onPick} className="w-full min-h-11 rounded-xl border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-700">Chỉ định GNM</button>}
     </div>
   );
 }
@@ -1051,7 +1056,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
           driver action must not also open the trip sheet. */}
       {state === 0 && changeDriverEligible && noDriver && !kqvt ? (
         <NoDriverBlock onGrab={() => onSendVia3pl(target)} onPick={() => onChangeDriver(change)} />
-      ) : state === 0 && changeDriverEligible ? (
+      ) : state === 0 && changeDriverEligible && !officePicks() ? (
         <div className="mt-3 pt-3 border-t border-slate-100">
           <button onClick={() => onChangeDriver(change)} className={PICK_CTA}>Chỉ định GNM</button>
         </div>
@@ -1062,7 +1067,7 @@ function TripCard({ job, code, notes, noDriver = false, onOpen, onCancel, onSend
         </div>
       ) : state === 4 ? null : !threePl && (
         <DriverRow name={driver} onOpen={onOpen}
-          onChange={changeDriverEligible ? () => onChangeDriver(change) : undefined} />
+          onChange={changeDriverEligible && !officePicks() ? () => onChangeDriver(change) : undefined} />
       )}
 
       {((via3plEligible && !(state === 0 && noDriver)) || cancellable) && (
@@ -1150,11 +1155,15 @@ function PendingCard({ req, pickup, dropoff, noDriver = false, onCancel, onSendV
       </div>
       {req.driver_name ? (
         <>
-          <DriverRow name={driverText(req.driver_name)} onChange={() => onChangeDriver(change)} />
+          <DriverRow name={driverText(req.driver_name)} onChange={officePicks() ? undefined : () => onChangeDriver(change)} />
           {req.driver_last && <LastStop last={req.driver_last} />}
         </>
       ) : noDriver ? (
         <NoDriverBlock onGrab={() => onSendVia3pl(target)} onPick={() => onChangeDriver(change)} />
+      ) : officePicks() ? (
+        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-100 text-[13px] font-semibold text-amber-700">
+          <Clock aria-hidden className="w-4 h-4 shrink-0" />Đang chờ điều phối Giao Nhận Mẫu
+        </div>
       ) : (
         <div className="mt-3 pt-3 border-t border-slate-100">
           <button onClick={() => onChangeDriver(change)} className={PICK_CTA}>Chỉ định GNM</button>
@@ -2055,8 +2064,8 @@ export default function QrPage() {
                 className={`w-full py-3 rounded-xl text-sm font-bold text-white flex items-center justify-center gap-2 ${GRAB_BG}`}>
                 <Bike aria-hidden className="w-4 h-4" />Gửi qua Grab
               </button>
-              <button onClick={() => { setGrabAsk(null); openChangeDriver(grabAsk); }}
-                className="w-full py-3 rounded-xl text-sm font-bold border border-blue-200 bg-blue-50 text-blue-700">Chỉ định GNM</button>
+              {!officePicks() && <button onClick={() => { setGrabAsk(null); openChangeDriver(grabAsk); }}
+                className="w-full py-3 rounded-xl text-sm font-bold border border-blue-200 bg-blue-50 text-blue-700">Chỉ định GNM</button>}
               <button onClick={() => setGrabAsk(null)}
                 className="w-full py-3 rounded-xl text-sm font-semibold border border-slate-200 text-slate-600">Để sau, chờ điều phối</button>
             </div>

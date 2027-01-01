@@ -160,3 +160,56 @@ test('PSC booking on Friday: the trip is made without a driver; Saturday gets th
   assert.equal(made[1].delivery_driver_id, 'd1');
   assert.equal(made.length, 2);
 });
+
+test('branch driver picker on Friday: refused before anything is read or changed; Saturday works', async () => {
+  let reads = 0, assigned = 0;
+  const ID = '00000000-0000-0000-0000-000000000001';
+  const known = {
+    'next/server': { NextResponse: class { static json(b, o) { return { status: o?.status ?? 200, ...b }; } } },
+    '@/lib/cartrack': { assignJob: async () => { assigned++; return { status: 200 }; },
+      getJobDetailsFast: async () => { reads++; return { data: { job_id: 7, job_status_id: 4, create_ts: '2027-01-02 08:00:00',
+        stops: [{ stop_type_id: 1, customer_id: 'p', stop_status_id: 1 }, { stop_type_id: 2, customer_id: 'q', stop_status_id: 1 }] } }; } },
+    '@/lib/job-filters': { isCompletedOrRejectedStop: () => false },
+    '@/lib/psc-driver-choices': { loadChoiceInputs: async () => { reads++; return {}; }, driverChoices: () => ({ drivers: [{ driver_id: ID, name: 'Picked' }] }) },
+    '@/lib/smart-log-kv': { pushRunLog: async () => {} }, '@/lib/day-snapshot': { storedDriversJobs: async () => null },
+    '@/lib/psc-wait': { driverLast: () => null }, '@/lib/off-days': offDays, '@/lib/time': time,
+  };
+  const { GET, POST } = load('src/app/api/psc-assign/reassign/route.ts', known);
+  const url = new URL('https://example.test/api/psc-assign/reassign?pickup=p&dropoff=q&at=08:00');
+  const pick = (t) => at(t, () => POST({ nextUrl: url, json: async () => ({ job_id: 7, driver_id: ID }) }));
+  const list = (t) => at(t, () => GET({ nextUrl: url }));
+  for (const res of [await pick('2027-01-01T09:00:00+07:00'), await list('2027-01-01T09:00:00+07:00')])
+    assert.deepEqual([res.status, res.code], [409, 'off_day']);
+  assert.deepEqual([reads, assigned], [0, 0]);
+  assert.equal((await pick('2027-01-02T09:00:00+07:00')).driver_name, 'Picked');
+  assert.equal(assigned, 1);
+});
+
+test('direct KQ/VT delivery on Friday: the trip is made without a driver; Saturday gets one', async () => {
+  const ID = '00000000-0000-0000-0000-000000000001', created = [];
+  let work;
+  const none = async () => null;
+  const known = {
+    'next/server': { NextResponse: { json: (b, o) => ({ status: o?.status ?? 200, ...b }) }, after: (fn) => { work = fn; } },
+    '@/lib/cartrack': { BASE_URL: '', getHeaders: () => ({}), getCustomerById: async () => ({ data: { customer_name: 'Client', latitude: 1, longitude: 1 } }) },
+    '@/lib/psc-routes-data': { PSC_ROUTES: [{ pickup: 'p', psc_pickup: 'BRA - D006', lat: 1, lon: 1 }] },
+    '@/lib/kqvt': { pscClients: async () => new Set([ID]), loadPending: async () => [], kqvtDropoff: async () => ({ dropoff: 'p' }), isNear: async () => true,
+      pscName: () => 'D006', pickCollector: async () => ({ driverId: 'rostered', name: 'Rostered' }), savePending: none, logBooking: none,
+      createCollectJob: async (_entry, _ref, who) => { created.push(who?.driverId ?? null); return { jobId: 7, driverId: who?.driverId ?? null, status: 200 }; } },
+    '@/lib/config': { loadConfig: async () => ({}) }, '@/lib/leave-config': { loadLeaveEntries: async () => [] },
+    '@/lib/psc-dup': { shortCode: () => 'D006' }, '@/lib/place-label': { codeLabel: String, placeLabel: String }, '@/lib/customer-search': {},
+    '@/lib/smart-log-kv': { acquireCreateLock: async () => true, releaseCreateLock: none, pushRunLog: none },
+    '@/lib/cartrack-files': { proofUploadConfigured: () => true }, '@/lib/job-filters': {},
+    '@/lib/kqvt-request': { KINDS: { kq: { items: ['KQ'] } }, parseBooking: () => [{ customer_id: ID, kind: 'kq', note: '', files: [] }] },
+    '@/lib/sales-session': {}, '@/lib/admin-session': {}, '@/lib/supabase-rest': {}, '@/lib/off-days': offDays, '@/lib/time': time,
+  };
+  const { POST } = load('src/app/api/psc-delivery/route.ts', known);
+  const book = (t) => at(t, async () => {
+    const res = await POST({ nextUrl: new URL('https://example.test/api/psc-delivery'), json: async () => ({ pickup: 'p' }) });
+    assert.equal(res.status, 202);
+    await work();
+  });
+  await book('2027-01-01T09:00:00+07:00');
+  await book('2027-01-02T09:00:00+07:00');
+  assert.deepEqual(created, [null, 'rostered']);
+});
