@@ -129,3 +129,34 @@ test('cron ping on Friday: books from Labcenter batches, runs no cycle, stops at
     if (oldSecret !== undefined) process.env.CRON_SECRET = oldSecret;
   }
 });
+
+test('PSC booking on Friday: the trip is made without a driver; Saturday gets the rostered one', async () => {
+  const made = [], lines = [];
+  const any = () => new Proxy({}, { get: () => async () => null });
+  const known = {
+    'next/server': { NextResponse: { json: (b, o) => ({ status: o?.status ?? 200, ...b }) } },
+    '@/lib/cartrack': { getLiveDrivers: async () => [{ deliveryDriverId: 'd1' }],
+      createJob: async (payload) => { made.push(payload); return { ok: true, status: 200, via: 'rpc', body: { data: { job_id: 5 } } }; } },
+    '@/lib/job-detail': { stripDriverCode: (n) => n },
+    '@/lib/job-filters': { pscPairKey: (a, b) => `${a}|${b}`, PICKUP_PHOTO_TODO: {}, DROPOFF_PHOTO_TODO: {} },
+    '@/lib/smart-log-kv': { acquireCreateLock: async () => true, releaseCreateLock: async () => {}, lookupPscPair: async () => null,
+      markPscPair: async () => {}, pushRunLog: async (l) => { lines.push(...l); } },
+    '@/lib/day-snapshot': { storedDriversJobs: async () => null },
+    '@/lib/psc-dup': { livePairDuplicate: async () => null, shortCode: (s) => s.replace('BRA - ', '') },
+    '@/lib/config': { loadConfig: async () => ({}) }, '@/lib/leave-config': { loadLeaveEntries: async () => [] },
+    '@/lib/fixed-driver': { resolveFixedDriver: () => ({ driverId: 'd1', name: 'Rostered' }) },
+    '@/lib/batch-trips': { isBatchTripPsc: () => false },
+    '@/lib/off-days': offDays, '@/lib/time': time,
+  };
+  const { POST } = load('src/app/api/psc-assign/route.ts', new Proxy(known, { has: () => true, get: (k, id) => k[id] ?? any() }));
+  const book = (t) => at(t, () => POST({ nextUrl: new URL('https://example.test/api/psc-assign'), headers: new Headers(),
+    json: async () => ({ psc_pickup: 'BRA - D010', dropoff_location: 'BRA - D001', pickup: 'p', dropoff: 'q' }) }));
+  const friday = await book('2027-01-01T08:00:00+07:00');
+  assert.deepEqual([friday.success, friday.job_id, friday.driver_id, friday.driver_name], [true, 5, null, null]);
+  assert.equal('delivery_driver_id' in made[0], false);
+  assert.equal(lines.length, 0);
+  const saturday = await book('2027-01-02T08:00:00+07:00');
+  assert.equal(saturday.driver_id, 'd1');
+  assert.equal(made[1].delivery_driver_id, 'd1');
+  assert.equal(made.length, 2);
+});

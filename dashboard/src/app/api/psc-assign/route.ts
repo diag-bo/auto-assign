@@ -15,6 +15,7 @@ import { pushRunLog } from "@/lib/smart-log-kv";
 import { check3plHandoff, complete3plHandoff } from "@/lib/three-pl-handoff";
 import { isBatchTripPsc } from "@/lib/batch-trips";
 import { batchBackupOpen } from "@/lib/batch-backup";
+import { isOffDay } from "@/lib/off-days";
 
 export const runtime = "nodejs";
 // No preferredRegion, on purpose: with the same settings as /api/assign/cron
@@ -247,7 +248,9 @@ export async function POST(req: NextRequest) {
     // driver, and there was no way to tell which check had refused. One line costs
     // nothing and turns that from a guess into a lookup.
     let skipped: string | null = null;
-    if (!config) skipped = "roster unavailable";
+    // Off day: a person hands out every trip (user, 2027-01-01), batch bookings included.
+    if (isOffDay(today)) skipped = "off day";
+    else if (!config) skipped = "roster unavailable";
     else if (!leaveEntries) skipped = "leave sheet unavailable";
     else {
       const who = resolveFixedDriver(config, pickup, new Date(), leaveEntries, dropoff);
