@@ -89,6 +89,15 @@ assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "created")
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00", "cancelled"), live("B006261208100100", "03:01", "completed")], []).book, false);
 // A cancelled trip is no trip.
 assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [{ ...tj(9, 1, null, []), job_status_id: 7 }]).book, true);
+// ── Drop-off changed by a person after the booking (D015→D004 sent to D007, 2027-01-01) ──
+const sentTo = (j: Job, reference_number: string) => { j.stops[1].customer_id = "ELSEWHERE"; j.reference_number = reference_number; return j; };
+const REF = `${r6.psc_pickup.replace("BRA - ", "")}→${r6.dropoff_location.replace("BRA - ", "")}_09:00`;
+const moved = [live("B006261208090000", "02:00")];
+assert.equal(batchTripDecision(r6, moved, [sentTo(tj(9, 1, null, []), REF)]).book, false, "still waiting here: the batch rides it");
+assert.equal(batchTripDecision(r6, moved, [sentTo(tj(9, 4, "09:30", []), REF)]).book, false, "collected: taken, even unscanned");
+assert.equal(batchTripDecision(r6, moved, [sentTo(tj(9, 4, "08:30", ["B006261208090000"]), "by hand")]).book, false, "scanned onto any trip from here: it has left");
+assert.equal(batchTripDecision(r6, moved, [sentTo(tj(9, 1, null, []), "by hand")]).book, true, "another route's waiting trip does not take it");
+assert.equal(batchTripDecision(r6, [live("B006261208100000", "03:00")], [sentTo(tj(9, 4, "09:30", []), REF)]).book, true, "a newer batch still books");
 // ── A trip booked for much later does not hold back a batch ──
 const at10 = new Date(`${D}T10:00:00+07:00`);
 const slot = (from: string, extra = {}) => { const j = tj(9, 1, null, []); Object.assign(j.stops[0], { delivery_windows: [{ time_from: from }] }, extra); return j; };

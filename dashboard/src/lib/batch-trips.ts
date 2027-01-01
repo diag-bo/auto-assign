@@ -224,9 +224,15 @@ const isPickupDone = (j: Job) => {
   return !!p && (p.stop_status_id === 4 || p.stop_status_id === 5 || !!p.activity_completed_ts);
 };
 
-const ownTrips = (route: RouteRef, jobs: Job[]) => jobs.filter((j) => j.job_status_id !== 3 && j.job_status_id !== 7
-  && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup)
-  && j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
+const tripsFrom = (route: RouteRef, jobs: Job[]) => jobs.filter((j) => j.job_status_id !== 3 && j.job_status_id !== 7
+  && j.stops.some((s) => s.stop_type_id === 1 && s.customer_id === route.pickup));
+/** This route's trips. One booked for it whose drop-off a person changed afterwards still
+ *  counts, by its reference: D015→D004 sent to D007 was booked a second time (2027-01-01). */
+const ownTrips = (route: RouteRef, jobs: Job[]) => {
+  const ref = `${[route.psc_pickup, route.dropoff_location].map((n) => n.replace(/^BRA\s*-\s*/i, "")).join("→")}_`;
+  return tripsFrom(route, jobs).filter((j) => j.reference_number?.startsWith(ref)
+    || j.stops.some((s) => s.stop_type_id === 2 && s.customer_id === route.dropoff));
+};
 
 /** A booked slot more than an hour away (Lịch cố định, Hẹn giờ) that no driver has started:
  *  not a trip on its way, so it must not hold back the batch in front of it. The booking
@@ -253,7 +259,8 @@ export function batchesOfDay(rows: LisBatchRow[], date: string): LisBatchRow[] {
 export function batchTripDecision(route: RouteRef, batches: LisBatchRow[], jobs: Job[], now = new Date()): BatchTripDecision {
   const own = ownTrips(route, jobs);
   const done = own.filter(isPickupDone);
-  const carried = new Set(done.flatMap((j) => j.item_tracking_numbers ?? []));
+  // Scanned onto ANY trip collected here, wherever it goes: the batch has left.
+  const carried = new Set(tripsFrom(route, jobs).filter(isPickupDone).flatMap((j) => j.item_tracking_numbers ?? []));
   const lastPickup = Math.max(0, ...done.map((j) => tsMs(j.stops.find((s) => s.stop_type_id === 1)?.activity_completed_ts) ?? 0));
   const pending = batches
     // Only a TRANSFERRED batch books (user, 2026-12-16): the branch hands it over in Labcenter.

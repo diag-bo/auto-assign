@@ -25,7 +25,7 @@ For a smart mapping, check the one-driver shortcut separately. A larger pool use
 
 ## Which linked trips are expected?
 
-- The D015 pilot uses [batch decisions](../dashboard/src/lib/batch-trips.ts) for eligible pending Labcenter batches. An outstanding pickup on the route can absorb another batch.
+- The D015 pilot uses [batch decisions](../dashboard/src/lib/batch-trips.ts) for eligible pending Labcenter batches. An outstanding pickup on the route can absorb another batch. A trip whose drop-off was changed after booking still counts for its route, and a batch scanned onto any trip from the branch has left.
 - [Sendouts via a hub](../dashboard/src/lib/sendout-split.ts) create legs in order while the original stays parked. [Via legs](../dashboard/src/lib/via-legs.ts) and [return trips](../dashboard/src/lib/return-trips.ts) have separate eligibility and claim checks.
 - Completed PSC outbounds from D046, D051, D052 and both D053 customer records are excluded from automatic returns. Cartrack plan jobs with `last_assigned_plan_id` also do not generate one. See [return exclusions](../dashboard/scripts/return-psc-exclusions.test.cjs).
 - [GPS return completion](../dashboard/src/lib/return-autocomplete.ts) checks repeated proximity and freshness. A return carrying KQ/VT still needs the driver's proof photo.
